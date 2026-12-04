@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { createHash, pbkdf2Sync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import worker from '../src/index';
+
+function fixture() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const binding = {
+    prepare(sql: string) {
+      let args: any[] = [];
+      const query = {
+        bind(...values: any[]) { args = values; return query; },
+        async first() { return db.prepare(sql).get(...args) ?? null; },
+        async all() { return {results:db.prepare(sql).all(...args)}; },
+        execute() { return {meta:{changes:db.prepare(sql).run(...args).changes}}; },
+        async run() { return query.execute(); }
+      };
+      return query;
+    },
+    async batch(queries: Array<{execute():unknown}>) {
+      db.exec('BEGIN');
+      try {
+        const results = [];
+        for (const query of queries) results.push(query.execute());
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  };
+  const env = {
+    DB:binding, JWT_SECRET:'fixture-jwt-only', PASSWORD_PEPPER:'fixture-old-pepper', ENVIRONMENT:'test',
+    PUBLIC_BASE_URL:'https://auth.example.invalid', ADMIN_USERNAME:'fixture-admin', ADMIN_PASSWORD_SECRET:'fixture-admin-only',
+    ASSETS:{fetch: async (url: string) => new URL(url).pathname.endsWith('/manifest.json') ? Response.json([]) : new Response('<html><head></head><body>Fixture</body></html>')},
+    ANALYTICS:{writeDataPoint() {}}
+  };
+  const fetch = (path:string, request?:RequestInit) => worker.fetch(new Request(new URL(path,env.PUBLIC_BASE_URL),request), env as any, {props:{}, waitUntil(promise: Promise<unknown>) { void promise.catch(() => {}); }, passThroughOnException() {}});
+  const post = (path:string, input:unknown, headers:Record<string,string> = {}) => fetch(path, {
+    method:'POST', body:JSON.stringify(input), headers:{'content-type':'application/json',...headers}
+  });
+  return {db,fetch,post,setSigningKey(value: string) { env.JWT_SECRET = value; }};
+}
+
+test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota labels and expiry', async () => {
+  const {db, fetch, post} = fixture();
+  try {
+    const name = 'fixture-demo';
+    const secret = 'fixture-secret-only';
+    const id = 'fixture-test-id';
+    const fresh = new Date(Date.now() + 3600e3).toISOString();
+    db.prepare("INSERT INTO apps (app_id,app_name,callback_url,secret_key,use_agent_limit) VALUES ('demo','Demo','https://app.example.invalid/callback','fixture-app-key',1)").run();
+    db.prepare(`INSERT INTO test_identities (
+      id,name,display_name,role,allowed_subapps,target_default_subapp,data_scope,
+      preview_enabled,session_ttl_minutes,one_time_token_ttl_seconds,max_api_calls_per_session,expires_at,created_by
+    ) VALUES (?,?,?,'user','["demo"]','demo','public_read',0,30,60,2,?,'fixture-admin')`).run(id,name,name,fresh);
+    db.prepare('INSERT INTO test_identity_secrets (id,test_identity_id,secret_hash,secret_prefix,version) VALUES (?,?,?,?,1)')
+      .run('fixture-key',id,createHash('sha256').update('test-auth:' + secret).digest('hex'),'fixture');
+    const login = {name, secret, target_subapp:'demo'};
+    const setPreview = (preview_enabled:boolean) => fetch('/api/admin/test-identities/' + id, {
+      method:'PUT', headers:{'content-type':'application/json', authorization:'Basic ' + btoa('fixture-admin:fixture-admin-only')},
+      body:JSON.stringify({preview_enabled, role:'admin', data_scope:'private_read'})
+    });
+    assert.equal((await post('/preview/api/session', login)).status,401);
+    assert.equal((await post('/api/test-auth/exchange', {...login,target_subapp:'other'})).status,403);
+    const exchange = await post('/api/test-auth/exchange', login);
+    assert.equal(exchange.status,200);
+    const reply = await exchange.json() as any;
+    assert.equal(reply.one_time_token_expires_in,60);
+    assert.equal(reply.test_session_ttl_minutes,30);
+    const attempts = await Promise.all([fetch(reply.login_url), fetch(reply.login_url)]);
+    assert.deepEqual(attempts.map(response => response.status).sort(), [302, 400]);
+    const consume = attempts.find(response => response.status === 302)!;
+    assert.equal((db.prepare("SELECT count(*) AS count FROM test_sessions WHERE target_subapp = 'demo'").get() as any).count, 1);
+    assert.equal(consume.status,302);
+    const callback = new URL(consume.headers.get('location')!);
+    assert.equal(callback.origin,'https://app.example.invalid');
+    assert.equal(callback.searchParams.get('identity_type'),'test');
+    const auth = {authorization:'Bearer ' + callback.searchParams.get('token')};
+    assert.equal((await fetch('/api/verify?app_id=demo', {headers:auth})).status,200);
+    assert.equal((await fetch('/api/verify?app_id=other', {headers:auth})).status,403);
+    assert.equal((await fetch(reply.login_url)).status,400);
+    const quota = async () => {
+      const response = await fetch('/api/quota/check?uuid=' + id + '&app_id=demo', {headers:{authorization:'Bearer fixture-app-key'}});
+      assert.equal(response.status,200);
+      return response.json() as Promise<any>;
+    };
+    assert.equal((await quota()).quota.max_api_calls_per_session,2);
+    db.prepare('UPDATE test_identities SET max_api_calls_per_session=0 WHERE id=?').run(id);
+    assert.equal((await quota()).unlimited,false);
+    assert.equal((await quota()).remaining_requests,null);
+    db.prepare('UPDATE test_identities SET max_api_calls_per_session=NULL WHERE id=?').run(id);
+    assert.equal((await setPreview(true)).status,200);
+    assert.equal((await quota()).unlimited,true);
+    const preview = await post('/preview/api/session', login);
+    assert.equal(preview.status,200);
+    assert.match(preview.headers.get('cache-control') ?? '',/no-store/);
+    const previewCookie = preview.headers.get('set-cookie')!;
+    assert.match(previewCookie,/SameSite=Strict/i);
+    assert.match(previewCookie,/Path=\/preview/i);
+    const cookie = {cookie:previewCookie.split(';')[0]};
+    const list = await fetch('/preview/api/session', {headers:cookie});
+    assert.equal(list.status,200);
+    assert.equal((await post('/preview/api/launch', {app_id:'other'}, cookie)).status,403);
+    const launch = await post('/preview/api/launch', {app_id:'demo'}, cookie);
+    assert.equal(launch.status,200);
+    const redirect = new URL((await launch.json() as any).redirect_url);
+    assert.equal(redirect.origin,'https://app.example.invalid');
+    const launchedAuth = {authorization:'Bearer ' + redirect.searchParams.get('token')};
+    const launched = await (await fetch('/api/verify?app_id=demo', {headers:launchedAuth})).json() as any;
+    assert.equal(launched.user.role,'admin');
+    assert.equal(launched.user.data_scope,'private_read');
+    assert.equal((await fetch('/api/admin/test-identities', {headers:launchedAuth})).status,401);
+    assert.equal((await setPreview(false)).status,200);
+    assert.equal((await fetch('/api/verify?app_id=demo', {headers:launchedAuth})).status,200);
+    assert.equal((await fetch('/preview/api/session',{headers:cookie})).status,401);
+    assert.equal((await post('/api/test-auth/exchange', login)).status,200);
+    db.prepare('UPDATE test_identities SET expires_at=? WHERE id=?').run(new Date(0).toISOString(),id);
+    assert.equal((await post('/api/test-auth/exchange', login)).status,403);
+    assert.equal((await fetch('/api/verify?app_id=demo', {headers:auth})).status,403);
+    const page = await fetch('/preview');
+    assert.equal(page.status,200);
+    assert.match(page.headers.get('cache-control') ?? '',/no-store/);
+    assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+  } finally { db.close(); }
+});
+
+test('synthetic legacy PBKDF2 needs the historical pepper and never changes the password hash on read', async () => {
+  const {db, post} = fixture();
+  try {
+    const salt = 'fixture-salt';
+    const password = 'Fixture-only-strong-password';
+    const good = pbkdf2Sync(password + ':fixture-old-pepper', salt, 100000, 32, 'sha256').toString('hex');
+    for (const [uuid, name, hash] of [['correct','fixture-match',good],['wrong','fixture-mismatch', '0'.repeat(64)]]) {
+      db.prepare("INSERT INTO users (id,uuid,username,name,email,email_verified,status,password_hash) VALUES (?,?,?,?,?,1,'active','fixture-unused')")
+        .run(uuid,uuid,name,name,name+'@example.invalid');
+      db.prepare("INSERT INTO user_credentials (user_id,password_hash,password_algo,password_updated_at) VALUES (?,?,'pbkdf2-sha256',CURRENT_TIMESTAMP)")
+        .run(uuid,'pbkdf2-sha256$100000$'+salt+'$'+hash);
+    }
+    assert.equal((await post('/api/auth/login/email', {identifier:'fixture-match',password})).status,200);
+    assert.equal((await post('/api/auth/login/email', {identifier:'fixture-mismatch',password})).status,401);
+    assert.equal((await post('/api/auth/login/email', {identifier:'fixture-match',password:'fixture-wrong-password'})).status,401);
+    assert.equal((db.prepare('SELECT password_hash FROM user_credentials WHERE user_id=?').get('correct') as any).password_hash,'pbkdf2-sha256'+'$'+'100000'+'$'+salt+'$'+good);
+  } finally { db.close(); }
+});
+test('a new signing key keeps the Test Access secret hash usable but cannot recover the old ciphertext', async () => {
+  const {db, fetch, post, setSigningKey} = fixture();
+  try {
+    const admin = {authorization:'Basic ' + btoa('fixture-admin:fixture-admin-only')};
+    db.prepare("INSERT INTO apps (app_id,app_name,callback_url,secret_key) VALUES ('demo','Demo','https://app.example.invalid/callback','fixture-app-key')").run();
+    const created = await post('/api/admin/test-identities', {
+      name:'fixture-rotation', allowed_subapps:['demo'], target_default_subapp:'demo',
+      expires_at:new Date(Date.now() + 3600e3).toISOString(),
+    }, admin);
+    assert.equal(created.status,200);
+    const {secret} = await created.json() as {secret:string};
+    assert.equal(typeof secret,'string');
+    const detail = async () => (await fetch('/api/admin/test-identities/by-name/fixture-rotation', {headers:admin})).json() as Promise<{secret:string|null; agent_command:string|null}>;
+    assert((await detail()).secret === secret);
+    const exchange = () => post('/api/test-auth/exchange', {name:'fixture-rotation', secret, target_subapp:'demo'});
+    const oldLogin = await exchange();
+    assert.equal(oldLogin.status,200);
+    const {login_url} = await oldLogin.json() as {login_url:string};
+    const oldCallback = new URL((await fetch(login_url)).headers.get('location')!);
+    setSigningKey('fixture-independent-signing-key');
+    const afterRotation = await detail();
+    assert.equal(afterRotation.secret === null,true);
+    assert.equal(afterRotation.agent_command === null,true);
+    assert.equal((await exchange()).status,200);
+    assert.equal((await fetch('/api/verify?app_id=demo', {
+      headers:{authorization:'Bearer ' + oldCallback.searchParams.get('token')}
+    })).status,401);
+  } finally { db.close(); }
+});
+test('legacy admin user routes neither return an old plaintext value nor record a new one', async () => {
+  const {db, fetch, post} = fixture();
+  try {
+    const admin = {authorization:'Basic ' + btoa('fixture-admin:fixture-admin-only')};
+    const created = await post('/admin/users', {
+      username:'sample-admin-user', name:'Synthetic User', password:'Synthetic-Strong-2026'
+    }, admin);
+    assert.equal(created.status,200);
+    const {uuid} = await created.json() as {uuid:string};
+    const raw = () => db.prepare('SELECT password_plain FROM users WHERE uuid=?').get(uuid) as {password_plain:string|null};
+    assert.equal(raw().password_plain === null,true);
+    db.prepare('UPDATE users SET password_plain=? WHERE uuid=?').run('synthetic-legacy-stored-value',uuid);
+    const users = await (await fetch('/admin/users', {headers:admin})).json() as Array<Record<string,unknown>>;
+    assert.equal(users.some(user => Object.hasOwn(user,'password_plain')),false);
+    const changed = await fetch('/admin/users/' + uuid + '/password', {
+      method:'PUT', headers:{'content-type':'application/json', ...admin}, body:JSON.stringify({password:'Fixture-Replacement-2026'})
+    });
+    assert.equal(changed.status,200);
+    assert.equal(raw().password_plain === null,true);
+  } finally {db.close();}
+});

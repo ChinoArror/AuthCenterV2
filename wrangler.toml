@@ -1,0 +1,62 @@
+name = "auth-center-worker"
+main = "src/index.ts"
+compatibility_date = "2024-03-02"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+ENVIRONMENT = "development"
+RELEASE_MODE = "local"
+SITE_URL = "https://auth.example.invalid"
+PUBLIC_BASE_URL = "http://127.0.0.1:8788"
+REGISTRATION_MODE = "closed"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "auth-center-v24-local"
+database_id = "00000000-0000-4000-8000-000000000242"
+
+[[r2_buckets]]
+binding = "AVATAR_BUCKET"
+bucket_name = "auth-center-v24-local-avatars"
+
+[env.cloud]
+name = "auth-center-worker"
+workers_dev = false
+preview_urls = false
+
+[env.cloud.vars]
+ENVIRONMENT = "production"
+RELEASE_MODE = "bootstrap"
+SITE_URL = "https://accounts.aryuki.com"
+PUBLIC_BASE_URL = "https://accounts.aryuki.com"
+PUBLIC_HOST = "accounts.aryuki.com"
+CHINA_HOST = "accounts.aryuki.cn"
+ESA_ORIGIN_HOST = "accounts-origin.aryuki.com"
+REGISTRATION_MODE = "closed"
+
+[[env.cloud.routes]]
+pattern = "accounts.aryuki.com"
+custom_domain = true
+
+[[env.cloud.routes]]
+pattern = "accounts-origin.aryuki.com"
+custom_domain = true
+
+[[env.cloud.d1_databases]]
+binding = "DB"
+database_name = "auth-center-v2-db"
+database_id = "15dd0649-946b-482d-8721-1f7f0b1c2560"
+
+[[env.cloud.r2_buckets]]
+binding = "AVATAR_BUCKET"
+bucket_name = "auth-center-v2-save"
+
+[[env.cloud.services]]
+binding = "BILLING_SERVICE"
+service = "aryuki-billing-worker"

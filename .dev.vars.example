@@ -1,0 +1,19 @@
+# Only local values, never production credentials.
+JWT_SECRET=
+PASSWORD_PEPPER=
+ADMIN_PASSWORD_SECRET=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Alternative to the two Google values above.
+GOOGLE_OAUTH_CREDENTIALS=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET_KEY=
+EMAIL_FROM=
+CF_ACCOUNT_ID=
+CF_API_TOKEN=
+# Reserved, enable only after the independent reveal gate is implemented.
+CREDENTIAL_RECOVERY_KEY_V2=
+# Optional only when enabling the approved local edge-header verification setup.
+PROXY_ORIGIN_SECRET=

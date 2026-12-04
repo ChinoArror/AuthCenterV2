@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aryuki Auth Center</title>
+  <script>
+    try {
+      // ?theme=light|dark (sent by embedded app sign-in, e.g. a WeChat Mini Program following WeChat's setting) wins.
+      const requestedTheme = new URLSearchParams(location.search).get('theme');
+      const savedTheme = requestedTheme === 'light' || requestedTheme === 'dark' ? requestedTheme : localStorage.getItem('auth_center_theme');
+      document.documentElement.dataset.theme = savedTheme === 'light' || savedTheme === 'dark'
+        ? savedTheme
+        : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    } catch (_) {}
+    if (location.pathname.replace(/\/$/, '') === '/dash') document.documentElement.classList.add('booting-dash');
+    if (/^\/(login|register)(?:\/|$)/.test(location.pathname)) {
+      document.documentElement.classList.add('booting-auth');
+      var authBootError = '页面脚本未能完成加载';
+      window.addEventListener('error', function (event) {
+        if (event.target && event.target.tagName === 'SCRIPT' && event.target.type === 'module') {
+          authBootError = '登录脚本下载失败';
+        } else if (event.target === window) {
+          authBootError = '登录脚本运行出错';
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function () {
+        authBootError = '登录脚本运行出错';
+      });
+      window.addEventListener('DOMContentLoaded', function () {
+        window.setTimeout(function () {
+          var boot = document.getElementById('auth-boot');
+          if (!boot) return;
+          var detail = document.getElementById('auth-boot-detail');
+          if (detail) detail.textContent = authBootError;
+          boot.className = 'auth-boot-failed';
+        }, 8000);
+      });
+    }
+  </script>
+  <style>
+    html { background: #f5f5f5; color: #111; }
+    html[data-theme="dark"] { background: #0b0b0c; color: #f5f5f5; }
+    body { margin: 0; background: inherit; }
+    #dash-boot { display: none; min-height: 100dvh; align-items: center; justify-content: center; flex-direction: column; gap: 13px; font: 14px system-ui, sans-serif; }
+    html.booting-dash #dash-boot { display: flex; }
+    #dash-boot strong { font-size: 17px; }
+    #dash-boot span { opacity: .65; }
+    #dash-boot::before { content: ''; width: 32px; height: 32px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dash-boot-spin .8s linear infinite; }
+    @keyframes dash-boot-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #dash-boot::before { animation: none; } }
+    #auth-boot { display: none; min-height: 100dvh; box-sizing: border-box; padding: 24px; align-items: center; justify-content: center; flex-direction: column; gap: 12px; text-align: center; font: 16px/1.6 system-ui, sans-serif; }
+    html.booting-auth #auth-boot { display: flex; }
+    #auth-boot strong { font-size: 18px; }
+    #auth-boot-detail, #auth-boot-recovery { display: none; max-width: 32rem; }
+    #auth-boot.auth-boot-failed #auth-boot-detail, #auth-boot.auth-boot-failed #auth-boot-recovery { display: block; }
+    #auth-boot-recovery { color: inherit; opacity: .8; }
+  </style>
+  <link rel="icon" type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2310B981' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3C/svg%3E">
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-9NV66HSM65"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag() { dataLayer.push(arguments); }
+    gtag('js', new Date());
+    gtag('config', 'G-9NV66HSM65', {
+      send_page_view: false,
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false
+    });
+  </script>
+</head>
+
+<body>
+  <div id="root"><!--SEO_ROOT_START--><div id="dash-boot" role="status"><strong>Auth Center</strong><span>Restoring your session...</span></div><div id="auth-boot" role="status" aria-live="polite"><strong>正在打开登录页面</strong><span id="auth-boot-detail"></span><span id="auth-boot-recovery">如在 QQ 内打开，请回到 QQ 复制完整绑定链接，再用 Safari 打开；不要只复制 Auth Center 的登录地址。</span></div><!--SEO_ROOT_END--></div>
+  <noscript>登录页面需要 JavaScript。请在 Safari 中打开 QQ 消息里的完整绑定链接。</noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>
