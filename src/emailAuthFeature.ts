@@ -4,6 +4,7 @@ import { generateSalt, generateJWT, verifyJWT } from './auth';
 import { durableSessionActive, issueDurableSession } from './durableSession';
 import { resolveAppCallback } from './appCallback';
 import { passwordProblem } from './passwordPolicy';
+import { openEmailJob, sealEmailJob } from './emailJobPayload';
 
 type Ctx = any;
 
@@ -662,21 +663,51 @@ function renderEmail(templateName: string, payload: any) {
 export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string, payload: Record<string, unknown>, subjectOverride = '') {
   const rendered = renderEmail(templateName, payload);
   const id = crypto.randomUUID();
+  const sealed = await sealEmailJob(emailJobSecret(c), id, payload);
   await c.env.DB.prepare(`
     INSERT INTO email_jobs (id, to_email, subject, template_name, payload, status, attempts, created_at)
     VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)
-  `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, JSON.stringify({ ...payload, subject: rendered.subject }), nowIso()).run();
+  `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, sealed, nowIso()).run();
   c.executionCtx?.waitUntil?.(sendEmailJob(c, id));
   return id;
 }
 
+function emailJobSecret(c: Ctx) {
+  return envString(c, 'EMAIL_JOB_KEY') || (c.env.ENVIRONMENT !== 'production' ? envString(c, 'JWT_SECRET') : '');
+}
+
+const knownEmailRejections = new Set([
+  'E_VALIDATION_ERROR', 'E_SENDER_NOT_VERIFIED', 'E_RECIPIENT_NOT_ALLOWED', 'E_RECIPIENT_PLAN_RESTRICTED',
+  'E_RECIPIENT_SUPPRESSED', 'E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED', 'E_CONTENT_TOO_LARGE',
+]);
+const emailJobErrors = new Set([...knownEmailRejections, 'EMAIL_BINDING_UNAVAILABLE', 'EMAIL_DELIVERY_UNKNOWN',
+  'EMAIL_JOB_EXPIRED', 'EMAIL_JOB_PAYLOAD_UNAVAILABLE']);
+
 async function sendEmailJob(c: Ctx, jobId: string) {
-  const job: any = await c.env.DB.prepare('SELECT * FROM email_jobs WHERE id = ?').bind(jobId).first();
-  if (!job || job.status === 'sent') return;
-  const payload = safeJson(job.payload);
+  const job = await c.env.DB.prepare(`
+    UPDATE email_jobs SET status = 'sending', attempts = attempts + 1
+    WHERE id = ? AND status = 'pending' AND attempts < 5
+    RETURNING to_email, subject, template_name, payload, created_at
+  `).bind(jobId).first();
+  if (!job) return;
+  let payload;
+  try {
+    payload = await openEmailJob(emailJobSecret(c), jobId, job.payload);
+  } catch {
+    await c.env.DB.prepare("UPDATE email_jobs SET status = 'expired', payload = '{}', last_error = 'EMAIL_JOB_PAYLOAD_UNAVAILABLE' WHERE id = ?").bind(jobId).run();
+    return;
+  }
+  const expiresInMinutes = Number(payload.expire_minutes);
+  if (expiresInMinutes > 0 && Date.now() >= Date.parse(job.created_at) + expiresInMinutes * 60_000) {
+    await c.env.DB.prepare("UPDATE email_jobs SET status = 'expired', payload = '{}', last_error = 'EMAIL_JOB_EXPIRED' WHERE id = ?").bind(jobId).run();
+    return;
+  }
+  if (!c.env.EMAIL?.send) {
+    await c.env.DB.prepare("UPDATE email_jobs SET status = 'failed', last_error = 'EMAIL_BINDING_UNAVAILABLE' WHERE id = ?").bind(jobId).run();
+    return;
+  }
   const rendered = renderEmail(job.template_name, payload);
   try {
-    if (!c.env.EMAIL?.send) throw new Error('EMAIL binding is not configured.');
     const fromEmail = envString(c, 'EMAIL_FROM', `noreply@${EMAIL_DOMAIN}`);
     await c.env.EMAIL.send({
       to: job.to_email,
@@ -685,10 +716,14 @@ async function sendEmailJob(c: Ctx, jobId: string) {
       html: rendered.html,
       text: rendered.text,
     });
-    await c.env.DB.prepare("UPDATE email_jobs SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = NULL WHERE id = ?").bind(nowIso(), jobId).run();
-  } catch (error: any) {
-    await c.env.DB.prepare("UPDATE email_jobs SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE id = ?").bind(String(error?.message || error), jobId).run();
+  } catch (error) {
+    const code = String((error as { code?: string } | undefined)?.code || '');
+    const rejected = knownEmailRejections.has(code);
+    await c.env.DB.prepare('UPDATE email_jobs SET status = ?, last_error = ? WHERE id = ?')
+      .bind(rejected ? 'failed' : 'delivery_unknown', rejected ? code : 'EMAIL_DELIVERY_UNKNOWN', jobId).run();
+    return;
   }
+  await c.env.DB.prepare("UPDATE email_jobs SET status = 'sent', sent_at = ?, payload = '{}', last_error = NULL WHERE id = ?").bind(nowIso(), jobId).run();
 }
 
 async function createToken(c: Ctx, type: string, userId: string | null, email: string | null, value: string, expiresAt: string, metadata: Record<string, unknown> = {}) {
@@ -1850,15 +1885,27 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   app.get('/admin/auth/email-jobs', async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const { results } = await c.env.DB.prepare('SELECT * FROM email_jobs ORDER BY created_at DESC LIMIT 200').all();
-    return c.json({ ok: true, jobs: results || [] });
+    const { results } = await c.env.DB.prepare(`
+      SELECT id, to_email, subject, template_name, status, attempts, last_error, created_at, sent_at
+      FROM email_jobs ORDER BY created_at DESC LIMIT 200
+    `).all();
+    const jobs = (results || []).map((job: { last_error: string | null }) => ({
+      ...job,
+      last_error: job.last_error && emailJobErrors.has(job.last_error)
+        ? job.last_error : job.last_error ? 'EMAIL_JOB_FAILED' : null,
+    }));
+    return c.json({ ok: true, jobs });
   });
 
   app.post('/admin/auth/email-jobs/:id/retry', async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
     const id = c.req.param('id');
-    await c.env.DB.prepare("UPDATE email_jobs SET status = 'pending', last_error = NULL WHERE id = ?").bind(id).run();
+    const result = await c.env.DB.prepare(`
+      UPDATE email_jobs SET status = 'pending', last_error = NULL
+      WHERE id = ? AND status = 'failed' AND attempts < 5
+    `).bind(id).run();
+    if (!result.meta.changes) return c.json({ error: 'Email job cannot be safely retried' }, 409);
     c.executionCtx?.waitUntil?.(sendEmailJob(c, id));
     return c.json({ ok: true });
   });

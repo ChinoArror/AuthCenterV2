@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import worker from '../src/index';
+import { CORE_PUBLIC_PAGES } from '../src/seo';
+import { enqueueEmail } from '../src/emailAuthFeature';
 
 function fixture(releaseMode?: string) {
   const db = new DatabaseSync(':memory:');
@@ -36,14 +38,14 @@ function fixture(releaseMode?: string) {
   const env = {
     DB:binding, JWT_SECRET:'fixture-jwt-only', PASSWORD_PEPPER:'fixture-old-pepper', ENVIRONMENT:'test',
     PUBLIC_BASE_URL:'https://auth.example.invalid', RELEASE_MODE:releaseMode, ADMIN_USERNAME:'fixture-admin', ADMIN_PASSWORD_SECRET:'fixture-admin-only',
-    ASSETS:{fetch: async (url: string) => new URL(url).pathname.endsWith('/manifest.json') ? Response.json([]) : new Response('<html><head></head><body>Fixture</body></html>')},
+    ASSETS:{fetch: async (url: string) => new URL(url).pathname.endsWith('/manifest.json') ? Response.json(CORE_PUBLIC_PAGES) : new Response('<html><head></head><body>Fixture</body></html>')},
     ANALYTICS:{writeDataPoint() {}}
   };
   const fetch = (path:string, request?:RequestInit) => worker.fetch(new Request(new URL(path,env.PUBLIC_BASE_URL),request), env as any, {props:{}, waitUntil(promise: Promise<unknown>) { void promise.catch(() => {}); }, passThroughOnException() {}});
   const post = (path:string, input:unknown, headers:Record<string,string> = {}) => fetch(path, {
     method:'POST', body:JSON.stringify(input), headers:{'content-type':'application/json',...headers}
   });
-  return {db,fetch,post,setSigningKey(value: string) { env.JWT_SECRET = value; }};
+  return {db,env,fetch,post,setSigningKey(value: string) { env.JWT_SECRET = value; }};
 }
 
 test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota labels and expiry', async () => {
@@ -201,13 +203,60 @@ test('bootstrap gives visitors a public entry while sign-in stays closed', async
   const {db, fetch} = fixture('bootstrap');
   try {
     const root = await fetch('/', {headers:{'accept-language':'en'}});
-    assert.equal(root.status,302);
-    assert.match(root.headers.get('location') ?? '', /\/user\/docs\/en$/);
-    assert.match(root.headers.get('vary') ?? '', /Accept-Language/i);
+    assert.equal(root.status,200);
+    assert.match(root.headers.get('content-type') ?? '', /text\/html/);
+    assert.equal((await fetch('/auth-center-hero.webp')).status,200);
+    const docs = await fetch('/user/docs', {headers:{'accept-language':'en'}});
+    assert.equal(docs.status,302);
+    assert.match(docs.headers.get('location') ?? '', /\/user\/docs\/en$/);
+    assert.match(docs.headers.get('vary') ?? '', /Accept-Language/i);
     assert.equal((await fetch('/login')).status,503);
     assert.equal((await fetch('/assets/index-public.css')).status,200);
     assert.equal((await fetch('/assets/private.json')).status,503);
     assert.equal((await fetch('/',{method:'POST'})).status,503);
+  } finally {
+    db.close();
+  }
+});
+
+test('queued email secrets stay sealed, unknown sends cannot be retried, and completed jobs are scrubbed', async () => {
+  const { db, env, fetch } = fixture();
+  const pending: Array<Promise<unknown>> = [];
+  const code = '283741';
+  let sends = 0;
+  let reject = true;
+  const ctx = {
+    env: { ...env, EMAIL: { async send(message: { text: string }) {
+      assert.match(message.text, new RegExp(code));
+      sends++;
+      if (reject) throw new Error(`ambiguous provider reply including ${code}`);
+    } } },
+    executionCtx: { waitUntil(promise: Promise<unknown>) { pending.push(promise); } },
+  };
+  const send = () => enqueueEmail(ctx, 'qa@example.invalid', 'login_otp', { code, expire_minutes: 10 });
+  const row = (id: string) => db.prepare('SELECT payload, status, last_error, attempts FROM email_jobs WHERE id = ?').get(id);
+  const headers = { authorization: 'Basic ' + btoa('fixture-admin:fixture-admin-only') };
+  try {
+    const unknown = await send();
+    await pending.shift();
+    assert.equal(row(unknown)?.status, 'delivery_unknown');
+    assert.equal(row(unknown)?.last_error, 'EMAIL_DELIVERY_UNKNOWN');
+    assert.match(String(row(unknown)?.payload), /^v1\./);
+    assert.doesNotMatch(String(row(unknown)?.payload), new RegExp(code));
+    assert.equal((await fetch(`/admin/auth/email-jobs/${unknown}/retry`, { method: 'POST', headers })).status, 409);
+
+    reject = false;
+    const sent = await send();
+    await pending.shift();
+    assert.equal(row(sent)?.status, 'sent');
+    assert.equal(row(sent)?.payload, '{}');
+    assert.equal(row(sent)?.attempts, 1);
+    assert.equal(sends, 2);
+    const listed = await fetch('/admin/auth/email-jobs', { headers });
+    assert.equal(listed.status, 200);
+    const { jobs } = await listed.json() as { jobs: Array<Record<string, unknown>> };
+    assert.equal(jobs.length, 2);
+    assert.ok(jobs.every(job => !('payload' in job)));
   } finally {
     db.close();
   }

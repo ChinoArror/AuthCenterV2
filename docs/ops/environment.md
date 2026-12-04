@@ -1,6 +1,6 @@
 # AuthCenter V2 环境与 Secrets Inventory
 
-本页只记录名称、用途和阶段。所有者录入文件为工作区 `design/secret.txt`。环境分别核对并记录变量名及齐备状态，禁止显示值。当前文件尚未提供，不能核对生产已配置的值。用工作区 design/check-secret-inventory.ps1 仅检查名称和是否填写，不验证凭证真伪。
+本页只记录名称、用途和阶段。所有者使用工作区的 `design/secret.txt` 填写外部配置。正式 OAuth、Turnstile 和内部密钥已注入对应 Worker，验证范围为配置名与部署结果。真实 OAuth 回跳仍需验收。`design/check-secret-inventory.ps1` 只检查配置是否填写。
 
 | 名称 | 使用位置 | 供应、用途与缺失影响 |
 |---|---|---|
@@ -12,14 +12,15 @@
 | `TURNSTILE_SECRET_KEY`、`TURNSTILE_SITE_KEY` | `src/emailAuthFeature.ts` | 各环境独立站点，Secret 服务端，site key 可公开。缺失影响相应反滥用测试。 |
 | `CF_API_TOKEN`、`CF_ACCOUNT_ID` | `src/index.ts` / Analytics Engine 读接口 | 所有者提供最小权限的分析读凭证与账号 ID。部署凭证独立，分析 token 不复用。 |
 | `EMAIL` / `EMAIL_FROM`，`ANALYTICS` | Wrangler、邮件与观察模块 | 绑定与发信域由所有者按环境配置。合成 fixture 不发送外部邮件。 |
+| `EMAIL_JOB_KEY` | `src/emailJobPayload.ts` | 各环境独立随机密钥，保护发送队列中的验证码及私有链接。移除旧 key 前先处理待发任务。合成测试使用独立 fixture。 |
 | 边缘鉴权 `PROXY_ORIGIN_SECRET` | `src/oauthFlow.ts:57–69` | 旧 ESA 原始域识别读取。新版沿用受信边缘规则时按环境注入独立 Secret。 |
 | 非对称签发候选名 `AUTH_SIGNING_PRIVATE_JWK` / `AUTH_SIGNING_KEY_ID` | JWT/JWKS 合约，现有源码未接入 | 按 issuer 分环境生成，私钥是 Worker Secret，公开 JWKS 仅包含公钥和 key ID。 |
 | `SITE_URL`、`PUBLIC_BASE_URL`、`ENVIRONMENT`、`APP_NAME`、TTL 与注册策略；`DB`、`ASSETS`、`AVATAR_BUCKET`、未来 `BILLING` Service Binding | Wrangler 与 Auth 源码 | 公共变量、D1/R2 资源和内部绑定，这些不是 Secret，按环境单独设置。 |
 
-`scripts/init-local-secrets.ps1` 在没有 `.dev.vars` 时生成独立本地随机值。有权限的操作员只从生产秘密库向准确的目标 Worker 环境注入正式值，禁止将本地文件用于正式部署。`wrangler secret put` 会部署新版本，需部署许可。生产前扫描仓库历史、暂存区、前端构建物和 SDK，严格脱敏。当前新目录没有 Git 元数据，无法宣称已检查未来目标仓库的历史或暂存区。旧服务密钥轮换、旧资源删除需所有者另批。
+`scripts/init-local-secrets.ps1` 在没有 `.dev.vars` 时生成独立本地随机值。有权限的操作员从生产秘密库向准确的 Worker 环境注入正式值。`wrangler secret put` 会部署新版本。生产前扫描仓库历史、暂存区、前端构建物和 SDK，仅记录脱敏结果。旧服务密钥轮换和旧资源删除由所有者批准。
 
 [Cloudflare Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ## Cloudflare 部署环境
 
-在项目目录运行 node node_modules/wrangler/bin/wrangler.js deploy --env cloud。cloud 对应 auth-center-worker，D1 使用 auth-center-v2-db，头像 R2 使用 auth-center-v2-save。国际站是 accounts.aryuki.com，ESA 专用回源为 accounts-origin.aryuki.com。ESA_ORIGIN_TOKEN 应由 Workers Secrets 注入，真实值不进仓库。引导版公开健康检查和现有文档，账号、登录、注册和 Auth API 保持关闭。
+在项目目录运行 `node node_modules/wrangler/bin/wrangler.js deploy --env cloud`。cloud 对应 `auth-center-worker`，D1 使用 `auth-center-v2-db`，头像 R2 使用 `auth-center-v2-save`。国际站是 `accounts.aryuki.com`，ESA 专用回源为 `accounts-origin.aryuki.com`。引导版公开原样首页、健康检查和现有文档。使用绑定 `EMAIL`，允许发件人 `noreply@accounts.aryuki.com`。邮件本地测试使用模拟绑定。实际投递随正式登录、注册和安全通知流程验收。

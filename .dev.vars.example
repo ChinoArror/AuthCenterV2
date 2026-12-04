@@ -11,6 +11,7 @@ GITHUB_CLIENT_SECRET=
 TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=
 EMAIL_FROM=
+EMAIL_JOB_KEY=
 CF_ACCOUNT_ID=
 CF_API_TOKEN=
 # Reserved, enable only after the independent reveal gate is implemented.

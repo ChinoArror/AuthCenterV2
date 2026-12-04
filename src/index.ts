@@ -55,6 +55,7 @@ type Bindings = {
   TURNSTILE_SECRET_KEY?: string;
   PASSWORD_PEPPER?: string;
   EMAIL_FROM?: string;
+  EMAIL_JOB_KEY?: string;
   EMAIL?: any;
   REGISTRATION_MODE?: string;
   REGISTRATION_START_AT?: string;
@@ -89,17 +90,10 @@ app.use('*', async (c, next) => {
   }
   if (c.env.RELEASE_MODE === 'bootstrap') {
     const path = new URL(c.req.url).pathname;
-    const publicDocumentation = /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path) || path === '/privacy';
+    const publicPage = path === '/' || path === '/privacy' || /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path);
     const readOnly = c.req.method === 'GET' || c.req.method === 'HEAD';
-    if (readOnly && path === '/') {
-      const language = preferredDocsLanguage(c.req.header('Accept-Language') || null);
-      return new Response(null, {
-        status: 302,
-        headers: { Location: localizedDocsPath('/user/docs', language), 'Cache-Control': 'no-store', Vary: 'Accept-Language' }
-      });
-    }
-    const webAsset = /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
-    if (path !== '/healthz' && !(readOnly && (publicDocumentation || webAsset))) {
+    const webAsset = path === '/auth-center-hero.webp' || /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
+    if (path !== '/healthz' && !(readOnly && (publicPage || webAsset))) {
       return c.json({ code: 'auth_not_open' }, 503, {
         'Cache-Control': 'no-store', 'Retry-After': '60', 'X-Robots-Tag': 'noindex'
       });
@@ -3693,12 +3687,12 @@ app.get('*', async (c) => {
   }
   const production = c.env.ENVIRONMENT === 'production';
   const site = seoSiteUrl(c);
-  if (production && !['localhost', '127.0.0.1'].includes(url.hostname) && url.origin !== site) {
+  if (production && !c.get('ingressPublicOrigin') && !['localhost', '127.0.0.1'].includes(url.hostname) && url.origin !== site) {
     return Response.redirect(`${site}${url.pathname}${url.search}`, 301);
   }
   if (url.pathname !== path || url.pathname === '/index.html') {
     const target = url.pathname === '/index.html' ? '/' : path;
-    return Response.redirect(`${url.origin}${target}${url.search}`, 301);
+    return Response.redirect(`${getRequestOrigin(c)}${target}${url.search}`, 301);
   }
   if (path.startsWith('/_seo/')) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex' } });
 

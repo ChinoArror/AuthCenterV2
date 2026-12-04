@@ -38,6 +38,7 @@ PUBLIC_BASE_URL = "https://accounts.aryuki.com"
 PUBLIC_HOST = "accounts.aryuki.com"
 CHINA_HOST = "accounts.aryuki.cn"
 ESA_ORIGIN_HOST = "accounts-origin.aryuki.com"
+EMAIL_FROM = "noreply@accounts.aryuki.com"
 REGISTRATION_MODE = "closed"
 
 [[env.cloud.routes]]
@@ -60,3 +61,7 @@ bucket_name = "auth-center-v2-save"
 [[env.cloud.services]]
 binding = "BILLING_SERVICE"
 service = "aryuki-billing-worker"
+
+[[env.cloud.send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@accounts.aryuki.com"]

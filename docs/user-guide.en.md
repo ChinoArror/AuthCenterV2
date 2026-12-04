@@ -1,6 +1,8 @@
 # User guide
 
-> Updated: 2026-10-24
+> Updated: 2026-12-05
+
+The new `accounts.aryuki.com` site currently serves the homepage and documentation. The sign-in, registration, and account security steps below apply when the new account service opens. For an existing app, continue using its current sign-in entry point.
 
 Some apps offer both `.com` and `.cn` entry points. When the app's `.cn` callback switch is on, sign-in from `.cn` returns to its matching `.cn` address; when it is off, sign-in returns to the original `.com` address. If that page cannot open, ask the app administrator to check the allowed domains.
 
