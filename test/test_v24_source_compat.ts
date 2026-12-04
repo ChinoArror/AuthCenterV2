@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import worker from '../src/index';
 
-function fixture() {
+function fixture(releaseMode?: string) {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   const binding = {
@@ -35,7 +35,7 @@ function fixture() {
   };
   const env = {
     DB:binding, JWT_SECRET:'fixture-jwt-only', PASSWORD_PEPPER:'fixture-old-pepper', ENVIRONMENT:'test',
-    PUBLIC_BASE_URL:'https://auth.example.invalid', ADMIN_USERNAME:'fixture-admin', ADMIN_PASSWORD_SECRET:'fixture-admin-only',
+    PUBLIC_BASE_URL:'https://auth.example.invalid', RELEASE_MODE:releaseMode, ADMIN_USERNAME:'fixture-admin', ADMIN_PASSWORD_SECRET:'fixture-admin-only',
     ASSETS:{fetch: async (url: string) => new URL(url).pathname.endsWith('/manifest.json') ? Response.json([]) : new Response('<html><head></head><body>Fixture</body></html>')},
     ANALYTICS:{writeDataPoint() {}}
   };
@@ -196,4 +196,19 @@ test('legacy admin user routes neither return an old plaintext value nor record 
     assert.equal(changed.status,200);
     assert.equal(raw().password_plain === null,true);
   } finally {db.close();}
+});
+test('bootstrap gives visitors a public entry while sign-in stays closed', async () => {
+  const {db, fetch} = fixture('bootstrap');
+  try {
+    const root = await fetch('/', {headers:{'accept-language':'en'}});
+    assert.equal(root.status,302);
+    assert.match(root.headers.get('location') ?? '', /\/user\/docs\/en$/);
+    assert.match(root.headers.get('vary') ?? '', /Accept-Language/i);
+    assert.equal((await fetch('/login')).status,503);
+    assert.equal((await fetch('/assets/index-public.css')).status,200);
+    assert.equal((await fetch('/assets/private.json')).status,503);
+    assert.equal((await fetch('/',{method:'POST'})).status,503);
+  } finally {
+    db.close();
+  }
 });

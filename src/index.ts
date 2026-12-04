@@ -91,7 +91,15 @@ app.use('*', async (c, next) => {
     const path = new URL(c.req.url).pathname;
     const publicDocumentation = /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path) || path === '/privacy';
     const readOnly = c.req.method === 'GET' || c.req.method === 'HEAD';
-    if (path !== '/healthz' && !(readOnly && publicDocumentation)) {
+    if (readOnly && path === '/') {
+      const language = preferredDocsLanguage(c.req.header('Accept-Language') || null);
+      return new Response(null, {
+        status: 302,
+        headers: { Location: localizedDocsPath('/user/docs', language), 'Cache-Control': 'no-store', Vary: 'Accept-Language' }
+      });
+    }
+    const webAsset = /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
+    if (path !== '/healthz' && !(readOnly && (publicDocumentation || webAsset))) {
       return c.json({ code: 'auth_not_open' }, 503, {
         'Cache-Control': 'no-store', 'Retry-After': '60', 'X-Robots-Tag': 'noindex'
       });
