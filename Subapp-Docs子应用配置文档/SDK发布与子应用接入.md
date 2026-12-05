@@ -116,3 +116,10 @@ console.log('Both transports passed');
 ## 版本更新与后续发布
 
 安装同一代的依赖组合，查阅发布版本与变更记录，先验证现有持久化会话和幂等恢复的兼容性。兼容修复提升补丁版本，对外可见的兼容功能提升次版本，破坏性变更升级主版本。已发布版本保留。后续发布需明确授权。用组织具备写权限的认证，在 BillingCenter 执行构建、测试、打包内容审计和独立安装，按 shared-types → auth/billing/AI → storage/transfer/Vue 的实际依赖顺序发布。用 `npm publish ./artifacts/<tarball>.tgz --registry=https://npm.pkg.github.com --access=restricted --tag=alpha` 发布当前 Alpha 系列，并重新执行 registry 安装测试。
+## Billing 跳转、回调与 App 版本
+
+账单、订阅、用量及权益入口统一使用 `https://billing.aryuki.com/user`，或使用已登记的 `view=usage`、`view=subscriptions`、`view=transactions`、`view=apps`、`view=storage` 等工作台目标。Billing 通过自己的权限记录鉴别管理员，管理员进入 `/dash`，个人进入 `/user/{uuid}`。公开品牌链接与商城使用 `/` 和 `/store`。
+
+新 App 在 AuthCenter AdminDash 直接登记为 V2。可编辑 Display Name，创建后的 App ID 保持固定。在 App Configuration 中为每个环境登记精确的 HTTPS 回调。已有 Legacy App 保持旧机制，完成代码适配后可预览并确认单向转换。Billing 确认后切换计量权威。若同步暂停，修正配置后重试同一转换。纯诊断 Integration Check 不影响 App 部署。
+
+AI 与存储统计只展示已启用的能力，数据从 Billing 读取。普通用户在 AuthCenter 和 Billing 顶部可查看相同通知，Billing 使用 AuthCenter 的当前账号资料和头像。

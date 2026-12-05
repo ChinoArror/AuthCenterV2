@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ThemeToggle, useThemeMode } from './theme';
+import { AccountNotices } from './AccountNotices';
 import { API_BASE, formatDateTime, useRequiredUserSession } from './userPortal';
 import DatePicker from './DatePicker';
 
@@ -603,6 +604,8 @@ export default function UserHome() {
           </div>
           <div className="flex items-center gap-2">
             <Link to="/user/docs" className="ui-button-secondary inline-flex items-center justify-center gap-2" aria-label="User guide"><BookOpen className="h-4 w-4" /><span className="hidden sm:inline">Guide</span></Link>
+            <AccountNotices />
+            <a className="ui-button-secondary" href="https://billing.aryuki.com/user">View Billing</a>
             <ThemeToggle theme={theme} onChange={setTheme} />
             <button type="button" onClick={signOut} className="ui-button-secondary inline-flex items-center justify-center gap-2">
               <LogOut className="h-4 w-4" /> Sign out

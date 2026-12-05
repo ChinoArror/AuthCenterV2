@@ -53,6 +53,7 @@ type Bindings = {
   AUTH_V2_RECEIPT_KEY?: string;
   AUTH_IDENTITY_EPOCH?: string;
   BILLING_SERVICE?: Fetcher;
+  AUTH_REGISTRY_SYNC_TOKEN?: string;
   SIGNUP_GIFTS_ENABLED?: string;
   SIGNUP_GIFT_SERVICE_TOKEN?: string;
   CF_ACCOUNT_ID: string;
@@ -1231,6 +1232,27 @@ app.get('/api/session', async (c) => {
   const activeSession = await authenticateCookieSession(c, true);
   if (!activeSession) return c.json({ active: false }, 401);
   return c.json({ active: true, user: activeSession.payload, token: activeSession.token });
+});
+
+app.on(['GET','POST'],'/api/account/notifications',async c=>{
+  const identity=await authenticateCookieSession(c,true);
+  if (!identity) return c.json({code:'authentication_required'},401,{'Cache-Control':'no-store'});
+  if (c.req.method==='POST' && c.req.header('Origin')!==getRequestOrigin(c)) {
+    return c.json({code:'invalid_origin'},403,{'Cache-Control':'no-store'});
+  }
+  const token=c.env.AUTH_REGISTRY_SYNC_TOKEN;
+  if (!c.env.BILLING_SERVICE || typeof token!=='string' || token.length<32) {
+    return c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'});
+  }
+  const target=new URL('https://billing-registry.internal/v1/internal/account-notifications');
+  if (c.req.query('summary')==='1') target.searchParams.set('summary','1');
+  const post=c.req.method==='POST';
+  if (post && Number(c.req.header('Content-Length'))>1024) return c.json({code:'invalid_notification_selection'},400);
+  return c.env.BILLING_SERVICE.fetch(new Request(target,{
+    method:c.req.method,headers:{authorization:'Bearer '+token,
+      'x-aryuki-account-subject':identity.payload.uuid,...(post?{'content-type':'application/json'}:{})},
+    body:post ? c.req.raw.body : undefined,redirect:'manual',signal:AbortSignal.timeout(5000),
+  })).catch(()=>c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'}));
 });
 
 app.post('/api/auth/session/continue', async (c) => {

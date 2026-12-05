@@ -171,8 +171,10 @@ export default function AppDetails() {
                         <h1 className="text-3xl font-semibold text-[var(--text-primary)]">
                             App Configuration
                         </h1>
-                        <p className="text-purple-200/60 font-mono mt-1 flex items-center gap-2">
-                            ID: {appData.app_id}
+                        <p className="mt-2 flex flex-wrap items-center gap-2 text-[var(--text-secondary)]">
+                            <span>{appData.app_name}</span><span>·</span>
+                            <span>App ID <code className="text-[var(--text-primary)]">{appData.app_id}</code></span>
+                            <span>· {legacy ? 'Legacy' : 'V2'} · {appData.status}</span>
                             {useAgentLimit && <span className="bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded text-xs">Agent Limit Enabled</span>}
                         </p>
                     </div>
@@ -190,21 +192,23 @@ export default function AppDetails() {
                     <h2 className="text-xl font-semibold mb-6 flex items-center gap-2"><Settings className="w-5 h-5 text-purple-400" /> App Details</h2>
                     <div className="grid md:grid-cols-2 gap-6">
                         <div>
-                            <label className="block text-sm font-medium text-white/70 mb-2">Display Name</label>
+                            <label htmlFor="legacy-app-name" className="block text-sm font-medium text-[var(--text-secondary)] mb-2">Display Name</label>
                             <input
+                                id="legacy-app-name"
                                 type="text"
                                 value={displayName}
                                 onChange={e => setDisplayName(e.target.value)}
-                                className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-purple-500 outline-none transition-all"
+                                className="ui-input w-full px-4 py-3"
                             />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-white/70 mb-2">Callback URL</label>
+                            <label htmlFor="legacy-app-callback" className="block text-sm font-medium text-[var(--text-secondary)] mb-2">Callback URL</label>
                             <input
-                                type="text"
+                                id="legacy-app-callback"
+                                type="url"
                                 value={callbackUrl}
                                 onChange={e => setCallbackUrl(e.target.value)}
-                                className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-purple-500 outline-none transition-all"
+                                className="ui-input w-full px-4 py-3"
                             />
                         </div>
                         <div className="md:col-span-2">
@@ -221,8 +225,8 @@ export default function AppDetails() {
                                     />
                                 </div>
                                 <div>
-                                    <span className="text-sm font-medium text-emerald-300">开启 Agent 用量限制 (Enable Agent Limits)</span>
-                                    <p className="text-xs text-white/40 mt-0.5">Toggle quota tracking, limits, and charting for API requests coming through this app.</p>
+                                    <span className="text-sm font-medium text-[var(--text-primary)]">Enable Agent Limits</span>
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">Apply the existing Legacy request and token limits.</p>
                                 </div>
                             </label>
                         </div>

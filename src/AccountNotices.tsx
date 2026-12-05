@@ -1,0 +1,80 @@
+import React, {useEffect,useId,useState} from 'react';
+import { Bell, Check } from 'lucide-react';
+import { ThemeToggle, useThemeMode } from './theme';
+
+type Notice={id:string;title:string;body:string;created_at:string;category:string;important:boolean;read:boolean};
+type Feed={unread_count:number;items:Notice[]};
+const endpoint='/api/account/notifications';
+
+export function AccountNotices({page=false}:{page?:boolean}) {
+  const id=useId();
+  const [feed,setFeed]=useState<Feed|null>(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const refresh=React.useCallback(async ()=>{
+    try {
+      const response=await fetch(endpoint+(page?'':'?summary=1'),{credentials:'same-origin',signal:AbortSignal.timeout(6000)});
+      if (!response.ok) {setFeed(null);setError(response.status===401?'Sign in to view notifications.':'Notifications are unavailable.');return;}
+      setFeed(await response.json());setError('');
+    } catch { setError('Notifications could not be loaded.'); }
+  },[page]);
+  useEffect(()=>{
+    const activate=()=>{ if (!document.hidden) void refresh(); };
+    activate();
+    document.addEventListener('visibilitychange',activate);
+    const interval=window.setInterval(activate,60000);
+    return ()=>{document.removeEventListener('visibilitychange',activate);window.clearInterval(interval);};
+  },[refresh]);
+  async function mark(notice?:string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},
+        body:JSON.stringify(notice?{id:notice}:{all:true})});
+      if (!response.ok) throw new Error();
+      await refresh();
+    } catch {setError('Could not mark notifications as read.');}
+    finally {setBusy(false);}
+  }
+  const unread=feed?.unread_count ?? 0;
+  const content=<>
+    {page?<h1 className="text-2xl font-semibold">Notifications</h1>:<h2 className="text-lg font-semibold">Notifications</h2>}
+    {error && <p className="mt-3" role="status">{error}</p>}
+    {!error && (!feed ? <p role="status">Loading…</p> : !feed.items.length ? <p className="my-3 text-[var(--text-secondary)]">No {page?'':'unread '}notifications.</p> : null)}
+    {unread>0 && <button type="button" className="ui-button-secondary my-2" disabled={busy} onClick={()=>void mark()}>Mark all as read</button>}
+    <ul className="divide-y divide-[var(--border)]">
+      {feed?.items.map(item=><li key={item.id} className="py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div><p className="font-semibold">{item.title}</p><p className="text-xs text-[var(--text-secondary)]">
+            {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>{item.important?' · Important':''}
+          </p></div>
+          {!item.read && <button type="button" className="ui-icon-button shrink-0" disabled={busy} aria-label={'Mark '+item.title+' as read'} onClick={()=>void mark(item.id)}><Check size={18} aria-hidden="true"/></button>}
+        </div>
+        <p className="mt-1 text-sm">{item.body}</p>
+      </li>)}
+    </ul>
+    <div className="mt-3 flex flex-wrap gap-3">
+      {!page && <a href="/account/notifications">View all notifications</a>}
+      <a href="https://billing.aryuki.com/user?view=settings">Notification settings</a>
+    </div>
+  </>;
+  if (page) return <section className="ui-card p-5">{content}</section>;
+  return <>
+    <button type="button" className="ui-icon-button relative" popoverTarget={id} onClick={()=>void refresh()}
+      aria-label={unread>0 ? `Notifications, ${unread} unread` : 'Notifications'}>
+      <Bell size={20} aria-hidden="true"/>
+      {unread>0 && <span className="ac-notice-count" aria-hidden="true">{unread>99?'99+':unread}</span>}
+    </button>
+    <div popover="auto" id={id} className="ac-notice-popup">{content}</div>
+  </>;
+}
+
+export function AccountNoticesPage() {
+  const {theme,setTheme}=useThemeMode();
+  return <main className="dashboard-theme min-h-dvh p-4 md:p-8" data-theme={theme}>
+    <div className="mx-auto grid max-w-3xl gap-4">
+      <div className="flex items-center justify-between"><a href="/">Aryuki AuthCenter</a><ThemeToggle theme={theme} onChange={setTheme}/></div>
+      <AccountNotices page />
+    </div>
+  </main>;
+}

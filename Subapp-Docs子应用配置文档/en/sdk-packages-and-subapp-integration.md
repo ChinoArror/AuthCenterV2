@@ -100,3 +100,10 @@ console.log('Both transports passed');
 ## Updating and publishing
 
 Pin a compatible package set and test persisted sessions, idempotent operations, HTTP and binding integration before upgrading. Use SemVer and keep existing published versions. Obtain authorization for each new release. Build, test, pack and inspect the archives, then publish shared-types first, followed by its consumers in dependency order. For this alpha series, use `npm publish ./artifacts/<tarball>.tgz --registry=https://npm.pkg.github.com --access=restricted --tag=alpha`. Verify each version with an independent install from GitHub Packages.
+## Billing links, callbacks and App versions
+
+Use `https://billing.aryuki.com/user` for billing, subscription, usage and purchase links. Named workspace targets include `?view=usage`, `?view=subscriptions`, `?view=transactions`, `?view=apps` and `?view=storage`. Billing resolves the workspace using its own administrator grants. Its public home and store are `/` and `/store`.
+
+Register new Apps as V2. An App ID stays fixed, while its display name and exact HTTPS callback list can be edited. Legacy Apps retain their existing behavior until a confirmed conversion is acknowledged by Billing. Update and test the App's SDK integration first. If Billing reports a pending configuration, correct it and retry the same conversion. The integration check is diagnostic.
+
+Enabled App capabilities determine whether AuthCenter shows Billing AI and storage analytics. Personal notifications share read status across both services. Billing retrieves profile and avatar information for the active AuthCenter identity.

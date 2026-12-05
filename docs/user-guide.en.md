@@ -2,7 +2,7 @@
 
 > Updated: 2026-12-05
 
-The new `accounts.aryuki.com` site currently serves the homepage and documentation. The sign-in, registration, and account security steps below apply when the new account service opens. For an existing app, continue using its current sign-in entry point.
+Use `accounts.aryuki.com` to sign in, manage your account or read the guides. For an existing app, continue using its current sign-in entry point.
 
 Some apps offer both `.com` and `.cn` entry points. When the app's `.cn` callback switch is on, sign-in from `.cn` returns to its matching `.cn` address; when it is off, sign-in returns to the original `.com` address. If that page cannot open, ask the app administrator to check the allowed domains.
 
@@ -65,3 +65,6 @@ When available, open your account security settings after signing in again. Add 
 ## App versions and access
 
 New Apps use V2. Older Apps can use their compatible sign-in and authorization until an administrator converts them. App IDs and user UUIDs stay the same. Billing honors verified permanent access after conversion. While the central session is valid, the V2 App can renew its App session in the background.
+## Billing and notifications
+
+Use **View Billing** in AuthCenter or visit `https://billing.aryuki.com/user` to open your workspace. Access grants determine whether you see your account or Billing administration. The bell shows shared unread notifications. Use the account menu to open AuthCenter profile and security settings.

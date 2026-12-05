@@ -9,6 +9,7 @@ import ChangePassword from './ChangePassword';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
 import AppDetails from './AppDetails';
+import { AccountNotices, AccountNoticesPage } from './AccountNotices';
 import AppVersionForm from './AppVersionForm';
 import AdminPasskeyManage from './AdminPasskeyManage';
 import UserPasskeyManage from './UserPasskeyManage';
@@ -900,6 +901,7 @@ function Dashboard() {
               <p className="text-sm md:text-base text-[var(--text-secondary)] mt-2">A cleaner, token-driven dashboard with consistent cards, light and dark modes, and the same underlying product logic.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
+              <AccountNotices />
               <ThemeToggle theme={theme} onChange={setTheme} />
               <Link
                 to={`/admin/passkey`}
@@ -1435,6 +1437,7 @@ export default function App() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/account/security" element={<AccountSecurityPage />} />
+      <Route path="/account/notifications" element={<AccountNoticesPage />} />
       <Route path="/user/docs" element={<DocsLanguageRedirect kind="user" />} />
       <Route path="/user/docs/:language" element={<UserDocsPage />} />
       <Route path="/user" element={<UserIndexRedirect />} />

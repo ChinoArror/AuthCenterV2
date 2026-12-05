@@ -304,7 +304,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
     const operation = c.req.param('operation');
-    if (!['introspect', 'token', 'revoke', 'app-config'].includes(operation)) return c.notFound();
+    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile'].includes(operation)) return c.notFound();
     if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
@@ -323,9 +323,32 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       }
       const grant = await authenticatedGrant(c, client.app_id);
       if (!grant) return error(c, 'invalid_token', 401);
+      if (operation==='billing-profile') {
+        if (client.app_id!=='billing') return error(c,'insufficient_scope',403);
+        if (grant.device_kind==='admin' && grant.user_id==='admin') {
+          return c.json({sub:'admin',username:c.env.ADMIN_USERNAME || 'admin',display_name:'Admin',avatar:false},200,headers);
+        }
+        const profile=await c.env.DB.prepare(`SELECT uuid,username,name,(avatar_key IS NOT NULL OR avatar_data LIKE 'data:image/%') AS avatar
+          FROM users WHERE uuid=? AND status='active'`).bind(grant.user_id).first();
+        if (!profile) return error(c,'invalid_token',401);
+        return c.json({sub:profile.uuid,username:profile.username,display_name:profile.name || profile.username,avatar:Boolean(profile.avatar)},200,headers);
+      }
       if (operation === 'introspect') {
-        if (body.required_scope === undefined) return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id,
-          ...(grant.device_kind==='admin' ? {identity_type:'admin'} : {}) },200,headers);
+        if (body.required_scope === undefined) {
+          const adminSession=grant.device_kind==='admin'
+            ? await c.env.DB.prepare('SELECT unixepoch(created_at) AS authenticated_at FROM admin_auth_sessions WHERE id=? AND revoked_at IS NULL').bind(grant.device_id).first()
+            : null;
+          return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id,
+            ...(grant.device_kind==='admin' ? {identity_type:'admin',authenticated_at:adminSession?.authenticated_at ?? null} : {}) },200,headers);
+        }
+        if (body.required_scope==='ai:generate') {
+          const meter=await c.env.DB.prepare(`SELECT 1 AS enabled FROM app_version_commands c JOIN apps a USING(app_id)
+            WHERE c.app_id=? AND c.state='applied' AND a.app_version='v2' AND a.status='active'
+            AND EXISTS(SELECT 1 FROM json_each(c.config_json,'$.resource_meters') WHERE value='ai')`).bind(client.app_id).first();
+          return meter?.enabled===1 && grant.device_kind==='user'
+            ? c.json({active:true,sub:grant.user_id,client_id:grant.app_id,sid:grant.id},200,headers)
+            : error(c,'insufficient_scope',403);
+        }
         if (body.required_scope !== 'storage:meter') return error(c,'insufficient_scope',403);
         const storage = await readStorageApp(c,client.app_id);
         return storage ? c.json({ active:true, sub:grant.user_id,client_id:grant.app_id,sid:grant.id,storage },200,headers)
