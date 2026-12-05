@@ -10,9 +10,9 @@
 
 ## 已发布的软件包
 
-本轮本地候选 0.1.0-alpha.2 的 Auth SDK 只声明 app 范围撤销，并提供服务身份、scope 和 App 访问检查。Billing 的 Checkout 与 Portal 迁到同源浏览器客户端 BillingBrowserClient，SubApp 服务端采用 attachment 方法。以下 alpha.1 接口说明应结合已知限制使用。
+Auth SDK 0.1.0-alpha.2 提供 App 范围撤销、服务身份、scope 和 App 访问检查。Billing 的 Checkout 与 Portal 由 Billing 同源浏览器上的 BillingBrowserClient 调用。SubApp 后端使用 attachment 方法。
 
-七个包均为 **0.1.0-alpha.1**，发布到 GitHub Packages 的 `aryuki-dev` 组织，安装需要该包的读取权限。Registry 使用 `https://npm.pkg.github.com`，发布标签为 `alpha`。Alpha 版本以精确版本安装。
+Auth、Billing、Storage 为 **0.1.0-alpha.2**，其余四个包为 **0.1.0-alpha.1**，发布到 GitHub Packages 的 `aryuki-dev` 组织，安装需要该包的读取权限。Registry 使用 `https://npm.pkg.github.com`，发布标签为 `alpha`。Alpha 版本以精确版本安装。
 
 | 软件包 | 使用场景 | Aryuki 依赖 |
 | --- | --- | --- |
@@ -43,14 +43,14 @@
 
 ```powershell
 npm.cmd whoami --registry=https://npm.pkg.github.com
-npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
 ```
 
 **Git Bash**
 
 ```bash
 npm whoami --registry=https://npm.pkg.github.com
-npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
 ```
 
 **Cloudflare Workers Builds** 在 Builds 的环境变量与 Secrets 中添加 `GITHUB_PACKAGES_TOKEN`，值为有包读取权限的 `<READ_PACKAGES_PAT>`。使用含变量引用的项目 `.npmrc`、提交 lockfile，并用 npm 的常规依赖安装。该凭证只供构建器访问包。运行时的 App 服务凭据通过 Workers Secrets 注入。
@@ -62,7 +62,7 @@ npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth
 | SDK | 调用和返回 |
 | --- | --- |
 | Auth | `authorizeUrl(origin,{redirectUri,state,challenge}) → URL`；`exchange({code,verifier,redirectUri},options)` 与 `refresh(refreshToken,requestId,options) → SessionGrant`；`verifyUserToken(options,'storage:meter')` 返回 `active/sub/client_id/sid/storage?`；`getAppConfig(options)` 返回 `app_id/scopes/storage`；`revoke({scope},options)`；`exchangeTestAccess({name,secret,targetSubapp?},options)` 及 `verifyLegacy(token, options)` |
-| Billing | `usage(options) → UsageSummary`；`entitlements(options) → {items}`；`listModels(options,capability?) → {items}`；`storagePolicy(appId,options) → StoragePolicy`；`reserveAttachment`、`commitAttachment`、`renewAttachment`、`releaseAttachment`、`storageReservation`、`storageBreakdown` 处理存储生命周期与用量；`checkout({price_code,quantity,operation_id},options) → {order_id,url}`；`portal(options) → {url}` |
+| Billing | `usage(options) → UsageSummary`；`entitlements(options) → {items}`；`listModels(options,capability?) → {items}`；`storagePolicy(appId,options) → StoragePolicy`；`reserveAttachment`、`commitAttachment`、`renewAttachment`、`releaseAttachment`、`storageReservation`、`storageBreakdown` 处理存储生命周期与用量；`BillingBrowserClient.checkout({price_code,quantity,operation_id},signal?) → {order_id,url}`；`BillingBrowserClient.portal(signal?) → {url}`。两者均要求 Billing 同源 Cookie |
 | AI | `generate({input,model_code?,operation_id},options) → {request_id,text}`；`stream(input,options) → AsyncGenerator<AiEvent>`，事件为 `start`、`delta`、`error` 或 `end` |
 | Storage | `createStorageHandler({appId,db,adapter,billing,authenticate})` 在 SubApp Worker 处理文件会话；`R2BindingAdapter`、`S3CompatibleAdapter` 对象后端；`TransferClient(options)` 管理传输，`IndexedDbTransfers` 保存恢复元数据；`StorageUploader` 通过 `UploadController` 接入，并导入 `@aryuki-dev/storage-vue/style.css` |
 

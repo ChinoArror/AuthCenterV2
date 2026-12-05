@@ -8,7 +8,7 @@ Existing Apps remain Legacy until an administrator converts them. Adapt the SubA
 
 App IDs, user UUIDs, historical permissions and verified permanent entitlements survive conversion. A historical permission alone does not establish a paid entitlement. Billing authorizes V2 commercial access and meters usage. Verify ordinary sign-in, grandfathered access, session revocation and background renewal during each App cutover.
 
-The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin the published alpha version `0.1.0-alpha.1` while integrating.
+The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin Auth, Billing and Storage to `0.1.0-alpha.2`. Pin the other four packages to `0.1.0-alpha.1`.
 
 | Package | Use | Aryuki dependencies |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ The seven packages use the private `aryuki-dev` GitHub Packages registry, `https
 
 ## Install
 
-The unreleased Auth, Billing and Storage candidates are 0.1.0-alpha.2. App revocation uses scope app. Use BillingBrowserClient for Checkout and Portal from the Billing browser origin. For server-side storage, use the attachment lifecycle methods. The remote alpha.1 packages remain the published releases.
+App revocation uses scope app. Use BillingBrowserClient for Checkout and Portal from the Billing browser origin. For server-side storage, use the attachment lifecycle methods.
 
 Add the package scope to the project `.npmrc` and authenticate with a classic GitHub PAT that has `read:packages` and package access. Authorize the token for organization SSO where required.
 
@@ -34,14 +34,14 @@ PowerShell:
 
 ```powershell
 npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
 ```
 
 Git Bash:
 
 ```bash
 npm login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
 ```
 
 For Cloudflare Workers Builds, add the build secret `GITHUB_PACKAGES_TOKEN` with value `<READ_PACKAGES_PAT>` and commit the lockfile and the following variable reference in `.npmrc`.
@@ -56,7 +56,7 @@ For Cloudflare Workers Builds, add the build secret `GITHUB_PACKAGES_TOKEN` with
 1. Register the App ID, exact HTTPS callbacks and audience. Provision an independent service credential in the SubApp Worker.
 2. Use `AuthClient.authorizeUrl(origin,{redirectUri,state,challenge})` with PKCE S256. Validate state before calling `exchange({code,verifier,redirectUri},options)`. The BFF stores the returned `SessionGrant` server-side and sets a Secure, HttpOnly host-only cookie.
 3. Use `refresh(refreshToken,requestId,options)` with the same request ID for concurrent retries and `revoke({scope},options)` for logout. Read `verifyUserToken(options,scope?)` and `getAppConfig(options)` for scope and audience evidence. CLI Test Access uses `exchangeTestAccess({name,secret,targetSubapp?},options)` and legacy clients can call `verifyLegacy(token,options)`.
-4. Pass a service credential and the matching user access token to Billing. `usage(options)` returns `UsageSummary`; `entitlements(options)` and `listModels(options,capability?)` return `{items}`. `checkout({price_code,quantity,operation_id},options)` returns an order ID and hosted URL. `portal(options)` returns a hosted URL. Availability depends on the environment. `AiClient.generate({input,model_code?,operation_id},options)` returns `{request_id,text}`; `stream(input,options)` yields typed SSE events.
+4. Pass a service credential and the matching user access token to Billing. `usage(options)` returns `UsageSummary`; `entitlements(options)` and `listModels(options,capability?)` return `{items}`. On the Billing browser origin, `BillingBrowserClient.checkout({price_code,quantity,operation_id},signal?)` returns an order ID and hosted URL. `BillingBrowserClient.portal(signal?)` returns a hosted URL. Availability depends on the environment. `AiClient.generate({input,model_code?,operation_id},options)` returns `{request_id,text}`; `stream(input,options)` yields typed SSE events.
 5. For files, call `storagePolicy(appId,options)`, then `reserveAttachment`, `commitAttachment`, `renewAttachment` or `releaseAttachment` with the operation ID. The SubApp Worker uses `createStorageHandler({appId,db,adapter,billing,authenticate})` and its own bucket. The browser can use `TransferClient` and optionally `StorageUploader` with `UploadController` and `@aryuki-dev/storage-vue/style.css`.
 6. As administrator, run a same-origin `POST /admin/apps/{id}/integration-check`, then use GET to read the last report. The Billing internal binding provides Registry and policy evidence at `GET /v1/internal/apps/{id}/catalog-status`. Review unknown or failed checks with the App owner. Reports are advisory and leave deployment and App state under owner control.
 
