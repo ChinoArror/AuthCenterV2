@@ -768,7 +768,7 @@ async function getUserCredential(c: Ctx, uuid: string) {
   return c.env.DB.prepare('SELECT * FROM user_credentials WHERE user_id = ?').bind(uuid).first();
 }
 
-async function createSessionAndJwt(c: Ctx, user: any, appId = 'auth-center') {
+async function createSessionAndJwt(c: Ctx, user: any, appId = 'auth-center', callback?: string) {
   const account: any = user.cookie_expiry_days ? user : await findUserByUuid(c, user.uuid || user.id);
   const session = await issueDurableSession(c, { ...user, cookie_expiry_days: account?.cookie_expiry_days }, {
     sub: user.uuid || user.id,
@@ -782,7 +782,7 @@ async function createSessionAndJwt(c: Ctx, user: any, appId = 'auth-center') {
     status: user.status || 'active',
     auth_provider: user.auth_provider || 'email',
     avatar_url: buildAvatarUrl(c, user.uuid || user.id, user.avatar_key, user.avatar_data),
-  }, appId);
+  }, appId, callback);
   await c.env.DB.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE uuid = ? OR id = ?').bind(nowIso(), nowIso(), user.uuid || user.id, user.uuid || user.id).run();
   return session;
 }
@@ -1281,7 +1281,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       if (!permission) return c.json({ ok: false, message: 'You do not have permission to access this application.' }, 403);
     }
     await c.env.DB.prepare('UPDATE user_credentials SET failed_login_count = 0, locked_until = NULL WHERE user_id = ?').bind(user.uuid || user.id).run();
-    const { token } = await createSessionAndJwt(c, user, body.app_id || 'auth-center');
+    const { token } = await createSessionAndJwt(c, user, body.app_id || 'auth-center', body.redirect_uri);
     if (user.email) {
       await enqueueEmail(c, user.email, 'new_device_login', { username: user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     }
@@ -1325,7 +1325,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       const permission = await c.env.DB.prepare('SELECT 1 FROM user_apps WHERE uuid = ? AND app_id = ? AND COALESCE(enabled, 1) = 1').bind(user.uuid || user.id, body.app_id).first();
       if (!permission) return c.json({ ok: false, message: 'You do not have permission to access this application.' }, 403);
     }
-    const session = await createSessionAndJwt(c, user, body.app_id || 'auth-center');
+    const session = await createSessionAndJwt(c, user, body.app_id || 'auth-center', body.redirect_uri);
     await logAudit(c, 'login_otp_success', true, {}, user.uuid || user.id);
     return redirectOrJson(c, body.redirect_uri, session.token, user.role === 'admin' ? '/dash' : `/user/${user.uuid || user.id}`, body.app_id);
   });

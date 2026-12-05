@@ -32,6 +32,7 @@ import {
   AccountSecurityPage,
   AdminSecurityPage,
   EmailLoginPage,
+  MfaChallengePage,
   ForgotPasswordPage,
   LandingPage,
   RegisterEmailPage,
@@ -1461,6 +1462,7 @@ export default function App() {
       <Route path="/admin/security" element={<AdminSecurityPage />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/login" element={<EmailLoginPage />} />
+      <Route path="/mfa/challenge" element={<MfaChallengePage />} />
       <Route path="/register/email" element={<Navigate to="/register" replace />} />
       <Route path="/register/code" element={<Navigate to="/register" replace />} />
       <Route path="/register" element={<RegisterEmailPage />} />

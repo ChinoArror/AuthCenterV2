@@ -8,6 +8,9 @@ import { ThemeToggle, useThemeMode } from './theme';
 import LegalFooter from './LegalFooter';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
+import { getMfaChallengeRedirect, resolveSafeMfaDestination, verifyMfaChallenge, fetchMfaChallenge, fetchMfaStatus,
+  startMfaEnrollment, confirmMfaEnrollment, disableMfa, formatTotpSecretForDisplay, isSafeOtpAuthUri } from './mfaClient';
+import type { MfaMethod, MfaEnrollmentStartResult } from './mfaClient';
 import './landing.css';
 
 const API_BASE = '';
@@ -169,6 +172,11 @@ async function apiPost(path: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  const challenge = getMfaChallengeRedirect(res.status, data);
+  if (challenge) {
+    window.location.assign(challenge);
+    throw new Error('Continue to multi-factor authentication.');
+  }
   if (!res.ok || data.ok === false) throw new Error(data.message || data.error || 'Request failed');
   return data;
 }
@@ -355,6 +363,8 @@ export function EmailLoginPage() {
         body: JSON.stringify(credential),
       });
       const data = await verifyRes.json();
+      const challenge = getMfaChallengeRedirect(verifyRes.status, data);
+      if (challenge) return window.location.assign(challenge);
       if (!verifyRes.ok || !data.verified) throw new Error(data.error || 'Passkey login failed');
       const target = routeForToken(data.token);
       if (data.token && target === '/dash') localStorage.setItem('sso_admin_auth', `Bearer ${data.token}`);
@@ -792,6 +802,104 @@ export function ResetPasswordPage() {
   );
 }
 
+export function MfaChallengePage() {
+  const [methods, setMethods] = React.useState<MfaMethod[]>([]);
+  const [method, setMethod] = React.useState<MfaMethod>('totp');
+  const [code, setCode] = React.useState('');
+  const [message, setMessage] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    void fetchMfaChallenge().then(info => setMethods(info.methods)).catch((error: Error) => setMessage(error.message));
+  }, []);
+
+  async function verify(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await verifyMfaChallenge(method, code);
+      window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/account/security'));
+    } catch (error) {
+      setMessage((error as Error).message);
+      setCode('');
+    } finally { setBusy(false); }
+  }
+
+  return <AuthFrame title="Verify your sign-in" login>
+    {message && <p role="alert" className="mb-4 text-sm">{message}</p>}
+    {methods.length > 0 && <form className="space-y-4" onSubmit={verify}>
+      <Field label={method === 'totp' ? 'Authenticator code' : 'Recovery code'}>
+        <input value={code} onChange={event => setCode(event.target.value)} inputMode={method === 'totp' ? 'numeric' : 'text'}
+          autoComplete={method === 'totp' ? 'one-time-code' : 'off'} required maxLength={method === 'totp' ? 6 : 22} />
+      </Field>
+      <button className="ui-button-primary w-full" disabled={busy}>Verify sign-in</button>
+      {methods.includes('recovery') && <button type="button" className="ui-button-secondary w-full" onClick={() => {
+        setMethod(method === 'totp' ? 'recovery' : 'totp'); setCode(''); setMessage('');
+      }}>{method === 'totp' ? 'Use a recovery code' : 'Use an authenticator code'}</button>}
+    </form>}
+    <Link className="mt-4 block text-center" to="/login">Back to sign in</Link>
+  </AuthFrame>;
+}
+
+function MfaSettings() {
+  const [enabled, setEnabled] = React.useState<boolean | null>(null);
+  const [enrollment, setEnrollment] = React.useState<MfaEnrollmentStartResult | null>(null);
+  const [codes, setCodes] = React.useState<string[]>([]);
+  const [code, setCode] = React.useState('');
+  const [disableMethod, setDisableMethod] = React.useState<MfaMethod>('totp');
+  const [message, setMessage] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    void fetchMfaStatus().then(result => setEnabled(result.enabled)).catch(() => {});
+  }, []);
+
+  async function action(run: () => Promise<void>) {
+    setBusy(true);
+    setMessage('');
+    try { await run(); } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  if (enabled === null) return null;
+  return <section className="ui-card space-y-4 p-5 md:p-6" aria-labelledby="mfa-title">
+    <h2 id="mfa-title" className="text-lg font-semibold">Multi-factor authentication</h2>
+    {message && <p role="alert" className="text-sm">{message}</p>}
+    {codes.length ? <div className="space-y-3">
+      <p>Save these one-time recovery codes. They appear only once.</p>
+      <ul className="grid gap-2 break-all font-mono sm:grid-cols-2">{codes.map(value => <li key={value}>{value}</li>)}</ul>
+      <Link className="ui-button-primary inline-flex" to="/login">Continue to sign in</Link>
+    </div> : !enabled && !enrollment ? <button type="button" className="ui-button-primary" disabled={busy}
+      onClick={() => void action(async () => setEnrollment(await startMfaEnrollment()))}>Set up an authenticator</button> :
+      <form className="space-y-4" onSubmit={event => {
+        event.preventDefault();
+        void action(async () => {
+          if (enabled) {
+            await disableMfa(disableMethod, code);
+            window.location.assign('/login');
+          } else {
+            const result = await confirmMfaEnrollment(code);
+            setEnrollment(null); setCode(''); setCodes(result.recovery_codes); setEnabled(true);
+          }
+        });
+      }}>
+        {enrollment && <div className="space-y-2">
+          <p>Enter this setup key in your authenticator app.</p>
+          <p className="break-all font-mono" translate="no">{formatTotpSecretForDisplay(enrollment.secret)}</p>
+          {isSafeOtpAuthUri(enrollment.otpauth_uri) && <a href={enrollment.otpauth_uri}>Open authenticator</a>}
+        </div>}
+        {enabled && <Field label="Verification method"><select value={disableMethod} onChange={event => { setDisableMethod(event.target.value as MfaMethod); setCode(''); }}>
+          <option value="totp">Authenticator</option><option value="recovery">Recovery code</option>
+        </select></Field>}
+        <Field label={enabled && disableMethod === 'recovery' ? 'Recovery code' : 'Authenticator code'}><input value={code} required
+          autoComplete={disableMethod === 'totp' ? 'one-time-code' : 'off'} inputMode={disableMethod === 'totp' ? 'numeric' : 'text'}
+          onChange={event => setCode(event.target.value)} maxLength={disableMethod === 'totp' ? 6 : 22} /></Field>
+        <button className="ui-button-primary" disabled={busy}>{enabled ? 'Turn off MFA' : 'Confirm and enable MFA'}</button>
+      </form>}
+  </section>;
+}
+
 export function AccountSecurityPage() {
   const rules = useRegistrationRules();
   const [user, setUser] = React.useState<any>(null);
@@ -912,6 +1020,7 @@ export function AccountSecurityPage() {
             </form>
           </section>
 
+          <MfaSettings />
           <section className="ui-card p-5 md:col-span-2 md:p-6">
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="text-lg font-semibold">Devices</h2>

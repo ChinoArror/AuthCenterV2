@@ -33,6 +33,7 @@ preview_urls = false
 [env.cloud.vars]
 ENVIRONMENT = "production"
 RELEASE_MODE = "bootstrap"
+AUTH_MFA_ENABLED = "false"
 SITE_URL = "https://accounts.aryuki.com"
 PUBLIC_BASE_URL = "https://accounts.aryuki.com"
 AUTH_V2_ISSUER = "https://accounts.aryuki.com"

@@ -65,6 +65,7 @@ export function classifyPublicPath(pathname: string, pages: SeoPage[] = CORE_PUB
 
 export function isKnownPrivatePath(pathname: string): boolean {
   const path = normalizedPath(pathname);
+  if (path === '/mfa/challenge') return true;
   if (new Set([
     '/dash', '/login', '/register', '/register/code', '/register/email', '/welcomenewuser',
     '/verify-email', '/forgot-password', '/reset-password', '/account/security', '/user',

@@ -1,6 +1,8 @@
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { identityAvailable } from './v2/identityAuthority';
+import { registerMfa } from './v2/mfa';
+import { HTTPException } from 'hono/http-exception';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { hashPassword, generateSalt, verifyPassword, generateJWT, verifyJWT } from './auth';
@@ -2162,7 +2164,7 @@ registerOAuthFlow(app, {
       await c.env.DB.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE uuid = ?')
         .bind(new Date().toISOString(), new Date().toISOString(), user.uuid).run();
     }
-    const { token } = await issueDurableSession(c, user, buildTokenPayload(c, { ...user, auth_provider: provider }), appId);
+    const { token } = await issueDurableSession(c, user, buildTokenPayload(c, { ...user, auth_provider: provider }), appId, target.app_redirect);
     if (target.app_redirect) {
       const callback = new URL(target.app_redirect);
       callback.searchParams.set('token', token);
@@ -2434,7 +2436,8 @@ app.post('/api/passkey/verify-authentication', async (c) => {
         }
       }
 
-      const { token: jwtToken } = await issueDurableSession(c, userToAuth, buildTokenPayload(c, userToAuth), appId || 'auth-center');
+      setCookie(c, 'passkey_login_challenge', '', { maxAge: 0, path: '/' });
+      const { token: jwtToken } = await issueDurableSession(c, userToAuth, buildTokenPayload(c, userToAuth), appId || 'auth-center', appRedirect);
 
       if (appId && appRedirect) {
         setCookie(c, 'passkey_login_challenge', '', { maxAge: 0, path: '/' });
@@ -2445,12 +2448,18 @@ app.post('/api/passkey/verify-authentication', async (c) => {
       }
     }
   } catch (e: any) {
+    if (e instanceof HTTPException) throw e;
     return c.json({ error: e.message || 'Verification failed' }, 400);
   }
   return c.json({ error: 'Failed' }, 400);
 });
 
 registerEmailAuthFeature(app);
+registerMfa(app, {
+  session: authenticateCookieSession,
+  issue: (c, user, appId) => issueDurableSession(c,user,buildTokenPayload(c,user),appId),
+  clear: clearSessionCookies,
+});
 
 // --- Admin Routes ---
 

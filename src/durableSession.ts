@@ -1,5 +1,6 @@
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateJWT } from './auth';
+import { requireSecondFactor } from './v2/mfa';
 
 const ACCESS_MAX = 3600;
 const REFRESH_MAX = 30 * 86400;
@@ -43,9 +44,10 @@ export async function recordSessionApp(c: any, sessionId: string, userId: string
     .bind(sessionId, userId, appId, now, now).run();
 }
 
-export async function issueDurableSession(c: any, user: any, payload: any, appId = 'auth-center') {
+export async function issueDurableSession(c: any, user: any, payload: any, appId = 'auth-center', callback?: string) {
   const userId = user.uuid || user.id;
   const admin = userId === 'admin';
+  const mfaVerified = await requireSecondFactor(c, userId, appId, callback);
   const sessionId = crypto.randomUUID();
   const refresh = crypto.randomUUID() + crypto.randomUUID();
   const ttl = refreshSeconds(c, user.cookie_expiry_days);
@@ -58,8 +60,8 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
     await c.env.DB.prepare(`INSERT INTO admin_auth_sessions (id, refresh_token_hash, user_agent, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?)`).bind(sessionId, hash, agent, new Date().toISOString(), expiresAt).run();
   } else {
-    await c.env.DB.prepare(`INSERT INTO auth_sessions (id, user_id, refresh_token_hash, user_agent, ip_hash, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(sessionId, userId, hash, agent, ipHash, new Date().toISOString(), expiresAt).run();
+    await c.env.DB.prepare(`INSERT INTO auth_sessions (id, user_id, refresh_token_hash, user_agent, ip_hash, created_at, expires_at${mfaVerified ? ', mfa_verified' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?${mfaVerified ? ', 1' : ''})`).bind(sessionId, userId, hash, agent, ipHash, new Date().toISOString(), expiresAt).run();
     await c.env.DB.prepare(`INSERT INTO user_sessions (session_id, uuid, username, ip_address, user_agent, browser, device_type, app_id, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(sessionId, userId, user.username, ip || null,
       agent, 'Unknown', 'Unknown', appId, expiresAt).run();
