@@ -73,13 +73,16 @@ for (const loc of locs) {
 const tracked = await get('/privacy?utm_source=seo-check&gclid=test');
 checkHtml(await tracked.text(), '/privacy');
 
-const missing = await get('/this-page-does-not-exist-seo-check');
+const missing = await get('/dev/docs/en/this-page-does-not-exist-seo-check');
 assert.equal(missing.status, 404, 'unknown route must be real 404');
 assert.match(missing.headers.get('x-robots-tag') || '', /noindex/i);
 assert.match(await missing.text(), /<h1>Page not found<\/h1>/);
 
 const privatePage = await get('/login');
-assert.equal(privatePage.status, 200, 'login remains usable');
+const health = await get('/healthz');
+assert.equal(health.status, 200, 'worker health');
+const { mode } = await health.json();
+assert.equal(privatePage.status, mode === 'bootstrap' ? 503 : 200, 'login respects the release mode');
 assert.match(privatePage.headers.get('x-robots-tag') || '', /noindex/i);
 
 const slash = await get('/privacy/', 'manual');

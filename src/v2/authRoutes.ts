@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { base64url, calculateJwkThumbprint, CompactEncrypt, compactDecrypt, importJWK, jwtVerify, SignJWT } from 'jose';
 import { verifyJWT } from '../auth';
 import { durableSessionActive, findRefreshSession } from '../durableSession';
+import { readStorageApp } from './storageApp';
 
 const root = '/v2/auth';
 const intentCookie = '__Host-aryuki_authorize';
@@ -292,7 +293,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
     const operation = c.req.param('operation');
-    if (!['introspect', 'token', 'revoke'].includes(operation)) return c.notFound();
+    if (!['introspect', 'token', 'revoke', 'app-config'].includes(operation)) return c.notFound();
     if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
@@ -300,6 +301,10 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       config(c);
       const client = await authenticateClient(c, body.client_id);
       if (!client) return error(c, 'invalid_client', 401);
+      if (operation === 'app-config') {
+        const storage = await readStorageApp(c,client.app_id);
+        return c.json({ app_id:client.app_id, scopes:storage ? ['storage:meter'] : [], storage },200,headers);
+      }
       if (operation === 'token') {
         if (body.grant_type === 'authorization_code') return await exchange(c, client, body);
         if (body.grant_type === 'refresh_token') return await rotate(c, client, body);
@@ -307,7 +312,13 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       }
       const grant = await authenticatedGrant(c, client.app_id);
       if (!grant) return error(c, 'invalid_token', 401);
-      if (operation === 'introspect') return c.json({ active: true, sub: grant.user_id, client_id: grant.app_id, sid: grant.id }, 200, headers);
+      if (operation === 'introspect') {
+        if (body.required_scope === undefined) return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id },200,headers);
+        if (body.required_scope !== 'storage:meter') return error(c,'insufficient_scope',403);
+        const storage = await readStorageApp(c,client.app_id);
+        return storage ? c.json({ active:true, sub:grant.user_id,client_id:grant.app_id,sid:grant.id,storage },200,headers)
+          : error(c,'insufficient_scope',403);
+      }
       // Global and device revocation belong to the central account session center.
       if (body.scope !== 'app') return error(c, 'insufficient_scope', 403);
       await c.env.DB.prepare('UPDATE auth_v2_grants SET revoked_at = ? WHERE id = ? AND app_id = ? AND revoked_at IS NULL')

@@ -3,6 +3,7 @@ import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authR
 import { identityAvailable } from './v2/identityAuthority';
 import { registerMfa } from './v2/mfa';
 import { drainSignupGifts } from './v2/signupGifts';
+import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
 import { HTTPException } from 'hono/http-exception';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -103,8 +104,10 @@ app.use('*', async (c, next) => {
     c.set('ingressPublicOrigin', ingress.publicOrigin);
   }
   const path = new URL(c.req.url).pathname;
+  const publicPath = normalizedPath(path);
   const readOnly = c.req.method === 'GET' || c.req.method === 'HEAD';
-  const publicPage = ['/', '/privacy', '/robots.txt', '/sitemap.xml'].includes(path) || /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path);
+  const publicPage = ['/', '/index.html', '/privacy', '/robots.txt', '/sitemap.xml'].includes(publicPath)
+    || /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(publicPath);
   const webAsset = path === '/auth-center-hero.webp' || /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
   if (path !== '/healthz' && !(readOnly && (publicPage || webAsset)) && !await identityAvailable(c.env)) {
     return c.json({ code: 'auth_not_open' }, 503, {
@@ -2503,6 +2506,7 @@ async function adminAuthGuard(c: any, next: any) {
 // Apply admin auth to all admin routes. New code must use role=admin for JWTs.
 app.use('/admin/*', adminAuthGuard);
 app.use('/api/admin/*', adminAuthGuard);
+registerStorageAppAdmin(app,authenticateCookieSession);
 
 app.get('/admin/stats/external-registrations', async (c) => {
   const granularity = c.req.query('granularity') || 'day';
@@ -3802,6 +3806,7 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
     await drainSignupGifts(env);
+    await syncStorageAppRegistry(env);
     if (!await identityAvailable(env)) return;
     await cleanupExpiredAvatarDeletes(env);
     await cleanupExpiredPendingRegistrations(env);

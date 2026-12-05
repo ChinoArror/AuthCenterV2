@@ -5,6 +5,7 @@ export const englishDocSlugs: Record<string, string> = {
   '测试身份适配指南': 'test-identity-integration',
   'api用量限制app接入指南': 'api-usage-limits',
   '接入错误经验总结': 'integration-troubleshooting',
+  '存储与文件传输SDK': 'storage-and-transfer-sdks',
 };
 
 export function translatedDocSlug(slug: string, language: 'en' | 'zh'): string {
