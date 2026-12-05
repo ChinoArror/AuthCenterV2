@@ -151,7 +151,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
 
   const saveDetail = async (event?: React.FormEvent) => {
     event?.preventDefault();
-    if (!detail) return;
+    if (!detail || detail.app.app_version === 'v2') return;
     if (!form.enabled && !confirm('This will close access for the selected user and app. Continue?')) return;
     setSaving(true);
     try {
@@ -196,6 +196,11 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
   const bulkUpdate = async (action: 'enable' | 'disable' | 'apply_quota') => {
     if (!selectedUserIds.length || !selectedAppIds.length) {
       alert('Select at least one user and one app.');
+      return;
+    }
+    const v2Apps = (data?.apps || []).filter((app: any) => app.app_version === 'v2' && selectedAppIds.includes(app.app_id));
+    if (v2Apps.length) {
+      alert(`${v2Apps.map((app: any) => app.app_name).join(', ')} use Billing entitlements. Deselect V2 Apps and manage their access in Billing.`);
       return;
     }
     const label = action === 'enable' ? 'enable access' : action === 'disable' ? 'close access' : 'apply quota';
@@ -327,6 +332,12 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         <p className="text-sm font-semibold text-[var(--text-primary)]">{detail.user.username} / {detail.app.app_name}</p>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">{detail.user.email || 'No email'} · {detail.app.app_id}</p>
       </div>
+      {detail.app.app_version === 'v2' ? (
+        <p role="note" className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">
+          This is a V2 App. Access and limits come from Billing entitlements and are shown here read-only. Manage them in <a className="text-[var(--primary)] underline" href="https://billing.aryuki.com/dash/users" target="_blank" rel="noreferrer">Billing</a>.
+        </p>
+      ) : null}
+      <fieldset disabled={detail.app.app_version === 'v2'} className="space-y-5">
       <label className="ui-card-subtle flex items-center justify-between gap-4 p-4 text-sm font-semibold text-[var(--text-primary)]">
         Access status
         <input type="checkbox" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} />
@@ -366,13 +377,16 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
           </div>
         ))}
       </div>
+      </fieldset>
       <div className={`${sheet ? 'grid gap-3' : 'flex flex-wrap gap-3'}`}>
+        {detail.app.app_version !== 'v2' ? <>
         <button className="ui-button-primary inline-flex w-full items-center justify-center gap-2 sm:w-auto" disabled={saving}>
           <Settings className="h-4 w-4" /> {saving ? 'Saving...' : 'Save'}
         </button>
         <button type="button" className="ui-button-secondary inline-flex w-full items-center justify-center gap-2 sm:w-auto" onClick={resetQuota}>
           <RefreshCw className="h-4 w-4" /> Restore default
         </button>
+        </> : null}
         <button type="button" className="ui-button-secondary inline-flex w-full items-center justify-center gap-2 sm:w-auto" onClick={() => setMobileMode('logs')}>
           <FileText className="h-4 w-4" /> View logs
         </button>

@@ -423,7 +423,8 @@ export function registerOAuthFlow(app: Hono<any>, deps: Dependencies) {
       if (!used) break;
       username = `${base}_${crypto.randomUUID().slice(0, 6)}`;
     }
-    const permissions = Array.isArray(config.permissions) ? config.permissions : [];
+    // R01: first OAuth sign-up no longer receives default App permissions.
+    const permissions: any[] = [];
     const statements: any[] = [
       c.env.DB.prepare('UPDATE oauth_pending SET consumed_at = ? WHERE ticket_hash = ? AND consumed_at IS NULL AND expires_at > ?').bind(now, row.ticket_hash, now),
       c.env.DB.prepare(`INSERT INTO users (id, uuid, username, name, email, email_verified, role, status, auth_provider, password_hash, password_salt, cookie_expiry_days, birthday, avatar_key, avatar_original_key, created_at, updated_at)

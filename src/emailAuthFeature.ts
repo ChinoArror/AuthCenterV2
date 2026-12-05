@@ -231,6 +231,10 @@ async function applyPermissionConfig(c: Ctx, uuid: string, config: any, replace 
   await c.env.DB.prepare('UPDATE users SET cookie_expiry_days = ?, updated_at = ? WHERE uuid = ? OR id = ?')
     .bind(normalized.cookie_expiry_days, nowIso(), uuid, uuid).run();
   for (const permission of normalized.permissions) {
+    // V2 Apps take commercial access from Billing; the legacy matrix is never written for them.
+    const legacy: any = await c.env.DB.prepare("SELECT 1 AS ok FROM apps WHERE app_id = ? AND COALESCE(app_version,'legacy') = 'legacy'")
+      .bind(permission.app_id).first();
+    if (!legacy) continue;
     await c.env.DB.prepare(`
       INSERT INTO user_apps (uuid, app_id, rpm_limit, rpd_limit, daily_token_limit, last_reset_date)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -250,8 +254,15 @@ async function applyPermissionConfig(c: Ctx, uuid: string, config: any, replace 
   }
 }
 
+// R01: Default Registration permissions are retired. Only the session lifetime setting remains;
+// new accounts never receive App permissions automatically.
 async function defaultRegistrationConfig(c: Ctx) {
-  return normalizePermissionConfig(await getSetting(c, 'default_registration_config', { cookie_expiry_days: 7, permissions: [] }));
+  const config = normalizePermissionConfig(await getSetting(c, 'default_registration_config', { cookie_expiry_days: 7, permissions: [] }));
+  return { ...config, permissions: [] };
+}
+
+function billingRegistrationGiftsUrl(c: Ctx) {
+  return (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/gifts';
 }
 
 async function externalRegistrationEnabled(c: Ctx) {
@@ -1500,6 +1511,10 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   });
 
   app.post('/api/account/register-code/apply', async (c) => {
+    // R02: codes can only be redeemed during first account creation (Billing Registration Gifts).
+    if (c.env.LEGACY_CODE_REDEMPTION_ENABLED !== 'true') {
+      return c.json({ ok: false, code: 'register_code_redemption_retired', message: 'Registration codes can only be used when creating an account.' }, 410);
+    }
     const active = await requireAuth(c);
     if (!active) return c.json({ error: 'Authentication required' }, 401);
     const body: any = await c.req.json().catch(() => ({}));
@@ -1753,6 +1768,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   app.post('/admin/auth/register-codes', async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
+    return c.json({ ok: false, code: 'registration_codes_moved_to_billing', billing_url: billingRegistrationGiftsUrl(c) }, 410);
     const body: any = await c.req.json().catch(() => ({}));
     const plain = crypto.randomUUID().replace(/-/g, '');
     const id = crypto.randomUUID();
@@ -1810,7 +1826,10 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
     const body: any = await c.req.json().catch(() => ({}));
-    const config = normalizePermissionConfig(body);
+    if (Array.isArray(body.permissions) && body.permissions.length) {
+      return c.json({ ok: false, code: 'default_registration_retired', message: 'Default App permissions are retired. Use Billing Registration Gifts.' }, 410);
+    }
+    const config = { ...normalizePermissionConfig(body), permissions: [] };
     const threshold = body.oauth_turnstile_threshold_per_ip_hour === undefined
       ? Number(await getSetting(c, 'oauth_turnstile_threshold_per_ip_hour', 3))
       : Number(body.oauth_turnstile_threshold_per_ip_hour);

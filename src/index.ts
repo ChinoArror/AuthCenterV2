@@ -39,6 +39,7 @@ type RegisterCodeConfig = {
 };
 
 type Bindings = {
+  BILLING_PUBLIC_ORIGIN?: string;
   DB: D1Database;
   ANALYTICS: AnalyticsEngineDataset;
   ASSETS: Fetcher;
@@ -2612,25 +2613,8 @@ app.get('/admin/register-codes', async (c) => {
 });
 
 app.post('/admin/register-codes/batch', async (c) => {
-  const body = await c.req.json();
-  const count = Math.max(1, Math.min(500, Number(body?.count) || 1));
-  const templateName = String(body?.template_name || '').trim() || null;
-  const config = parseRegisterCodeConfig(body);
-  const configJson = JSON.stringify(config);
-  const generatedCodes: string[] = [];
-
-  for (let index = 0; index < count; index += 1) {
-    const code = crypto.randomUUID();
-    await c.env.DB.prepare(`
-      INSERT INTO register_codes (code, template_name, config_json, status)
-      VALUES (?, ?, ?, 'unused')
-    `).bind(code, templateName, configJson).run();
-    generatedCodes.push(code);
-  }
-
-  return c.json({ success: true, codes: generatedCodes });
+  return c.json({ code: 'registration_codes_moved_to_billing', billing_url: (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/gifts' }, 410);
 });
-
 app.post('/admin/register-codes/bulk-action', async (c) => {
   const { codes, action } = await c.req.json();
   const list = Array.isArray(codes) ? codes.map((code) => String(code)).filter(Boolean) : [];
@@ -3245,7 +3229,8 @@ async function loadPermissionMatrixData(c: any) {
     SELECT app_id, app_name, callback_url, use_agent_limit, created_at,
            COALESCE(short_name, '') AS short_name,
            COALESCE(app_group, 'Ungrouped') AS app_group,
-           COALESCE(status, 'active') AS status
+           COALESCE(status, 'active') AS status,
+           COALESCE(app_version, 'legacy') AS app_version
     FROM apps
     ORDER BY app_name ASC
   `).all();
@@ -3378,6 +3363,19 @@ app.get('/api/admin/permissions/detail', async (c) => {
     }
   });
   return c.json({ user, app: appRecord, permission: cell, logs });
+});
+
+// R03: V2 Apps take commercial access and limits from Billing. The legacy matrix is a read-only
+// projection for them; only Legacy Apps keep the original direct-edit behavior.
+app.use('/api/admin/permissions/*', async (c, next) => {
+  if (c.req.method !== 'POST') return next();
+  const body: any = await c.req.raw.clone().json().catch(() => ({}));
+  const ids = [body.app_id, ...(Array.isArray(body.app_ids) ? body.app_ids : [])].filter((id) => typeof id === 'string' && id);
+  for (const id of ids) {
+    const row: any = await c.env.DB.prepare('SELECT app_version FROM apps WHERE app_id = ?').bind(id).first();
+    if (row?.app_version === 'v2') return c.json({ error: 'This App uses Billing entitlements. Manage access in Billing.', code: 'billing_authority' }, 409);
+  }
+  return next();
 });
 
 app.post('/api/admin/permissions/update', async (c) => {

@@ -138,3 +138,33 @@ test('legacy logout confirms on GET and redirects on same-origin POST to an allo
     }
   } finally { f.sqlite.close(); }
 });
+
+test('meter:report is granted only to V2 Apps whose applied registry declares a business meter', async () => {
+  const f = await fixture();
+  try {
+    const grant = await (await f.exchange(await f.code())).json() as any;
+    const ask = () => f.post('introspect', { required_scope: 'meter:report' }, service, grant.access_token);
+    assert.equal((await ask()).status, 403, 'legacy App is refused');
+    f.sqlite.exec("UPDATE apps SET app_version='v2' WHERE app_id='billing'");
+    f.sqlite.prepare("INSERT INTO app_version_commands(app_id,operation_id,action,revision,config_json,actor,state) VALUES ('billing','op-1','convert',1,?,'owner','applied')")
+      .run(JSON.stringify({ resource_meters: ['storage'] }));
+    assert.equal((await ask()).status, 403, 'storage-only registry is refused');
+    f.sqlite.prepare("UPDATE app_version_commands SET config_json=? WHERE app_id='billing'").run(JSON.stringify({ resource_meters: ['items'] }));
+    const allowed = await ask();
+    assert.equal(allowed.status, 200);
+    const body = await allowed.json() as any;
+    assert.equal(body.sub, 'user-1');
+    assert.equal(body.client_id, 'billing');
+    f.sqlite.exec("UPDATE app_version_commands SET state='pending'");
+    assert.equal((await ask()).status, 403, 'pending registry is refused');
+  } finally { f.sqlite.close(); }
+});
+
+test('register code redemption after signup is retired unless the compatibility flag is set', async () => {
+  const f = await fixture();
+  try {
+    const result = await f.call('/api/account/register-code/apply', { method: 'POST', headers: { 'content-type': 'application/json', origin: issuer }, body: '{"register_code":"x"}' });
+    assert.equal(result.status, 410);
+    assert.equal((await result.json() as any).code, 'register_code_redemption_retired');
+  } finally { f.sqlite.close(); }
+});

@@ -8,6 +8,7 @@ type AppOption = {
   app_name: string;
 };
 
+const BILLING_GIFTS_URL = 'https://billing.aryuki.com/dash/gifts';
 export type RegisterCodeRecord = {
   code: string;
   template_name: string | null;
@@ -417,7 +418,7 @@ export default function RegisterCodeManager({
           external_registration_enabled: externalRegistrationEnabled,
           oauth_turnstile_threshold_per_ip_hour: Number(oauthThreshold),
           cookie_expiry_days: defaultCookieExpiryDays,
-          permissions: buildPermissionsFromState(defaultState),
+          permissions: [],
         }),
       });
       const data = await res.json();
@@ -533,7 +534,7 @@ export default function RegisterCodeManager({
         <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h2 className="text-xl font-semibold text-[var(--text-primary)]">Default Registration</h2>
-            <p className="mt-2 text-sm text-[var(--text-secondary)]">Applied once to new email, GitHub, and Google registrations without a register code.</p>
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">Sign-in session length, external registration and OAuth abuse protection for new registrations.</p>
           </div>
           {defaultConfigReady ? <label className="ui-card-subtle flex items-center gap-3 px-4 py-3 text-sm font-medium text-[var(--text-primary)]">
             <span>External registration</span>
@@ -547,31 +548,9 @@ export default function RegisterCodeManager({
           <label className="block space-y-2"><span className="text-xs font-semibold uppercase text-[var(--text-tertiary)]">OAuth sign-ups per IP / hour before Turnstile</span><input type="number" min="0" max="1000" step="1" value={oauthThreshold} onChange={(event) => setOauthThreshold(event.target.value)} /></label>
         </div>
 
-        <p className="mb-3 text-xs text-[var(--text-secondary)]">RPM = requests/minute, RPD = requests/day, daily tokens are raw tokens. Blank = unlimited; 0 = no usage.</p>
-        <div className="grid gap-4 lg:grid-cols-2">
-          {apps.map((app) => {
-            const value = defaultState[app.app_id] || { enabled: false, rpm_limit: '', rpd_limit: '', daily_token_limit: '' };
-            return (
-              <div key={app.app_id} className="ui-card-subtle p-4">
-                <div className="flex items-start gap-3">
-                  <button type="button" onClick={() => setDefaultState((current) => ({ ...current, [app.app_id]: { ...value, enabled: !value.enabled } }))} className="mt-0.5">
-                    {value.enabled ? <CheckSquare className="h-5 w-5 text-[var(--primary)]" /> : <Square className="h-5 w-5 text-[var(--text-tertiary)]" />}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium text-[var(--text-primary)]">{app.app_name}</p>
-                    <p className="text-xs text-[var(--text-secondary)]">{app.app_id}</p>
-                    {value.enabled ? (
-                      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                        <input type="number" min="0" step="1" placeholder="RPM" value={value.rpm_limit} onChange={(event) => setDefaultState((current) => ({ ...current, [app.app_id]: { ...value, rpm_limit: event.target.value } }))} />
-                        <input type="number" min="0" step="1" placeholder="RPD" value={value.rpd_limit} onChange={(event) => setDefaultState((current) => ({ ...current, [app.app_id]: { ...value, rpd_limit: event.target.value } }))} />
-                        <input type="number" min="0" step="1" placeholder="Daily tokens" value={value.daily_token_limit} onChange={(event) => setDefaultState((current) => ({ ...current, [app.app_id]: { ...value, daily_token_limit: event.target.value } }))} />
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+        <div className="ui-card-subtle mb-2 p-4 text-sm text-[var(--text-secondary)]" role="note">
+          <p className="font-medium text-[var(--text-primary)]">Default App access has moved to Billing</p>
+          <p className="mt-1">New accounts no longer receive App permissions from AuthCenter. Configure signup gifts in <a className="text-[var(--primary)] underline" href={BILLING_GIFTS_URL} target="_blank" rel="noreferrer">Billing Registration Gifts</a>. Legacy App permissions already granted are unchanged.</p>
         </div>
 
         <button type="button" className="ui-button-primary mt-6" onClick={saveDefaultConfig} disabled={submitting || !defaultConfigReady}>
@@ -580,75 +559,10 @@ export default function RegisterCodeManager({
       </div>
 
       <div className="ui-card p-6">
-        <div className="mb-6">
-          <h2 className="text-xl font-semibold text-[var(--text-primary)]">Register Code Templates</h2>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            Generate one-time register codes from a reusable template. Each code can be used once to create a user with preset app access, quotas, and cookie expiry rules.
-          </p>
-        </div>
-
-        <form onSubmit={generateCodes} className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-3">
-            <div className="space-y-2 md:col-span-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Template Name</label>
-              <input value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="Spring launch cohort" />
-            </div>
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Batch Count</label>
-              <input type="number" min="1" max="500" value={batchCount} onChange={(event) => setBatchCount(event.target.value)} />
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-3">
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Cookie Expiry Days</label>
-              <input type="number" min="1" value={cookieExpiryDays} onChange={(event) => setCookieExpiryDays(event.target.value)} />
-            </div>
-            <div className="ui-card-subtle flex items-center justify-between px-4 py-3 md:col-span-2">
-              <div>
-                <p className="text-sm font-medium text-[var(--text-primary)]">Copy mode</p>
-                <p className="text-sm text-[var(--text-secondary)]">You can copy one code, all codes, or only selected codes after generation.</p>
-              </div>
-              <Ticket className="h-5 w-5 text-[var(--primary)]" />
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Permission Template</h3>
-              <span className="text-xs text-[var(--text-secondary)]">RPM: requests/min · RPD: requests/day · daily tokens: raw. Blank = unlimited; 0 = no usage.</span>
-            </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              {apps.map((app) => {
-                const value = templateState[app.app_id] || { enabled: false, rpm_limit: '', rpd_limit: '', daily_token_limit: '' };
-                return (
-                  <div key={app.app_id} className="ui-card-subtle p-4">
-                    <div className="flex items-start gap-3">
-                      <button type="button" onClick={() => setTemplateState((current) => ({ ...current, [app.app_id]: { ...value, enabled: !value.enabled } }))} className="mt-0.5">
-                        {value.enabled ? <CheckSquare className="h-5 w-5 text-[var(--primary)]" /> : <Square className="h-5 w-5 text-[var(--text-tertiary)]" />}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-[var(--text-primary)]">{app.app_name}</p>
-                        <p className="text-xs text-[var(--text-secondary)]">{app.app_id}</p>
-                        {value.enabled ? (
-                          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                            <input type="number" min="0" step="1" placeholder="RPM" value={value.rpm_limit} onChange={(event) => setTemplateState((current) => ({ ...current, [app.app_id]: { ...value, rpm_limit: event.target.value } }))} />
-                            <input type="number" min="0" step="1" placeholder="RPD" value={value.rpd_limit} onChange={(event) => setTemplateState((current) => ({ ...current, [app.app_id]: { ...value, rpd_limit: event.target.value } }))} />
-                            <input type="number" min="0" step="1" placeholder="Daily tokens" value={value.daily_token_limit} onChange={(event) => setTemplateState((current) => ({ ...current, [app.app_id]: { ...value, daily_token_limit: event.target.value } }))} />
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <motion.button whileHover={{ y: -1 }} whileTap={{ scale: 0.99 }} className="ui-button-primary" disabled={submitting}>
-            {submitting ? 'Generating...' : 'Generate Register Codes'}
-          </motion.button>
-        </form>
+        <h2 className="text-xl font-semibold text-[var(--text-primary)]">Register Code Templates</h2>
+        <p className="mt-2 text-sm text-[var(--text-secondary)]">
+          New register codes are no longer issued from AuthCenter. Signup gifts and campaign codes are managed in <a className="text-[var(--primary)] underline" href={BILLING_GIFTS_URL} target="_blank" rel="noreferrer">Billing Registration Gifts</a>. Existing codes below remain valid for compatibility and can still be reviewed or revoked.
+        </p>
       </div>
 
       <div className="ui-card overflow-hidden">

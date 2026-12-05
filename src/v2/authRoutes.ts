@@ -349,6 +349,16 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
             ? c.json({active:true,sub:grant.user_id,client_id:grant.app_id,sid:grant.id},200,headers)
             : error(c,'insufficient_scope',403);
         }
+        if (body.required_scope==='meter:report') {
+          // Generic Billing meters: only V2 Apps whose applied registry declares a business meter.
+          const meter=await c.env.DB.prepare(`SELECT 1 AS enabled FROM app_version_commands c JOIN apps a USING(app_id)
+            WHERE c.app_id=? AND c.state='applied' AND a.app_version='v2' AND a.status='active'
+            AND EXISTS(SELECT 1 FROM json_each(c.config_json,'$.resource_meters') WHERE value IN ('agent','compute','items','custom'))
+            ORDER BY c.revision DESC LIMIT 1`).bind(client.app_id).first();
+          return meter?.enabled===1 && grant.device_kind==='user'
+            ? c.json({active:true,sub:grant.user_id,client_id:grant.app_id,sid:grant.id},200,headers)
+            : error(c,'insufficient_scope',403);
+        }
         if (body.required_scope !== 'storage:meter') return error(c,'insufficient_scope',403);
         const storage = await readStorageApp(c,client.app_id);
         return storage ? c.json({ active:true, sub:grant.user_id,client_id:grant.app_id,sid:grant.id,storage },200,headers)
