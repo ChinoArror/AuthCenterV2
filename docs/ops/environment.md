@@ -17,6 +17,7 @@
 | `AUTH_V2_RECEIPT_KEY` | `src/v2/authRoutes.ts` | 独立随机密钥，保护 45 秒内可恢复的续签响应。与邮件队列、旧 JWT 和密码密钥分别管理。 |
 | `AUTH_IDENTITY_EPOCH` | `src/v2/identityAuthority.ts` | 正式账号路由只在变量与 D1 当前权威 epoch 一致时开放。由批准的切换批次设置。新 D1 起始为 `shadow`。 |
 | `AUTH_MFA_ENABLED`、`AUTH_MFA_SECRET` | `src/v2/mfa.ts` | 独立的 rollout 开关及环境专用随机加密密钥。启用后已登记用户在普通登录时需验证第二因素。恢复码只存摘要。保留当前密钥直到全部已登记验证器完成受控换钥。 |
+| `SIGNUP_GIFTS_ENABLED`、`SIGNUP_GIFT_SERVICE_TOKEN` | `src/v2/signupGifts.ts` | Auth 与 Billing 按环境配置相同的独立内部凭证，通过 Service Binding 上报注册终态。停用新预留时仍可处理已有 outbox。 |
 | 边缘鉴权 `PROXY_ORIGIN_SECRET` | `src/oauthFlow.ts:57–69` | 旧 ESA 原始域识别读取。新版沿用受信边缘规则时按环境注入独立 Secret。 |
 | 非对称签发候选名 `AUTH_SIGNING_PRIVATE_JWK` / `AUTH_SIGNING_KEY_ID` | JWT/JWKS 合约，现有源码未接入 | 按 issuer 分环境生成，私钥是 Worker Secret，公开 JWKS 仅包含公钥和 key ID。 |
 | `SITE_URL`、`PUBLIC_BASE_URL`、`ENVIRONMENT`、`APP_NAME`、TTL 与注册策略；`DB`、`ASSETS`、`AVATAR_BUCKET`、未来 `BILLING` Service Binding | Wrangler 与 Auth 源码 | 公共变量、D1/R2 资源和内部绑定，这些不是 Secret，按环境单独设置。 |

@@ -2,10 +2,12 @@ import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { identityAvailable } from './v2/identityAuthority';
 import { registerMfa } from './v2/mfa';
+import { drainSignupGifts } from './v2/signupGifts';
 import { HTTPException } from 'hono/http-exception';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { hashPassword, generateSalt, verifyPassword, generateJWT, verifyJWT } from './auth';
+import { hashPassword, generateSalt, generateJWT, verifyJWT } from './auth';
+import { createVersionedPasswordHash, verifyVersionedPassword } from './passwordKdf';
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { cleanupExpiredPendingRegistrations, registerEmailAuthFeature, releaseExpiredRegisterInvites } from './emailAuthFeature';
@@ -48,6 +50,9 @@ type Bindings = {
   AUTH_V2_SIGNING_KID?: string;
   AUTH_V2_RECEIPT_KEY?: string;
   AUTH_IDENTITY_EPOCH?: string;
+  BILLING_SERVICE?: Fetcher;
+  SIGNUP_GIFTS_ENABLED?: string;
+  SIGNUP_GIFT_SERVICE_TOKEN?: string;
   CF_ACCOUNT_ID: string;
   CF_API_TOKEN: string;
   GITHUB_CLIENT_ID: string;
@@ -433,6 +438,7 @@ function toUserSummary(c: any, user: any) {
     email: user.email || null,
     email_verified: !!user.email_verified,
     role: user.role || 'user',
+    account_type: user.account_type || 'standard',
     status: user.status,
     auth_provider: user.auth_provider || 'legacy',
     cookie_expiry_days: user.cookie_expiry_days,
@@ -985,7 +991,7 @@ app.post('/login', async (c) => {
       return c.json({ error: 'Invalid credentials' }, 401);
     }
 
-    const isValid = await verifyPassword(password, user.password_salt, user.password_hash);
+    const isValid = await verifyVersionedPassword(password, c.env.PASSWORD_PEPPER || '', null, user.password_salt, user.password_hash);
     if (!isValid) {
       return c.json({ error: 'Invalid credentials' }, 401);
     }
@@ -1032,7 +1038,7 @@ app.post('/api/users/login', async (c) => {
     ? await c.env.DB.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(loginEmail).first()
     : await c.env.DB.prepare('SELECT * FROM users WHERE lower(username) = ? OR lower(name) = ? LIMIT 1').bind(identifier.toLowerCase(), identifier.toLowerCase()).first();
   if (!user) return c.json({ error: 'Invalid credentials' }, 401);
-  const isValid = await verifyPassword(password, user.password_salt, user.password_hash);
+  const isValid = await verifyVersionedPassword(password, c.env.PASSWORD_PEPPER || '', null, user.password_salt, user.password_hash);
   if (!isValid) return c.json({ error: 'Invalid credentials' }, 401);
   if (user.status !== 'active') return c.json({ error: user.status === 'paused' || user.status === 'disabled' ? 'Account is paused or disabled' : 'Account is not active' }, 403);
 
@@ -2112,14 +2118,18 @@ app.post('/api/users/:uuid/change-password', async (c) => {
   const user: any = await c.env.DB.prepare('SELECT password_hash, password_salt FROM users WHERE uuid = ?').bind(uuid).first();
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  const isValid = await verifyPassword(oldPassword, user.password_salt, user.password_hash);
+  const isValid = await verifyVersionedPassword(oldPassword, c.env.PASSWORD_PEPPER || '', null, user.password_salt, user.password_hash);
   if (!isValid) return c.json({ error: 'Incorrect original password' }, 401);
 
-  const newSalt = generateSalt();
-  const newHash = await hashPassword(newPassword, newSalt);
-
-  await c.env.DB.prepare('UPDATE users SET password_hash = ?, password_salt = ?, password_plain = NULL, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?').bind(newHash, newSalt, uuid).run();
-  await c.env.DB.prepare('DELETE FROM user_credentials WHERE user_id = ?').bind(uuid).run().catch(() => null);
+  const { hash, algorithm } = await createVersionedPasswordHash(newPassword, c.env.PASSWORD_PEPPER || '');
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = '', password_plain = NULL, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?")
+      .bind(hash, uuid),
+    c.env.DB.prepare(`INSERT INTO user_credentials(user_id,password_hash,password_algo,password_updated_at,failed_login_count,locked_until)
+      VALUES (?,?,?,CURRENT_TIMESTAMP,0,NULL) ON CONFLICT(user_id) DO UPDATE SET password_hash=excluded.password_hash,
+      password_algo=excluded.password_algo,password_updated_at=excluded.password_updated_at,failed_login_count=0,locked_until=NULL`)
+      .bind(uuid,hash,algorithm),
+  ]);
 
   return c.json({ success: true });
 });
@@ -2141,7 +2151,7 @@ app.post('/api/users/:uuid/verify-password', async (c) => {
   const user: any = await c.env.DB.prepare('SELECT password_hash, password_salt FROM users WHERE uuid = ?').bind(uuid).first();
   if (!user) return c.json({ error: 'User not found' }, 404);
 
-  const isValid = await verifyPassword(password, user.password_salt, user.password_hash);
+  const isValid = await verifyVersionedPassword(password, c.env.PASSWORD_PEPPER || '', null, user.password_salt, user.password_hash);
   if (!isValid) return c.json({ error: 'Incorrect password' }, 401);
 
   const token = await generateJWT({ action: 'bind', uuid }, c.env.JWT_SECRET, 1 / 24); // 1 hour validity
@@ -3791,6 +3801,7 @@ app.get('*', async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
+    await drainSignupGifts(env);
     if (!await identityAvailable(env)) return;
     await cleanupExpiredAvatarDeletes(env);
     await cleanupExpiredPendingRegistrations(env);

@@ -1434,7 +1434,7 @@ export default function App() {
 
   const isProfileMatch = location.pathname.match(/^\/@([^/]+)\/?$/);
   const footerIsRenderedByPage = location.pathname === '/' || location.pathname === '/dash'
-    || ['/login', '/register', '/register/code', '/register/email', '/welcomenewuser', '/verify-email', '/forgot-password', '/reset-password'].includes(location.pathname);
+    || ['/login', '/register', '/register/code', '/register/email', '/welcomenewuser', '/verify-email', '/forgot-password', '/reset-password', '/mfa/challenge'].includes(location.pathname);
 
   if (isProfileMatch) {
     return (

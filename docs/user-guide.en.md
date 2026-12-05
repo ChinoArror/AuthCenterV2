@@ -56,6 +56,7 @@ Choose **Login Devices** to see devices and the app ID that initiated each sign-
 ## V2.4 compatibility note
 
 Use your normal account to sign in. Test Access is a separate access workflow. The V2 rollout adds independently managed billing and App entitlements after stage acceptance.
+
 ## Optional two-step verification
 
 When available, open your account security settings after signing in again. Add the setup key to an authenticator and enter its current code. Store the recovery codes offline when they are displayed. Changing the setting signs out existing sessions. You can use an unused recovery code if your authenticator is unavailable.
