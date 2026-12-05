@@ -168,3 +168,34 @@ test('register code redemption after signup is retired unless the compatibility 
     assert.equal((await result.json() as any).code, 'register_code_redemption_retired');
   } finally { f.sqlite.close(); }
 });
+
+test('auth-sdk 0.1.0-alpha.3 matches the real AuthCenter V2 contract', async () => {
+  // Load the built package from the Billing workspace so the published artifact, not a copy, is exercised.
+  const sdkUrl = new URL('../../BillingCenter/packages/auth-sdk/dist/index.js', import.meta.url).href;
+  const typesUrl = new URL('../../BillingCenter/packages/shared-types/dist/index.js', import.meta.url).href;
+  const { AuthClient } = await import(sdkUrl);
+  const { ServiceBindingTransport, ApiError } = await import(typesUrl);
+  const f = await fixture();
+  try {
+    const sdk = new AuthClient(new ServiceBindingTransport({ fetch: (request: Request) => f.call(new URL(request.url).pathname + new URL(request.url).search,
+      { method: request.method, headers: request.headers, body: request.method === 'GET' ? undefined : request.body, duplex: 'half' } as RequestInit) }, issuer), client);
+    const grant = await sdk.exchange({ code: await f.code(), verifier, redirectUri: callback }, { serviceToken: service });
+    assert.equal(grant.token_type, 'Bearer');
+    const verified = await sdk.verifyUserToken({ serviceToken: service, accessToken: grant.access_token });
+    assert.equal(verified.sub, 'user-1');
+    assert.equal(verified.client_id, client);
+    await assert.rejects(sdk.verifyUserToken({ serviceToken: service, accessToken: grant.access_token }, 'meter:report'),
+      (error: any) => error instanceof ApiError && error.status === 403);
+    f.sqlite.exec("UPDATE apps SET app_version='v2' WHERE app_id='billing'");
+    f.sqlite.prepare("INSERT INTO app_version_commands(app_id,operation_id,action,revision,config_json,actor,state) VALUES ('billing','op-sdk','convert',1,?,'owner','applied')")
+      .run(JSON.stringify({ resource_meters: ['items'] }));
+    assert.equal((await sdk.verifyUserToken({ serviceToken: service, accessToken: grant.access_token }, 'meter:report')).sub, 'user-1');
+    const rotated = await sdk.refresh(grant.refresh_token, 'sdk-refresh-attempt-1', { serviceToken: service });
+    assert.notEqual(rotated.refresh_token, grant.refresh_token);
+    await assert.rejects(sdk.verifyUserToken({ serviceToken: 'wrong-credential', accessToken: rotated.access_token }),
+      (error: any) => error instanceof ApiError && error.status === 401);
+    await sdk.revoke({ scope: 'app' }, { serviceToken: service, accessToken: rotated.access_token });
+    await assert.rejects(sdk.verifyUserToken({ serviceToken: service, accessToken: rotated.access_token }),
+      (error: any) => error instanceof ApiError && error.status === 401);
+  } finally { f.sqlite.close(); }
+});
