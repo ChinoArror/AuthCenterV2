@@ -63,9 +63,8 @@ function CallbackInputs({initial,cnEnabled}:{initial:string[];cnEnabled:boolean}
     <label className="flex min-h-11 items-center gap-2">
       <input name="allow_cn_callback" type="checkbox" checked={allowCn && Boolean(alternate)} disabled={!alternate}
         onChange={event=>setAllowCn(event.target.checked)}/>
-      Enable matching .cn callback for the first URL
+      Allow the matching callback for the first URL on the configured alternate host
     </label>
-    {allowCn && alternate && <p className="break-all text-sm text-[var(--text-secondary)]">{alternate}</p>}
   </fieldset>;
 }
 
@@ -238,7 +237,7 @@ export default function AppVersionForm({existing,onChanged}:Props) {
       </div>
     </div>}
     {details?.history.length ? <ul className="mt-4 border-t border-[var(--border)] pt-3 text-sm text-[var(--text-secondary)]" aria-label="Registry history">
-      {details.history.map(entry=><li key={entry.revision}>{entry.action} · v{entry.revision} · {new Date(entry.occurred_at*1000).toLocaleString()}</li>)}
+      {details.history.map(entry=><li key={entry.revision}>{entry.action} · v{entry.revision} · {new Date(entry.occurred_at*1000).toLocaleString('en')}</li>)}
     </ul> : null}
   </section>
   {existing?.app_version==='v2' && details?.state==='applied' && details.config?.resource_meters.includes('ai') && <AppUsageAnalytics appId={existing.app_id} kind="ai" />}

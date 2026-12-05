@@ -75,7 +75,7 @@ export default function AppIntegrationCheck({ appId, savedRevision }: { appId: s
     <p role="status" className={report && notice === 'Report loaded.' ? 'sr-only' : 'mt-3 text-sm text-white/75'}>{notice}</p>
     {report && <>
       <p className="mt-3 text-sm text-white/75">
-        Checked {new Date(report.checked_at * 1000).toLocaleString()}
+        Checked {new Date(report.checked_at * 1000).toLocaleString('en')}
         {report.registry_version !== null && <> · Registry version {report.registry_version}</>}
       </p>
       <ul className="mt-3 divide-y divide-white/10 border-t border-white/10">

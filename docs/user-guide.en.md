@@ -4,8 +4,6 @@
 
 Use `accounts.aryuki.com` to sign in, manage your account or read the guides. For an existing app, continue using its current sign-in entry point.
 
-Some apps offer both `.com` and `.cn` entry points. When the app's `.cn` callback switch is on, sign-in from `.cn` returns to its matching `.cn` address; when it is off, sign-in returns to the original `.com` address. If that page cannot open, ask the app administrator to check the allowed domains.
-
 ## Sign in
 
 Open the [sign-in page](/login) to use your email address or username and password. You can also sign in with an email code, passkey, Google, or GitHub. After requesting an email code, enter the six-digit code; a countdown shows when you can request another.

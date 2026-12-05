@@ -73,7 +73,7 @@ export default function PasskeyManage() {
 
     const addPasskey = async () => {
         if (passkeys.length >= 5) {
-            return alert('最多只能添加 5 个通行密钥 (Maximum 5 passkeys allowed)');
+            return alert('You can add up to five passkeys.');
         }
         setError('');
         try {
@@ -89,19 +89,19 @@ export default function PasskeyManage() {
             });
             const verification = await verifyResp.json();
             if (verifyResp.ok && verification.verified) {
-                alert('通行密钥添加成功！(Passkey added successfully)');
+                alert('Passkey added.');
                 fetchPasskeys();
             } else {
                 throw new Error(verification.error || 'Verification failed');
             }
         } catch (err: any) {
             console.error(err);
-            setError('添加失败: ' + (err.message || err.toString()));
+            setError('Could not add the passkey: ' + (err.message || err.toString()));
         }
     };
 
     const renamePasskey = async (id: string, currentName: string) => {
-        const newName = prompt('重命名 (Rename passkey):', currentName);
+        const newName = prompt('Rename passkey:', currentName);
         if (!newName || newName === currentName) return;
         const res = await authFetch(`/api/passkey/${uuid}/${id}`, {
             method: 'PUT',
@@ -111,7 +111,7 @@ export default function PasskeyManage() {
     };
 
     const deletePasskey = async (id: string) => {
-        if (!confirm('确定删除此通行密钥吗？(Are you sure?)')) return;
+        if (!confirm('Remove this passkey?')) return;
         const res = await authFetch(`/api/passkey/${uuid}/${id}`, { method: 'DELETE' });
         if (res.ok) fetchPasskeys();
     };
@@ -125,8 +125,8 @@ export default function PasskeyManage() {
                             <Shield className="w-10 h-10 text-white" />
                         </div>
                     </div>
-                    <h2 className="text-2xl font-bold text-center text-white mb-2">验证身份 / Verify Identity</h2>
-                    <p className="text-indigo-300/70 text-center mb-6">请输入密码以管理您的通行密钥。Please enter password to manage passkeys.</p>
+                    <h2 className="text-2xl font-bold text-center text-white mb-2">Verify your identity</h2>
+                    <p className="text-indigo-300/70 text-center mb-6">Enter your password to manage passkeys.</p>
                     <form onSubmit={handleLogin} className="space-y-4">
                         {error && <div className="text-red-400 bg-red-500/10 p-3 rounded-xl text-center text-sm">{error}</div>}
                         <input
@@ -135,7 +135,7 @@ export default function PasskeyManage() {
                             value={password} onChange={e => setPassword(e.target.value)}
                         />
                         <button disabled={loading} className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-500 transition-colors">
-                            {loading ? 'Verifying...' : '验证 (Verify)'}
+                            {loading ? 'Verifying...' : 'Verify'}
                         </button>
                     </form>
                 </motion.div>
@@ -149,25 +149,25 @@ export default function PasskeyManage() {
                 <div className="flex items-center justify-between mb-8 pb-4 border-b border-white/10">
                     <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-purple-400 flex items-center gap-3">
                         <Key className="w-8 h-8 text-indigo-400" />
-                        通行密钥管理 (Passkeys)
+                        Passkeys
                     </h1>
                     <button onClick={handleLogout} className="text-red-400 hover:bg-red-500/20 p-2 rounded-xl flex items-center gap-2 transition-colors">
-                        <LogOut className="w-5 h-5" /> 退出
+                        <LogOut className="w-5 h-5" /> Sign out
                     </button>
                 </div>
 
                 <div className="bg-white/5 border border-white/10 p-6 md:p-8 rounded-3xl backdrop-blur-sm shadow-xl">
                     <div className="flex justify-between items-center mb-6">
                         <div>
-                            <h2 className="text-xl font-semibold">您的通行密钥</h2>
-                            <p className="text-white/50 text-sm mt-1">您最多可以添加 5 个设备或应用作为通行密钥进行免密登录。</p>
+                            <h2 className="text-xl font-semibold">Your passkeys</h2>
+                            <p className="text-white/50 text-sm mt-1">Add up to five passkeys for passwordless sign-in.</p>
                         </div>
                         <button
                             onClick={addPasskey}
                             disabled={passkeys.length >= 5}
                             className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-4 py-2 rounded-xl font-medium shadow-lg transition-transform hover:scale-105 active:scale-95"
                         >
-                            + 添加通行密钥
+                            + Add a passkey
                         </button>
                     </div>
 
@@ -178,7 +178,7 @@ export default function PasskeyManage() {
                     ) : passkeys.length === 0 ? (
                         <div className="text-center py-10 border-2 border-dashed border-white/10 rounded-2xl">
                             <Key className="w-12 h-12 text-white/20 mx-auto mb-4" />
-                            <p className="text-white/50">暂无通行密钥 (No passkeys found)</p>
+                            <p className="text-white/50">No passkeys added.</p>
                         </div>
                     ) : (
                         <div className="space-y-4">
@@ -190,7 +190,7 @@ export default function PasskeyManage() {
                                         </div>
                                         <div>
                                             <h3 className="font-semibold text-lg">{key.name}</h3>
-                                            <p className="text-xs text-white/40 mt-0.5">Added: {new Date(key.created_at).toLocaleString()}</p>
+                                            <p className="text-xs text-white/40 mt-0.5">Added: {new Date(key.created_at).toLocaleString('en')}</p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2">

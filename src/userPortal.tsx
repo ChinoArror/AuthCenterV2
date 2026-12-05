@@ -47,7 +47,7 @@ export function formatDateTime(value?: string | null) {
   if (!value) return 'Unknown';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat('en', {
     year: 'numeric',
     month: 'short',
     day: '2-digit',

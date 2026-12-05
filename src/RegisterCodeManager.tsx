@@ -177,12 +177,12 @@ export function openRegisterCodeDetails(record: RegisterCodeRecord) {
   };
   addCard('Status', record.status);
   addCard('Cookie Expiry', `${config.cookie_expiry_days || 7} days`);
-  addCard('Created', record.created_at ? new Date(record.created_at).toLocaleString() : 'Unknown');
+  addCard('Created', record.created_at ? new Date(record.created_at).toLocaleString('en') : 'Unknown');
   addCard('Used By', record.used_by_username || 'Not used yet');
-  addCard('Used At', record.used_at ? new Date(record.used_at).toLocaleString() : 'Not used yet');
+  addCard('Used At', record.used_at ? new Date(record.used_at).toLocaleString('en') : 'Not used yet');
   addCard('Country', record.country_code || 'Unknown');
   if (record.invited_email) addCard('Reserved For', record.invited_email);
-  if (record.invite_expires_at) addCard('Invite Expires', new Date(record.invite_expires_at).toLocaleString());
+  if (record.invite_expires_at) addCard('Invite Expires', new Date(record.invite_expires_at).toLocaleString('en'));
   scroll.append(grid);
 
   const permissionsTitle = document.createElement('p');
@@ -862,7 +862,7 @@ export default function RegisterCodeManager({
                 </div>
                 <div className="ui-card-subtle p-4">
                   <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Created</p>
-                  <p className="mt-2 text-sm text-[var(--text-primary)]">{new Date(detailCode.created_at).toLocaleString()}</p>
+                  <p className="mt-2 text-sm text-[var(--text-primary)]">{new Date(detailCode.created_at).toLocaleString('en')}</p>
                 </div>
                 <div className="ui-card-subtle p-4">
                   <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Used By</p>
@@ -877,7 +877,7 @@ export default function RegisterCodeManager({
                 {detailCode.invite_expires_at ? (
                   <div className="ui-card-subtle p-4">
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Invite Expires</p>
-                    <p className="mt-2 text-sm text-[var(--text-primary)]">{new Date(detailCode.invite_expires_at).toLocaleString()}</p>
+                    <p className="mt-2 text-sm text-[var(--text-primary)]">{new Date(detailCode.invite_expires_at).toLocaleString('en')}</p>
                   </div>
                 ) : null}
                 </div>

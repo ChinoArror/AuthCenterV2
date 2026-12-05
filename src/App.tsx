@@ -115,7 +115,7 @@ function ExternalRegistrationStats({ authFetch }: { authFetch: (path: string, op
   ];
   return <section className="ui-card p-4 sm:p-6">
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="text-xl font-semibold text-[var(--text-primary)]">External registrations</h2><p className="mt-1 text-sm text-[var(--text-secondary)]">Successful account creations · Asia/Taipei</p></div>
+      <div><h2 className="text-xl font-semibold text-[var(--text-primary)]">External registrations</h2><p className="mt-1 text-sm text-[var(--text-secondary)]">Successful account creations · UTC+08:00</p></div>
       <div className="flex rounded-[8px] border border-[var(--border)] bg-[var(--surface-alt)] p-1" role="group" aria-label="Registration interval">
         {(['day', 'month'] as const).map((value) => <button key={value} className="ui-nav-pill px-4 py-2 text-sm capitalize" data-active={granularity === value} type="button" onClick={() => setGranularity(value)}>{value}</button>)}
       </div>
@@ -1051,7 +1051,7 @@ function Dashboard() {
                               {a.app_name}
                               {a.use_agent_limit === 1 && <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded uppercase font-bold tracking-wider">Limit On</span>}
                               <span className={`text-[10px] px-2 py-0.5 rounded uppercase font-bold tracking-wider ${a.allow_cn_callback === 1 ? 'bg-blue-500/20 text-blue-200' : 'bg-white/10 text-white/50'}`}>
-                                .cn {a.allow_cn_callback === 1 ? 'enabled' : 'disabled'}
+                                Alternate callback {a.allow_cn_callback === 1 ? 'enabled' : 'disabled'}
                               </span>
                             </h4>
                             <p className="text-xs font-mono text-emerald-300/70 mb-4">{a.app_id}</p>
@@ -1417,11 +1417,13 @@ export default function App() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/dash" element={<Dashboard />} />
-      <Route path="/dev/docs" element={<DocsLanguageRedirect kind="dev" />} />
+      <Route path="/dev/docs" element={<DocsLanguageRedirect />} />
       <Route path="/dev/docs/en" element={<SubappDocsPage />} />
-      <Route path="/dev/docs/zh" element={<SubappDocsPage />} />
-      <Route path="/dev/docs/:docSlug" element={<DocsLanguageRedirect kind="dev" />} />
-      <Route path="/dev/docs/:language/:docSlug" element={<SubappDocsPage />} />
+      <Route path="/dev/docs/ja" element={<SubappDocsPage />} />
+      <Route path="/dev/docs/:docSlug" element={<DocsLanguageRedirect />} />
+      <Route path="/dev/docs/zh/:docSlug" element={<DocsLanguageRedirect />} />
+      <Route path="/dev/docs/en/:docSlug" element={<SubappDocsPage />} />
+      <Route path="/dev/docs/ja/:docSlug" element={<SubappDocsPage />} />
       <Route path="/dev/:name" element={<TestIdentityDevPage />} />
       <Route path="/preview" element={<TestIdentityPreview />} />
       <Route path="/admin/passkey" element={<AdminPasskeyManage />} />
@@ -1438,8 +1440,10 @@ export default function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/account/security" element={<AccountSecurityPage />} />
       <Route path="/account/notifications" element={<AccountNoticesPage />} />
-      <Route path="/user/docs" element={<DocsLanguageRedirect kind="user" />} />
-      <Route path="/user/docs/:language" element={<UserDocsPage />} />
+      <Route path="/user/docs" element={<DocsLanguageRedirect />} />
+      <Route path="/user/docs/zh" element={<DocsLanguageRedirect />} />
+      <Route path="/user/docs/en" element={<UserDocsPage />} />
+      <Route path="/user/docs/ja" element={<UserDocsPage />} />
       <Route path="/user" element={<UserIndexRedirect />} />
       <Route path="/user/:uuid" element={<UserHome />} />
       <Route path="/users/*" element={<UserLogin />} />

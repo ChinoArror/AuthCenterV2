@@ -71,7 +71,7 @@ function formatDate(value?: string | null) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat('en', {
     month: 'short',
     day: '2-digit',
     hour: '2-digit',
@@ -119,12 +119,12 @@ function riskReasons(form: Pick<TestIdentityForm, 'data_scope' | 'role' | 'sessi
   if (form.data_scope === 'public_write') reasons.push('public_write can modify public resources.');
   if (form.data_scope === 'private_read') reasons.push('private_read can read real user content.');
   if (form.data_scope === 'private_write') reasons.push('private_write can modify real app data.');
-  if (form.role === 'admin') reasons.push('role=admin 会被子应用识别为管理员。');
-  if (form.preview_enabled) reasons.push('Preview 链接携带可交换浏览器 session 的长期测试 secret。');
-  if (Number(form.session_ttl_minutes) > 60) reasons.push('测试 session 超过 60 分钟。');
-  if (form.allowed_subapps.includes('*')) reasons.push('允许访问全部应用。');
+  if (form.role === 'admin') reasons.push('SubApps treat role=admin as an administrator.');
+  if (form.preview_enabled) reasons.push('The preview link contains a long-lived test secret that can start a browser session.');
+  if (Number(form.session_ttl_minutes) > 60) reasons.push('The test session lasts longer than 60 minutes.');
+  if (form.allowed_subapps.includes('*')) reasons.push('This identity can access every app.');
   if (new Date(`${form.expires_at}T23:59:59`).getTime() - Date.now() > 7 * 86400 * 1000) {
-    reasons.push('有效期超过 7 天。');
+    reasons.push('The identity remains valid for more than seven days.');
   }
   return reasons;
 }
@@ -253,7 +253,7 @@ function AppPicker({
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState(false);
   const allSelected = value.includes('*');
-  const selectedApps = allSelected ? [{ app_id: '*', name: '全部应用' }] : apps.filter((app) => value.includes(app.app_id));
+  const selectedApps = allSelected ? [{ app_id: '*', name: 'All apps' }] : apps.filter((app) => value.includes(app.app_id));
   const filteredApps = apps.filter((app) => `${app.app_id || ''} ${app.name || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
   const visibleApps = expanded ? filteredApps : filteredApps.slice(0, 6);
 
@@ -272,15 +272,15 @@ function AppPicker({
       <div className="flex flex-wrap gap-2">
         {selectedApps.length ? selectedApps.map((app) => (
           <span key={app.app_id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
-            <span className="truncate">{app.app_id === '*' ? '全部应用' : app.app_id}</span>
+            <span className="truncate">{app.app_id === '*' ? 'All apps' : app.app_id}</span>
             <button type="button" onClick={() => toggleApp(app.app_id)} className="rounded-full p-0.5 hover:bg-blue-200" aria-label="Remove app">
               <X className="h-3 w-3" />
             </button>
           </span>
-        )) : <span className="text-sm text-[var(--text-tertiary)]">请选择应用</span>}
+        )) : <span className="text-sm text-[var(--text-tertiary)]">Choose an app</span>}
       </div>
       <div className="relative">
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索应用" className="ui-input w-full pr-9" />
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" className="ui-input w-full pr-9" />
         <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -291,7 +291,7 @@ function AppPicker({
             allSelected ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
           }`}
         >
-          全部应用
+          All apps
           {allSelected ? <Check className="h-4 w-4" /> : null}
         </button>
         {visibleApps.map((app) => {
@@ -313,7 +313,7 @@ function AppPicker({
       </div>
       {filteredApps.length > 6 ? (
         <button type="button" onClick={() => setExpanded((current) => !current)} className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600">
-          {expanded ? '收起' : `展开 ${filteredApps.length - 6} 个`}
+          {expanded ? 'Show fewer' : `Show ${filteredApps.length - 6} more`}
           {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </button>
       ) : null}
@@ -355,10 +355,10 @@ function SecretPanel({ result, onClose }: { result: any; onClose: () => void }) 
       <div className="space-y-5">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-500">Test Secret</p>
-          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">测试登录命令</h3>
+          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">Test sign-in command</h3>
         </div>
         <div className="rounded-[var(--radius-lg)] border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-700">
-          secret 可在详情页再次复制。不要提交到代码、日志或公开聊天。
+          Copy the secret again from the detail page. Keep it out of code, logs, and public chats.
         </div>
         {result.secret ? (
           <div className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-soft)] p-3">
@@ -386,9 +386,9 @@ function SecretPanel({ result, onClose }: { result: any; onClose: () => void }) 
         <pre className="ui-modal-scroll max-h-[32dvh] overflow-auto rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-soft)] p-4 text-xs leading-6 text-[var(--text-primary)] sm:max-h-[46dvh]">{result.agent_command || ''}</pre>
         <div className="grid gap-3 sm:grid-cols-2">
           <button type="button" onClick={() => navigator.clipboard?.writeText(result.agent_command || '')} className="ui-button-primary inline-flex items-center justify-center gap-2 whitespace-nowrap">
-            <Clipboard className="h-4 w-4" />复制命令
+            <Clipboard className="h-4 w-4" />Copy command
           </button>
-          <button type="button" onClick={onClose} className="ui-button-secondary">完成</button>
+          <button type="button" onClick={onClose} className="ui-button-secondary">Done</button>
         </div>
       </div>
     </ModalShell>
@@ -405,7 +405,7 @@ function RiskDialog({ reasons, onCancel, onConfirm }: { reasons: string[]; onCan
           </div>
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-red-500">Risk confirmation</p>
-            <h3 className="text-xl font-bold text-[var(--text-primary)]">确认风险</h3>
+            <h3 className="text-xl font-bold text-[var(--text-primary)]">Review risks</h3>
           </div>
         </div>
         <div className="space-y-2">
@@ -414,9 +414,9 @@ function RiskDialog({ reasons, onCancel, onConfirm }: { reasons: string[]; onCan
           ))}
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <button type="button" onClick={onCancel} className="ui-button-secondary">取消</button>
+          <button type="button" onClick={onCancel} className="ui-button-secondary">Cancel</button>
           <button type="button" onClick={onConfirm} className="rounded-[var(--radius-md)] bg-red-600 px-4 py-3 font-semibold text-white shadow-lg shadow-red-900/20 hover:bg-red-500">
-            确认
+            Confirm
           </button>
         </div>
       </div>
@@ -430,12 +430,12 @@ function DeleteDialog({ item, onCancel, onConfirm }: { item: any; onCancel: () =
       <div className="space-y-5">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-red-500">Delete</p>
-          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">删除 @{item?.name}</h3>
+          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">Delete @{item?.name}</h3>
         </div>
-        <p className="text-sm leading-6 text-[var(--text-secondary)]">删除后 secret 不可用，并撤销全部 session。</p>
+        <p className="text-sm leading-6 text-[var(--text-secondary)]">Deleting this identity disables its secret and revokes all sessions.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <button type="button" onClick={onCancel} className="ui-button-secondary">取消</button>
-          <button type="button" onClick={onConfirm} className="rounded-[var(--radius-md)] bg-red-600 px-4 py-3 font-semibold text-white shadow-lg shadow-red-900/20 hover:bg-red-500">删除</button>
+          <button type="button" onClick={onCancel} className="ui-button-secondary">Cancel</button>
+          <button type="button" onClick={onConfirm} className="rounded-[var(--radius-md)] bg-red-600 px-4 py-3 font-semibold text-white shadow-lg shadow-red-900/20 hover:bg-red-500">Delete</button>
         </div>
       </div>
     </ModalShell>
@@ -465,7 +465,7 @@ function EditAccessDialog({
       >
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-500">Access</p>
-          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">修改权限</h3>
+          <h3 className="mt-2 text-2xl font-bold text-[var(--text-primary)]">Edit permissions</h3>
         </div>
         <div className="space-y-2">
           <FieldLabel>Apps</FieldLabel>
@@ -494,7 +494,7 @@ function EditAccessDialog({
             value={form.max_api_calls_per_session}
             onChange={(event) => setForm({ ...form, max_api_calls_per_session: event.target.value })}
             className="ui-input w-full"
-            placeholder="留空则无限"
+            placeholder="Leave blank for unlimited"
           />
         </div>
         <div className="space-y-2">
@@ -502,7 +502,7 @@ function EditAccessDialog({
           <PreviewSwitch enabled={form.preview_enabled} onChange={(preview_enabled) => setForm({ ...form, preview_enabled })} />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <button type="button" onClick={onCancel} className="ui-button-secondary">取消</button>
+          <button type="button" onClick={onCancel} className="ui-button-secondary">Cancel</button>
           <button type="submit" className="ui-button-primary">Save</button>
         </div>
       </form>
@@ -549,11 +549,11 @@ function TestIdentityCard({
         {(item.allowed_subapps || []).map((app: string) => <span key={app} className="rounded-full bg-[var(--surface-soft)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">{app}</span>)}
       </div>
       <div className="mt-5 grid gap-2 sm:grid-cols-4">
-        <button type="button" onClick={onRotate} className="ui-button-secondary">换 secret</button>
-        <button type="button" onClick={onRevoke} className="ui-button-secondary">撤销 session</button>
-        <button type="button" onClick={onToggleStatus} className="ui-button-secondary">{item.status === 'disabled' ? '启用' : '禁用'}</button>
+        <button type="button" onClick={onRotate} className="ui-button-secondary">Rotate secret</button>
+        <button type="button" onClick={onRevoke} className="ui-button-secondary">Revoke sessions</button>
+        <button type="button" onClick={onToggleStatus} className="ui-button-secondary">{item.status === 'disabled' ? 'Enable' : 'Disable'}</button>
         <button type="button" onClick={onDelete} className="rounded-[var(--radius-md)] border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-50">
-          <Trash2 className="mr-1 inline h-4 w-4" />删除
+          <Trash2 className="mr-1 inline h-4 w-4" />Delete
         </button>
       </div>
     </motion.div>
@@ -662,7 +662,7 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
         <div className="flex flex-row items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-500">Test Access</p>
-            <h1 className="mt-1 truncate text-2xl font-bold text-[var(--text-primary)] md:text-3xl">测试身份</h1>
+            <h1 className="mt-1 truncate text-2xl font-bold text-[var(--text-primary)] md:text-3xl">Test identities</h1>
           </div>
           <div className="flex shrink-0 items-center gap-2 md:gap-3">
             {refreshing ? <span className="text-xs text-[var(--text-tertiary)]">Refreshing...</span> : null}
@@ -674,7 +674,7 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
       <div className="grid gap-8 xl:grid-cols-[420px_minmax(0,1fr)]">
         <form onSubmit={(event) => { event.preventDefault(); submitCreate(); }} className="ui-card p-5 md:p-6">
           <h2 className="mb-5 flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
-            <KeyRound className="h-5 w-5 text-blue-500" />创建测试身份
+            <KeyRound className="h-5 w-5 text-blue-500" />Create test identity
           </h2>
           <div className="space-y-4">
             <div className="space-y-2">
@@ -715,28 +715,28 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
               />
             </div>
             <div className="space-y-2">
-              <FieldLabel>默认目标应用</FieldLabel>
+              <FieldLabel>Default target app</FieldLabel>
               <select value={form.target_default_subapp} onChange={(event) => setForm({ ...form, target_default_subapp: event.target.value })} className="ui-input w-full">
-                <option value="">不预设</option>
+                <option value="">No default</option>
                 {selectedTargetApps.map((app) => <option key={app.app_id} value={app.app_id}>{app.app_id}</option>)}
               </select>
-              <p className="text-xs leading-5 text-[var(--text-tertiary)]">生成命令时预填 target_subapp。</p>
+              <p className="text-xs leading-5 text-[var(--text-tertiary)]">Prefill target_subapp in generated commands.</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <FieldLabel>Expires</FieldLabel>
-                <DatePicker value={form.expires_at} onChange={(value) => setForm({ ...form, expires_at: value })} placeholder="选择日期" />
+                <DatePicker value={form.expires_at} onChange={(value) => setForm({ ...form, expires_at: value })} placeholder="Choose a date" />
               </div>
               <div className="space-y-2">
                 <FieldLabel>Session</FieldLabel>
                 <select value={form.session_ttl_minutes} onChange={(event) => setForm({ ...form, session_ttl_minutes: Number(event.target.value) })} className="ui-input w-full">
-                  {[5, 15, 30, 60, 120].map((ttl) => <option key={ttl} value={ttl}>{ttl} 分钟</option>)}
+                  {[5, 15, 30, 60, 120].map((ttl) => <option key={ttl} value={ttl}>{ttl} minutes</option>)}
                 </select>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
-                <FieldLabel>URL 秒数</FieldLabel>
+                <FieldLabel>URL lifetime in seconds</FieldLabel>
                 <input value={form.one_time_token_ttl_seconds} onChange={(event) => setForm({ ...form, one_time_token_ttl_seconds: event.target.value })} className="ui-input w-full" />
               </div>
               <div className="space-y-2">
@@ -748,17 +748,17 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
               <FieldLabel>Preview</FieldLabel>
               <PreviewSwitch enabled={form.preview_enabled} onChange={(preview_enabled) => setForm({ ...form, preview_enabled })} />
             </div>
-            <p className="-mt-2 text-xs text-[var(--text-tertiary)]">API per session 留空则无限。</p>
+            <p className="-mt-2 text-xs text-[var(--text-tertiary)]">Leave API calls per session blank for unlimited usage.</p>
             <div className="space-y-2">
               <FieldLabel>Notes</FieldLabel>
               <textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} className="ui-input min-h-[88px] w-full" />
             </div>
-            <button type="submit" className="ui-button-primary w-full">创建测试身份</button>
+            <button type="submit" className="ui-button-primary w-full">Create test identity</button>
           </div>
         </form>
 
         <div className="space-y-4">
-          {!refreshing && items.length === 0 ? <div className="ui-card p-6 text-[var(--text-tertiary)]">暂无测试身份。</div> : null}
+          {!refreshing && items.length === 0 ? <div className="ui-card p-6 text-[var(--text-tertiary)]">No test identities yet.</div> : null}
           {items.map((item) => (
             <TestIdentityCard
               key={item.id}
@@ -825,10 +825,10 @@ function IdentityActivity({ identity, activity }: { identity: any; activity: any
       ) : null}
       <div className="grid gap-3 md:grid-cols-4">
         {[
-          ['状态', identity.status],
+          ['Status', identity.status],
           ['Apps', (identity.allowed_subapps || []).join(', ')],
           ['data_scope', DATA_SCOPE_LABELS[identity.data_scope] || identity.data_scope],
-          ['API 调用', activity?.api_call_count || 0],
+          ['API calls', activity?.api_call_count || 0],
         ].map(([label, value]) => (
           <div key={label} className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-soft)] p-4">
             <p className="text-xs text-[var(--text-tertiary)]">{label}</p>
@@ -837,14 +837,14 @@ function IdentityActivity({ identity, activity }: { identity: any; activity: any
         ))}
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
-        <ActivityBlock title="Usage by subapp" empty="暂无使用记录。">
+        <ActivityBlock title="Usage by subapp" empty="No usage recorded.">
           {(activity?.usage_by_subapp || []).map((row: any) => (
             <div key={row.subapp} className="flex items-center justify-between rounded-[var(--radius-md)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
               <span className="min-w-0 break-all">{row.subapp}</span><span className="shrink-0 pl-3">{row.calls}</span>
             </div>
           ))}
         </ActivityBlock>
-        <ActivityBlock title="Usage by session" empty="暂无 session 聚合。">
+        <ActivityBlock title="Usage by session" empty="No session totals yet.">
           {(activity?.usage_by_session || []).map((row: any) => (
             <div key={row.session_id} className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--text-secondary)]">
               <span className="min-w-0 break-all font-mono">{row.session_id}</span><span className="shrink-0">{row.calls}</span>
@@ -853,7 +853,7 @@ function IdentityActivity({ identity, activity }: { identity: any; activity: any
         </ActivityBlock>
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
-        <ActivityBlock title="Recent sessions" empty="暂无 session。">
+        <ActivityBlock title="Recent sessions" empty="No sessions yet.">
           {(activity?.recent_sessions || []).map((row: any) => (
             <div key={row.id} className="rounded-[var(--radius-md)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--text-secondary)]">
               <p className="break-all font-mono">{row.id}</p>
@@ -861,7 +861,7 @@ function IdentityActivity({ identity, activity }: { identity: any; activity: any
             </div>
           ))}
         </ActivityBlock>
-        <ActivityBlock title="Recent audit logs" empty="暂无日志。">
+        <ActivityBlock title="Recent audit logs" empty="No audit events yet.">
           {(activity?.recent_audit_logs || []).map((row: any) => (
             <div key={row.id} className="grid gap-2 rounded-[var(--radius-md)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--text-secondary)] sm:grid-cols-[1fr_auto_auto]">
               <span className="break-all">{row.event_type}</span><span className="break-all">{row.target_subapp || '-'}</span><span>{formatDate(row.created_at)}</span>
@@ -951,7 +951,7 @@ export function TestIdentityDevPage() {
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)] p-4 text-[var(--text-primary)] md:p-8">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex items-center justify-between gap-3">
-          <Link to="/dash" className="ui-button-secondary inline-flex items-center gap-2 no-underline"><ArrowLeft className="h-4 w-4" />返回</Link>
+          <Link to="/dash" className="ui-button-secondary inline-flex items-center gap-2 no-underline"><ArrowLeft className="h-4 w-4" />Back</Link>
           <ThemeToggle theme={theme} onChange={setTheme} />
         </div>
         <header className="ui-card p-5 md:p-7">
@@ -960,7 +960,7 @@ export function TestIdentityDevPage() {
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-500">Test Identity</p>
               <h1 className="mt-2 break-all text-3xl font-bold text-[var(--text-primary)]">@{name}</h1>
             </div>
-            {data?.test_identity ? <button type="button" onClick={() => setEditOpen(true)} className="ui-button-primary">修改</button> : null}
+            {data?.test_identity ? <button type="button" onClick={() => setEditOpen(true)} className="ui-button-primary">Edit</button> : null}
           </div>
         </header>
         {error ? <div className="rounded-[var(--radius-lg)] border border-red-200 bg-red-50 p-4 text-red-700">{error}</div> : null}

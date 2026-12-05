@@ -17,7 +17,7 @@ try {
   await recovery.goto(baseURL + '/login');
   const failure = recovery.locator('#auth-boot.auth-boot-failed');
   await failure.waitFor({state:'visible',timeout:12000});
-  assert.equal(await recovery.locator('#auth-boot-detail').textContent(), '登录脚本下载失败');
+  assert.equal(await recovery.locator('#auth-boot-detail').textContent(), 'The sign-in script could not be downloaded.');
   assert(await recovery.locator('#auth-boot-recovery').isVisible());
   await recovery.close();
   console.log('Local Auth UI verified embedded theme precedence and module-load recovery.');

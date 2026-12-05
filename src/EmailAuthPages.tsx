@@ -402,7 +402,7 @@ export function EmailLoginPage() {
               <motion.div key="password-fields" className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}>
                 <div className="space-y-4 pt-1">
                   <Field label="Password"><input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></Field>
-                  {message.includes('Turnstile') || message.includes('人机') ? <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} /> : null}
+                  {message.includes('Turnstile') || /human verification/i.test(message) ? <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} /> : null}
                   <button className="ui-button-primary w-full" disabled={loading}>{loading ? 'Signing in...' : 'Sign in'}</button>
                   <button className="ac-login-switch" type="button" onClick={() => { setEmail(identifier.includes('@') ? identifier : ''); setTab('code'); }}>Use email code login</button>
                   <button className="ui-button-secondary flex w-full items-center justify-center gap-2" type="button" onClick={passkeyLogin} disabled={loading}>

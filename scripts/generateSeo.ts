@@ -21,10 +21,10 @@ function renderPage(page: SeoPage, body: string): string {
   const canonical = buildCanonicalUrl(siteUrl, page.path);
   const title = escapeHtml(page.title);
   const description = escapeHtml(page.description);
-  const alternatePath = page.language ? page.path.replace(/\/docs\/(en|zh)(?=\/|$)/, `/docs/${page.language === 'en' ? 'zh' : 'en'}`) : '';
+  const alternatePath = page.language ? page.path.replace(/\/docs\/(en|ja)(?=\/|$)/, `/docs/${page.language === 'en' ? 'ja' : 'en'}`) : '';
   const alternates = alternatePath ? `<link rel="alternate" hreflang="en" href="${escapeHtml(buildCanonicalUrl(siteUrl, page.language === 'en' ? page.path : alternatePath))}">
-<link rel="alternate" hreflang="zh-CN" href="${escapeHtml(buildCanonicalUrl(siteUrl, page.language === 'zh' ? page.path : alternatePath))}">
-<link rel="alternate" hreflang="x-default" href="${escapeHtml(buildCanonicalUrl(siteUrl, page.path.replace(/\/docs\/(?:en|zh)(?=\/|$)/, '/docs')))}">` : '';
+<link rel="alternate" hreflang="ja" href="${escapeHtml(buildCanonicalUrl(siteUrl, page.language === 'ja' ? page.path : alternatePath))}">
+<link rel="alternate" hreflang="x-default" href="${escapeHtml(buildCanonicalUrl(siteUrl, page.path.replace(/\/docs\/ja(?=\/|$)/, '/docs/en')))}">` : '';
   const content = `<meta name="description" content="${description}">
 <link rel="canonical" href="${escapeHtml(canonical)}">
 ${alternates}
@@ -40,7 +40,7 @@ ${alternates}
     ? { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Aryuki Auth Center', url: canonical, description: page.description }
     : { '@context': 'https://schema.org', '@type': 'WebPage', name: page.title, url: canonical, description: page.description, ...(page.lastmod ? { dateModified: page.lastmod } : {}) })}</script>`;
   const withHead = shell.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`).replace('</head>', `${content}\n</head>`);
-  const lang = page.language === 'en' || page.path === '/' || page.path === '/privacy' ? 'en' : 'zh-CN';
+  const lang = page.language ?? 'en';
   return withHead.replace('<html lang="en">', `<html lang="${lang}">`)
     .replace(/<!--SEO_ROOT_START-->[\s\S]*?<!--SEO_ROOT_END-->/, `<!--SEO_ROOT_START-->${body}<!--SEO_ROOT_END-->`);
 }
@@ -56,19 +56,22 @@ try {
   const { LandingPage } = await vite.ssrLoadModule('/src/EmailAuthPages.tsx');
   const { default: PrivacyPolicy } = await vite.ssrLoadModule('/src/PrivacyPolicy.tsx');
   const { SubappDocsPage, UserDocsPage, seoDocuments } = await vite.ssrLoadModule('/src/DocsPages.tsx');
-  const documents = seoDocuments as Array<{ filename: string; slug: string; title: string; updated: string; content: string; language: 'en' | 'zh' }>;
-  if (!documents.length) throw new Error('No public subapp documents found');
+  const documents = seoDocuments as Array<{ filename: string; slug: string; title: string; updated: string; content: string; language: 'en' | 'ja' }>;
+  const slugs = (language: 'en' | 'ja') => documents.filter((doc) => doc.language === language).map((doc) => doc.slug).sort();
+  if (!slugs('en').length || JSON.stringify(slugs('en')) !== JSON.stringify(slugs('ja'))) {
+    throw new Error('English and Japanese developer guides must have identical slugs');
+  }
   const pages: SeoPage[] = CORE_PUBLIC_PAGES.map((page) => ({ ...page }));
-  for (const language of ['zh', 'en'] as const) {
-    const guide = await readFile(path.resolve(language === 'zh' ? 'docs/user-guide.md' : 'docs/user-guide.en.md'), 'utf8');
-    pages.find((page) => page.path === `/user/docs/${language}`)!.lastmod = guide.match(/^>\s*(?:更新时间|Updated)[:：]\s*(\d{4}-\d{2}-\d{2})/m)?.[1];
+  for (const language of ['ja', 'en'] as const) {
+    const guide = await readFile(path.resolve(language === 'ja' ? 'docs/user-guide.ja.md' : 'docs/user-guide.en.md'), 'utf8');
+    pages.find((page) => page.path === `/user/docs/${language}`)!.lastmod = guide.match(/^>\s*(?:更新日|Updated)[:：]\s*(\d{4}-\d{2}-\d{2})/m)?.[1];
     pages.find((page) => page.path === `/dev/docs/${language}`)!.lastmod = documents.filter((doc) => doc.language === language).map((doc) => doc.updated).filter(Boolean).sort().at(-1);
   }
   documents.forEach((doc, index) => {
     pages.push({
       path: `/dev/docs/${doc.language}/${encodeURIComponent(doc.slug)}`,
       title: `${doc.title} | Aryuki Auth Center`,
-      description: markdownSummary(doc.content) || (doc.language === 'en' ? `${doc.title}. Auth Center subapp integration steps.` : `${doc.title}。Auth Center 子应用接入说明与配置步骤。`),
+      description: markdownSummary(doc.content) || (doc.language === 'en' ? `${doc.title}. Auth Center subapp integration steps.` : `${doc.title}。Auth Center サブアプリの連携手順と設定方法です。`),
       lastmod: doc.updated || undefined,
       kind: 'article',
       asset: `doc-${doc.language}-${index}`,

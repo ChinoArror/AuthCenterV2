@@ -56,7 +56,7 @@ function statusClass(status: string) {
 
 function formatLimit(value: number | null | undefined) {
   if (value === null || value === undefined) return 'Unlimited';
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat('en').format(value);
 }
 
 function limitPercent(quota: { used: number | null; limit: number | null }) {
@@ -385,8 +385,8 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
       <header className="ui-card p-5 md:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text-primary)] md:text-3xl">子应用权限与额度</h1>
-            <p className="mt-2 max-w-3xl text-sm text-[var(--text-secondary)]">管理每个用户可访问的应用、App 内角色、默认额度、单独额度和当前用量。</p>
+            <h1 className="text-2xl font-bold text-[var(--text-primary)] md:text-3xl">App permissions and quotas</h1>
+            <p className="mt-2 max-w-3xl text-sm text-[var(--text-secondary)]">Manage app access, app roles, default and per-user quotas, and current usage.</p>
           </div>
           <button type="button" onClick={load} className="ui-button-secondary inline-flex items-center justify-center gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -431,7 +431,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         <div className="ui-card overflow-hidden">
           {users.length === 0 || apps.length === 0 ? (
             <div className="p-8 text-center text-sm text-[var(--text-secondary)]">
-              当前没有符合筛选条件的用户或子应用。
+              No users or apps match these filters.
               <button type="button" className="ml-3 font-semibold text-[var(--primary)]" onClick={clearFilters}>Clear filters</button>
             </div>
           ) : (
@@ -496,7 +496,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
           <span>Legend:</span>
-          {['ON', 'ON*', '90%', '超额', 'OFF'].map((item) => <span key={item} className="rounded-full border border-[var(--border)] px-2 py-1">{item}</span>)}
+          {['ON', 'ON*', '90%', 'Over limit', 'OFF'].map((item) => <span key={item} className="rounded-full border border-[var(--border)] px-2 py-1">{item}</span>)}
           <span>Selected: {selectedUserIds.length} users / {selectedAppIds.length} apps / {selectedCount} relations</span>
         </div>
       </div>
@@ -506,10 +506,10 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               {[
-                ['users', '按用户管理', Users],
-                ['apps', '按应用管理', Layers],
-                ['anomalies', '异常额度', AlertTriangle],
-                ['logs', '最近操作', Activity],
+                ['users', 'By user', Users],
+                ['apps', 'By app', Layers],
+                ['anomalies', 'Quota anomalies', AlertTriangle],
+                ['logs', 'Recent activity', Activity],
               ].map(([mode, label, Icon]: any) => (
                 <button key={mode} type="button" className="ui-card-subtle min-h-[104px] p-4 text-left" onClick={() => setMobileMode(mode)}>
                   <Icon className="mb-3 h-5 w-5 text-[var(--primary)]" />
@@ -633,7 +633,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
 
         {mobileMode === 'anomalies' ? (
           <div className="space-y-3">
-            {anomalies.length === 0 ? <div className="ui-card p-4 text-sm text-[var(--text-secondary)]">当前没有异常额度。</div> : anomalies.map((item: any) => (
+            {anomalies.length === 0 ? <div className="ui-card p-4 text-sm text-[var(--text-secondary)]">No quota anomalies.</div> : anomalies.map((item: any) => (
               <button key={`${item.cell.user_id}-${item.cell.app_id}`} className="ui-card flex w-full items-center justify-between gap-3 p-4 text-left" onClick={() => openDetail(item.cell.user_id, item.cell.app_id)}>
                 <span>
                   <span className="block font-semibold text-[var(--text-primary)]">{item.user?.username} / {item.app?.app_name}</span>
@@ -647,7 +647,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
 
         {mobileMode === 'logs' ? (
           <div className="space-y-3">
-            {logs.length === 0 ? <div className="ui-card p-4 text-sm text-[var(--text-secondary)]">当前没有 permission 相关操作日志。</div> : logs.map((log: any, index) => (
+            {logs.length === 0 ? <div className="ui-card p-4 text-sm text-[var(--text-secondary)]">No permission activity recorded.</div> : logs.map((log: any, index) => (
               <div key={`${log.created_at}-${index}`} className="ui-card p-4">
                 <p className="font-semibold text-[var(--text-primary)]">{log.action}</p>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">{log.created_at} · {log.success ? 'success' : 'failed'}</p>
@@ -697,7 +697,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
                   <div className="ui-auth-card mx-auto mb-8 w-full max-w-[520px] p-5">
                     <div className="mb-5">
                       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Permission detail</p>
-                      <h2 className="mt-2 text-xl font-bold text-[var(--text-primary)]">编辑额度</h2>
+                      <h2 className="mt-2 text-xl font-bold text-[var(--text-primary)]">Edit quota</h2>
                       <p className="mt-2 break-words text-sm text-[var(--text-secondary)]">{detail.user.username} / {detail.app.short_name}</p>
                     </div>
                     {renderDetailForm(true)}

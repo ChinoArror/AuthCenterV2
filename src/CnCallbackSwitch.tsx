@@ -13,8 +13,8 @@ export function CnCallbackSwitch({ id, checked, callbackUrl, onChange, name }: P
   return <div className="space-y-2">
     <label htmlFor={id} className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-black/25 p-3 cursor-pointer">
       <span className="min-w-0">
-        <span className="block text-sm font-medium text-white">Enable .cn callback</span>
-        <span className="block text-xs text-white/60">Allow the matching Aryuki .cn host and callback path.</span>
+        <span className="block text-sm font-medium text-white">Allow matching alternate callback</span>
+        <span className="block text-xs text-white/60">Allow the same callback path on the configured alternate host.</span>
       </span>
       <span className="relative shrink-0">
         <input id={id} name={name} type="checkbox" role="switch" checked={checked} disabled={!alternate && !checked}
@@ -23,7 +23,6 @@ export function CnCallbackSwitch({ id, checked, callbackUrl, onChange, name }: P
         <span aria-hidden="true" className="pointer-events-none absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5 peer-disabled:opacity-60" />
       </span>
     </label>
-    {alternate ? <p className="break-all text-xs text-white/60">.cn callback: <code>{alternate}</code></p>
-      : <p className="text-xs text-amber-300">Enter an Aryuki HTTPS .com callback without query or fragment to enable this option.</p>}
+    {!alternate && <p className="text-xs text-amber-300">Use a compatible HTTPS callback without a query or fragment.</p>}
   </div>;
 }

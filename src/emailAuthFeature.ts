@@ -150,8 +150,8 @@ function assertEmailDomain(c: Ctx, email: string) {
   const domain = emailDomain(email);
   const allowed = csvList(envString(c, 'ALLOWED_EMAIL_DOMAINS', EMAIL_DOMAIN));
   const blocked = csvList(c.env?.BLOCKED_EMAIL_DOMAINS);
-  if (blocked.includes(domain)) return '该邮箱域名暂不支持注册';
-  if (allowed.length && !allowed.includes(domain)) return '该邮箱域名暂不支持注册';
+  if (blocked.includes(domain)) return 'Registration is unavailable for this email domain.';
+  if (allowed.length && !allowed.includes(domain)) return 'Registration is unavailable for this email domain.';
   return '';
 }
 
@@ -460,14 +460,14 @@ function buildEmailLayout(title: string, heading: string, intro: string, mainCon
 <body style="margin:0;padding:0;background:#f6f7f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#111827;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f7f9;padding:24px 0;"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
-<tr><td style="padding:24px 28px;border-bottom:1px solid #eef0f3;"><div style="font-size:20px;font-weight:700;color:#111827;">Auth Center</div><div style="font-size:13px;color:#6b7280;margin-top:4px;">安全登录与账号验证</div></td></tr>
+<tr><td style="padding:24px 28px;border-bottom:1px solid #eef0f3;"><div style="font-size:20px;font-weight:700;color:#111827;">Auth Center</div><div style="font-size:13px;color:#6b7280;margin-top:4px;">Secure sign-in and account verification</div></td></tr>
 <tr><td style="padding:28px;"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.35;color:#111827;">${escapeHtml(heading)}</h1>
 <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#374151;">${escapeHtml(intro)}</p>${mainContent}
 ${actionUrl ? `<div style="margin:28px 0;"><a href="${safeUrl}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 18px;border-radius:10px;">${escapeHtml(actionText)}</a></div>
-<p style="margin:0 0 12px;font-size:13px;line-height:1.7;color:#6b7280;">如果按钮无法点击，请复制以下链接到浏览器打开：</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.7;color:#6b7280;">If the button does not work, copy this link into your browser:</p>
 <p style="word-break:break-all;margin:0;font-size:12px;line-height:1.6;color:#4b5563;">${safeUrl}</p>` : ''}
 </td></tr>
-<tr><td style="padding:18px 28px;background:#f9fafb;border-top:1px solid #eef0f3;"><p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280;">如果这不是你本人操作，请忽略此邮件，或立即修改密码并联系管理员。</p><p style="margin:8px 0 0;font-size:12px;line-height:1.6;color:#9ca3af;">© ${new Date().getFullYear()} Auth Center. This is an automated security email.</p></td></tr>
+<tr><td style="padding:18px 28px;background:#f9fafb;border-top:1px solid #eef0f3;"><p style="margin:0;font-size:12px;line-height:1.6;color:#6b7280;">If you did not request this action, ignore this message or change your password and contact an administrator.</p><p style="margin:8px 0 0;font-size:12px;line-height:1.6;color:#9ca3af;">© ${new Date().getFullYear()} Auth Center. This is an automated security email.</p></td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -560,76 +560,76 @@ function renderEmail(templateName: string, payload: any) {
   const appUrl = String(payload.action_url || '');
   const expire = String(payload.expire_minutes || VERIFY_TOKEN_MINUTES);
   const username = String(payload.username || payload.username_or_email || 'there');
-  const security = '\n\n如果这不是你本人操作，请忽略此邮件，或立即修改密码并联系管理员。';
+  const security = '\n\nIf you did not request this action, ignore this message or change your password and contact an administrator.';
 
   if (templateName === 'login_otp') {
     const code = String(payload.code || '');
-    const title = '你的登录验证码 - Auth Center';
-    const intro = `你好，${username}：你的登录验证码将在 ${expire} 分钟后失效，请勿将验证码告诉他人。`;
-    const html = buildEmailLayout(title, '你的登录验证码', intro, `<div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;text-align:center;margin:20px 0;">${escapeHtml(code)}</div>`, '', '');
-    return { subject: title, html, text: `你好，${username}：\n\n你的登录验证码是：${code}\n\n验证码将在 ${expire} 分钟后失效。请勿将验证码告诉他人。${security}` };
+    const title = 'Your sign-in code - Auth Center';
+    const intro = `Hello ${username}, Your sign-in code expires in ${expire} minutes. Keep it private.`;
+    const html = buildEmailLayout(title, 'Your sign-in code', intro, `<div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;text-align:center;margin:20px 0;">${escapeHtml(code)}</div>`, '', '');
+    return { subject: title, html, text: `Hello ${username}, \n\nYour sign-in code is: ${code}\n\nThe code expires in ${expire} minutes. Keep it private.${security}` };
   }
 
   const templates: Record<string, { subject: string; heading: string; intro: string; action: string }> = {
     verify_email: {
-      subject: '验证你的邮箱 - Auth Center',
-      heading: '验证你的邮箱',
-      intro: `你好，${username}：你正在注册 Auth Center 账号。请点击下方按钮完成邮箱验证。此链接将在 ${expire} 分钟后失效。`,
-      action: '验证邮箱',
+      subject: 'Verify your email address - Auth Center',
+      heading: 'Verify your email address',
+      intro: `Hello ${username}, Verify the email address for your Auth Center account using the button below. This link expires in ${expire} minutes.`,
+      action: 'Verify email',
     },
     password_reset: {
-      subject: '重置你的密码 - Auth Center',
-      heading: '重置你的密码',
-      intro: `你好，${username}：我们收到了你的密码重置请求。请点击下方按钮设置新密码。此链接将在 ${expire} 分钟后失效。`,
-      action: '重置密码',
+      subject: 'Reset your password - Auth Center',
+      heading: 'Reset your password',
+      intro: `Hello ${username}, We received a password reset request. Use the button below to set a new password. This link expires in ${expire} minutes.`,
+      action: 'Reset password',
     },
     email_change: {
-      subject: '确认你的新邮箱 - Auth Center',
-      heading: '确认你的新邮箱',
-      intro: `你好，${username}：请点击下方按钮确认将账号邮箱修改为 ${payload.new_email || ''}。此链接将在 ${expire} 分钟后失效。`,
-      action: '确认邮箱',
+      subject: 'Confirm your new email address - Auth Center',
+      heading: 'Confirm your new email address',
+      intro: `Hello ${username}, Use the button below to confirm changing your email address to ${payload.new_email || ''}. This link expires in ${expire} minutes.`,
+      action: 'Confirm email',
     },
     password_changed: {
-      subject: '你的密码已修改 - Auth Center',
-      heading: '密码已修改',
-      intro: `你好，${username}：你的 Auth Center 密码已经修改。如果这不是你本人操作，请立即联系管理员。`,
-      action: '查看账号安全',
+      subject: 'Your password changed - Auth Center',
+      heading: 'Password changed',
+      intro: `Hello ${username}, Your Auth Center password has changed. If you did not make this change, contact an administrator immediately.`,
+      action: 'Review account security',
     },
     email_changed: {
-      subject: '你的邮箱已修改 - Auth Center',
-      heading: '邮箱已修改',
-      intro: `你好，${username}：你的 Auth Center 邮箱已经修改为 ${payload.new_email || ''}。`,
-      action: '查看账号安全',
+      subject: 'Your email address changed - Auth Center',
+      heading: 'Email address changed',
+      intro: `Hello ${username}, Your Auth Center email address is now ${payload.new_email || ''}.`,
+      action: 'Review account security',
     },
     new_device_login: {
-      subject: '新设备登录提醒 - Auth Center',
-      heading: '新设备登录提醒',
-      intro: `你好，${username}：你的账号刚刚完成一次登录。若非本人操作，请立即修改密码。`,
-      action: '查看登录设备',
+      subject: 'New device sign-in - Auth Center',
+      heading: 'New device sign-in',
+      intro: `Hello ${username}, Someone just signed in to your account. If it was not you, change your password immediately.`,
+      action: 'Review signed-in devices',
     },
     login_failures: {
-      subject: '连续登录失败提醒 - Auth Center',
-      heading: '连续登录失败提醒',
-      intro: `你好，${username}：你的账号出现连续登录失败。若非本人操作，请检查账号安全。`,
-      action: '查看账号安全',
+      subject: 'Repeated failed sign-ins - Auth Center',
+      heading: 'Repeated failed sign-ins',
+      intro: `Hello ${username}, There were several failed attempts to sign in to your account. Review your account security if you do not recognize them.`,
+      action: 'Review account security',
     },
     account_disabled: {
-      subject: '账号已被管理员禁用 - Auth Center',
-      heading: '账号已禁用',
-      intro: `你好，${username}：你的账号已被管理员禁用，如有疑问请联系管理员。`,
-      action: '打开 Auth Center',
+      subject: 'An administrator disabled your account - Auth Center',
+      heading: 'Account disabled',
+      intro: `Hello ${username}, An administrator disabled your account. Contact an administrator if you have questions.`,
+      action: 'Open Auth Center',
     },
     account_enabled: {
-      subject: '账号已恢复 - Auth Center',
-      heading: '账号已恢复',
-      intro: `你好，${username}：你的账号已被管理员恢复，可以继续使用 Auth Center。`,
-      action: '打开 Auth Center',
+      subject: 'Account restored - Auth Center',
+      heading: 'Account restored',
+      intro: `Hello ${username}, An administrator restored your account. You can use Auth Center again.`,
+      action: 'Open Auth Center',
     },
     oauth_linked: {
-      subject: '新的登录方式已绑定 - Auth Center',
-      heading: '新的登录方式已绑定',
-      intro: `你好，${username}：你的账号刚刚绑定了 ${escapeHtml(String(payload.provider || 'OAuth'))} 登录。如果不是你本人操作，请立即检查账号安全。`,
-      action: '查看账号安全',
+      subject: 'New sign-in method linked - Auth Center',
+      heading: 'New sign-in method linked',
+      intro: `Hello ${username}, Your account was linked to ${escapeHtml(String(payload.provider || 'OAuth'))} for sign-in. Review your account security immediately if you did not make this change.`,
+      action: 'Review account security',
     },
     test_email: {
       subject: 'send test',
@@ -639,8 +639,8 @@ function renderEmail(templateName: string, payload: any) {
     },
   };
   const item = templates[templateName] || templates.new_device_login;
-  const html = buildEmailLayout(item.subject, item.heading, item.intro, `<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">有效期：${escapeHtml(expire)} 分钟。请勿将邮件链接或验证码告诉他人。</p>`, appUrl, item.action);
-  return { subject: item.subject, html, text: `${item.intro}\n\n${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}有效期：${expire} 分钟。${security}` };
+  const html = buildEmailLayout(item.subject, item.heading, item.intro, `<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">Expires in ${escapeHtml(expire)} minutes. Keep the link or code private.</p>`, appUrl, item.action);
+  return { subject: item.subject, html, text: `${item.intro}\n\n${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}Expires in ${expire} minutes.${security}` };
 }
 
 export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string, payload: Record<string, unknown>, subjectOverride = '') {
@@ -1055,10 +1055,10 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
     const confirm = String(body.confirm_password || '');
-    const generic = '如果信息有效，我们将发送验证邮件，请前往邮箱完成验证。';
+    const generic = 'If the details are valid, check your email for a verification link.';
     await logAudit(c, 'register_email_attempt', true, { email_domain: email ? emailDomain(email) : null });
     const rules = publicRegistrationRules(c);
-    if (!rules.email_registration_allowed || !(await externalRegistrationEnabled(c))) return c.json({ ok: false, message: rules.mode === 'invite_only' ? '当前仅支持注册码注册' : '当前暂未开放公开注册' }, 403);
+    if (!rules.email_registration_allowed || !(await externalRegistrationEnabled(c))) return c.json({ ok: false, message: rules.mode === 'invite_only' ? 'Registration requires an invitation code.' : 'Public registration is currently closed.' }, 403);
     if (!email || !username || !password || password !== confirm) return c.json({ ok: true, message: generic });
     if (containsAdmin(username)) return c.json({ ok: false, message: 'Username cannot contain admin.' }, 400);
     const domainError = assertEmailDomain(c, email);
@@ -1066,14 +1066,14 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const passError = passwordProblem(password);
     if (passError) return c.json({ ok: false, message: passError }, 400);
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     const ipKey = await ipHash(c);
     const okGlobal = await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
     const okIpHour = await incrementCounter(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
     const okIpDay = await incrementCounter(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
     const okEmailAttempts = await incrementCounter(c, 'email_register_attempts_hour', email, 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_EMAIL_PER_HOUR', 5));
     const okUsernameAttempts = await incrementCounter(c, 'username_register_attempts_hour', username.toLowerCase(), 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_USERNAME_PER_HOUR', 5));
-    if (!okGlobal || !okIpHour || !okIpDay || !okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, message: '请求过于频繁，请稍后再试。' }, 429);
+    if (!okGlobal || !okIpHour || !okIpDay || !okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, message: 'Too many requests. Try again later.' }, 429);
     const existing: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE username = ? OR lower(email) = ?').bind(username, email).first();
     if (existing) return c.json({ ok: true, message: generic });
     const uuid = crypto.randomUUID();
@@ -1108,14 +1108,14 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const registerCode = String(body.register_code || '').trim();
     await logAudit(c, 'register_code_attempt', true, { username });
     const rules = publicRegistrationRules(c);
-    if (!rules.invite_registration_allowed) return c.json({ ok: false, message: '当前暂未开放注册码注册。' }, 403);
-    if (!username || !password || password !== confirm || !registerCode) return c.json({ ok: false, message: '请填写完整注册信息。' }, 400);
+    if (!rules.invite_registration_allowed) return c.json({ ok: false, message: 'Invitation-code registration is currently closed.' }, 403);
+    if (!username || !password || password !== confirm || !registerCode) return c.json({ ok: false, message: 'Complete all registration fields.' }, 400);
     const passError = passwordProblem(password);
     if (passError) return c.json({ ok: false, message: passError }, 400);
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     const existing: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE username = ?').bind(username).first();
-    if (existing) return c.json({ ok: false, message: '该用户名不可用。' }, 409);
+    if (existing) return c.json({ ok: false, message: 'That username is unavailable.' }, 409);
     const record: any = await findRegisterCode(c, registerCode);
     if (registerCodeUnavailable(record)) return c.json({ ok: false, message: 'Register code is unavailable.' }, 403);
     const uuid = crypto.randomUUID();
@@ -1140,7 +1140,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     }
     await logAudit(c, 'register_code_success', true, { code_id: record.id || record.code, role }, uuid);
     const { token } = await createSessionAndJwt(c, { uuid, username, name: username, role, status: 'active', auth_provider: 'code', email: null, email_verified: 0 }, 'auth-center');
-    return c.json({ ok: true, message: '注册成功', token });
+    return c.json({ ok: true, message: 'Registration successful.', token });
   });
 
   app.get('/api/auth/email/verify', async (c) => {
@@ -1170,9 +1170,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   app.post('/api/auth/email/verify/resend', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
-    const message = '如果该邮箱需要验证，我们将发送验证邮件。';
+    const message = 'If this address needs verification, we will send an email.';
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     if (email) {
       const ok = await incrementCounter(c, 'verify_email_day', email, 86400000, envInt(c, 'MAX_VERIFY_EMAILS_PER_EMAIL_PER_DAY', 3));
       if (!ok) return c.json({ ok: true, message });
@@ -1196,7 +1196,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const identifier = String(body.email || body.identifier || body.username || '').trim();
     const email = normalizeEmail(identifier);
     const password = String(body.password || '');
-    const generic = '邮箱或密码不正确。';
+    const generic = 'The email address or password is incorrect.';
     if (!identifier || !password) return c.json({ ok: false, message: generic }, 401);
     const adminEmail = normalizeEmail(c.env.ADMIN_EMAIL || '');
     const isAdminIdentifier =
@@ -1218,10 +1218,10 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       return c.json({ ok: false, message: generic }, 401);
     }
     const credential: any = await getUserCredential(c, user.uuid || user.id);
-    if (credential?.locked_until && Date.parse(credential.locked_until) > Date.now()) return c.json({ ok: false, message: '登录失败次数过多，请稍后再试。' }, 423);
+    if (credential?.locked_until && Date.parse(credential.locked_until) > Date.now()) return c.json({ ok: false, message: 'Too many failed sign-in attempts. Try again later.' }, 423);
     if (Number(credential?.failed_login_count || 0) >= 5) {
       const turnstile = await verifyTurnstile(c, body.turnstile_token);
-      if (!turnstile.ok) return c.json({ ok: false, message: '请先完成人机验证。', require_turnstile: true }, 400);
+      if (!turnstile.ok) return c.json({ ok: false, message: 'Complete human verification before continuing.', require_turnstile: true }, 400);
     }
     const valid = await verifyPasswordV2(c, password, credential?.password_hash, user.password_salt, user.password_hash);
     if (!valid) {
@@ -1253,9 +1253,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   app.post('/api/auth/login/otp/send', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
-    const message = '如果该邮箱可以登录，我们将发送验证码。';
+    const message = 'If this address can be used to sign in, we will send a code.';
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     if (email) {
       const allowed = await incrementCounter(c, 'login_otp_email_minute', email, 60000, 1);
       if (!allowed) return c.json({ ok: true, message });
@@ -1274,7 +1274,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
     const code = String(body.code || '').trim();
-    const generic = '验证码无效或已过期。';
+    const generic = 'The code is invalid or has expired.';
     if (!email || !/^\d{6}$/.test(code)) return c.json({ ok: false, message: generic }, 401);
     const token = await consumeToken(c, 'login_otp', code, email);
     if (!token) return c.json({ ok: false, message: generic }, 401);
@@ -1294,9 +1294,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
   app.post('/api/auth/password/forgot', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
-    const message = '如果该邮箱存在，我们将发送密码重置邮件。';
+    const message = 'If an account uses this address, we will send a password reset email.';
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     await logAudit(c, 'password_reset_requested', true, { email_domain: email ? emailDomain(email) : null });
     if (email) {
       const user: any = await findUserByEmail(c, email);
@@ -1318,9 +1318,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const password = String(body.new_password || '');
     const confirm = String(body.confirm_password || '');
     const passError = passwordProblem(password);
-    if (!body.token || password !== confirm || passError) return c.json({ ok: false, message: passError || '请确认两次输入的新密码一致。' }, 400);
+    if (!body.token || password !== confirm || passError) return c.json({ ok: false, message: passError || 'Enter the same new password in both fields.' }, 400);
     const token = await consumeToken(c, 'password_reset', String(body.token));
-    if (!token) return c.json({ ok: false, message: '重置链接无效或已过期。' }, 400);
+    if (!token) return c.json({ ok: false, message: 'The password reset link is invalid or has expired.' }, 400);
     const hash = await createPasswordHash(c, password);
     await c.env.DB.prepare(`
       INSERT INTO user_credentials (user_id, password_hash, password_algo, password_updated_at, failed_login_count, locked_until)
@@ -1337,7 +1337,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const user: any = await findUserByUuid(c, token.user_id);
     if (user?.email) await enqueueEmail(c, user.email, 'password_changed', { username: user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     await logAudit(c, 'password_reset_success', true, {}, token.user_id);
-    return c.json({ ok: true, message: '密码已重置，请重新登录。' });
+    return c.json({ ok: true, message: 'Your password was reset. Sign in again.' });
   });
 
   app.get('/api/account/me', async (c) => {
@@ -1392,10 +1392,10 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const newPassword = String(body.new_password || '');
     const confirm = String(body.confirm_password || '');
     const passError = passwordProblem(newPassword);
-    if (newPassword !== confirm || passError) return c.json({ ok: false, message: passError || '请确认两次输入的新密码一致。' }, 400);
+    if (newPassword !== confirm || passError) return c.json({ ok: false, message: passError || 'Enter the same new password in both fields.' }, 400);
     const credential: any = await getUserCredential(c, active.user.uuid || active.user.id);
     const valid = await verifyPasswordV2(c, oldPassword, credential?.password_hash, active.user.password_salt, active.user.password_hash);
-    if (!valid) return c.json({ ok: false, message: '旧密码不正确。' }, 403);
+    if (!valid) return c.json({ ok: false, message: 'The current password is incorrect.' }, 403);
     const hash = await createPasswordHash(c, newPassword);
     await c.env.DB.prepare(`
       INSERT INTO user_credentials (user_id, password_hash, password_algo, password_updated_at, failed_login_count, locked_until)
@@ -1411,7 +1411,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL').bind(nowIso(), active.user.uuid || active.user.id, active.payload.session_id || '').run();
     if (active.user.email) await enqueueEmail(c, active.user.email, 'password_changed', { username: active.user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     await logAudit(c, 'password_changed', true, {}, active.user.uuid || active.user.id);
-    return c.json({ ok: true, message: '密码已修改。' });
+    return c.json({ ok: true, message: 'Your password changed.' });
   });
 
   app.post('/api/account/email/change/request', async (c) => {
@@ -1420,15 +1420,15 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const newEmail = normalizeEmail(body.new_email);
     const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: '真人验证失败，请刷新后重试。' }, 400);
-    if (!newEmail) return c.json({ ok: false, message: '邮箱格式不正确。' }, 400);
+    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    if (!newEmail) return c.json({ ok: false, message: 'Enter a valid email address.' }, 400);
     const domainError = assertEmailDomain(c, newEmail);
     if (domainError) return c.json({ ok: false, message: domainError }, 400);
     const credential: any = await getUserCredential(c, active.user.uuid || active.user.id);
     const valid = await verifyPasswordV2(c, String(body.password || ''), credential?.password_hash, active.user.password_salt, active.user.password_hash);
-    if (!valid) return c.json({ ok: false, message: '密码不正确。' }, 403);
+    if (!valid) return c.json({ ok: false, message: 'The password is incorrect.' }, 403);
     const taken = await findUserByEmail(c, newEmail);
-    if (taken) return c.json({ ok: false, message: '该邮箱不可用。' }, 409);
+    if (taken) return c.json({ ok: false, message: 'That email address is unavailable.' }, 409);
     const token = crypto.randomUUID() + crypto.randomUUID();
     await createToken(c, 'email_change', active.user.uuid || active.user.id, newEmail, token, addMinutes(VERIFY_TOKEN_MINUTES), { old_email: active.user.email || null, new_email: newEmail });
     await enqueueEmail(c, newEmail, 'email_change', {
@@ -1438,7 +1438,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       expire_minutes: VERIFY_TOKEN_MINUTES,
     });
     await logAudit(c, 'email_change_requested', true, { new_email_domain: emailDomain(newEmail) }, active.user.uuid || active.user.id);
-    return c.json({ ok: true, message: '确认邮件已发送，请前往新邮箱完成确认。' });
+    return c.json({ ok: true, message: 'Check your new email address for a confirmation link.' });
   });
 
   app.get('/api/account/email/change/confirm', async (c) => {
@@ -1791,7 +1791,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       read_only: true,
       rules: await publicRegistrationRulesAsync(c),
       default_registration_config: await defaultRegistrationConfig(c),
-      note: '修改时间、域名、频率等注册规则需要更新 Worker 环境变量后重新部署；外部注册开关和默认应用配置可在后台保存。',
+      note: 'To change registration timing, allowed domains, or request limits, update the Worker environment and redeploy. External registration and default app settings can be changed in the dashboard.',
     });
   });
 

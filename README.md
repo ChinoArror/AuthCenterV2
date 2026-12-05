@@ -1,6 +1,6 @@
 # Auth Center
 
-> Updated: 2026-10-24. The current subapp integration baseline is [统一登录与静默续期-2026-09-30.md](Subapp-Docs子应用配置文档/统一登录与静默续期-2026-09-30.md). Older examples are being updated gradually; follow the dated guide when they differ.
+> Updated: 2026-10-24. The current subapp integration baseline is [Unified sign-in and silent renewal](developer-guides/en/unified-login-and-silent-renewal.md). Older examples are being updated gradually; follow the dated guide when they differ.
 
 Auth Center is a Cloudflare Workers based identity center for SSO, account management, subapp access control, quotas, passkeys, GitHub login, email authentication, and usage analytics.
 
@@ -27,18 +27,6 @@ It is designed so child apps only receive and verify JWTs. Email, password, OTP,
 - Role-aware JWTs with `role`, `email`, `email_verified`, and `auth_provider`
 
 ## Important Auth Rules
-
-### Optional .cn app callbacks
-
-An administrator can turn **Allow .cn callback** on or off at app registration or in app details; `/dash` also shows the current state. The stored `callback_url` remains the HTTPS `.com` URL. When enabled, the same `aryuki.cn` host and exact path are also accepted, for example `https://point.aryuki.com/sso-callback` and `https://point.aryuki.cn/sso-callback`. The switch takes effect immediately for new login requests. A `.cn` request with the switch off falls back to the stored `.com` callback.
-
-Subapps should choose the Auth Center host and their callback from the **verified public request origin**. For ESA proxy traffic, verify the HMAC origin proof at the Worker before treating the request as `.cn`; do not trust `Host`, `Origin`, or `X-Forwarded-Host` alone. The proof covers `v1`, public host, method, path and query, and a timestamp within five minutes. Direct `.com` traffic uses its normal host. Auth Center validates the app ID, enabled state, callback host/path, and switch before returning a subapp redirect. In clients with an allowed-domain list, the `.com` fallback may be blocked; check the list before disabling `.cn`.
-
-- New integrations should use `jwt.role` to distinguish `admin` and `user`.
-- Existing `username === "admin"` compatibility may still exist for older subapps, but new subapps should not depend on it.
-- Usernames and full names containing `admin` are rejected during public registration.
-- Child apps must not implement email/password/OTP/register-code logic directly.
-- Test identities are isolated from the normal `users` table, have no normal password, and are never exposed on the normal login page.
 
 ## Main Routes
 
@@ -110,7 +98,7 @@ Admins can create Test Identities from `/dash` → `Test Access`. A Test Identit
 - New subapps should read `identity_type`, `data_scope`, and `data_scope_permissions` and enforce public/private data access rules. Public scopes include same-level private scopes, for example `public_read` includes `private_read` but not `private_write`.
 - High-risk settings such as `private_write`, `admin`, all subapps, or long sessions trigger a red confirmation dialog.
 
-Chinese adapter guide: [测试身份适配指南](Subapp-Docs子应用配置文档/测试身份适配指南.md).
+[Test identity integration guide](developer-guides/en/test-identity-integration.md).
 
 ### Dashboard Dialogs
 
@@ -300,9 +288,9 @@ Set `ENVIRONMENT=production` only for the canonical deployment. Non-production d
 
 ### Online Documentation
 
-Documentation now has explicit language URLs: `/dev/docs/en`, `/dev/docs/zh`, `/user/docs/en`, and `/user/docs/zh`; individual developer guides live at `/dev/docs/<language>/<document-name>`. Visiting the old `/dev/docs` or `/user/docs` URL selects English or Chinese from the browser's `Accept-Language` header, with Chinese as the fallback when no language is sent. An explicit `/en` or `/zh` URL always wins, and the in-page language switch keeps the current guide. Old developer-guide links redirect to the matching localized guide. Only explicit-language URLs appear in the sitemap; each has its own canonical and reciprocal `hreflang` links.
+Developer and user documentation default to English at /dev/docs and /user/docs. English and Japanese have explicit /en and /ja URLs, reciprocal alternate links, and a language selector that retains the current guide. Legacy addresses redirect to their canonical English pages.
 
-The Chinese developer guides come from `Subapp-Docs子应用配置文档/*.md`; English translations with matching filenames come from `Subapp-Docs子应用配置文档/en/*.md`. User guides come from `docs/user-guide.md` and `docs/user-guide.en.md`. Every Chinese developer guide **must** have an English counterpart or the build fails. These Markdown files are the content sources: editing them updates the online pages and sitemap on the **next build and deployment**. Both languages show the build date (Asia/Taipei), plus the guide's own `更新时间`/`Updated` date. Update that date when revising a guide. Local edits alone do not change the live Worker. Older integration examples remain available; new subapps should start with the dated unified-login guide.
+Developer guides live in matching developer-guides/en and developer-guides/ja directories. The user guides are docs/user-guide.en.md and docs/user-guide.ja.md. Build and deploy to publish updates to the pages and sitemap. Preserve each guide’s revision date until the content changes.
 
 `.github/workflows/publish-docs.yml` builds and deploys when documentation or privacy-policy sources are pushed to `master`; you can also use **Actions > Publish online documentation > Run workflow**. Configure these **repository Actions secrets** under **GitHub > Settings > Secrets and variables > Actions > New repository secret**:
 

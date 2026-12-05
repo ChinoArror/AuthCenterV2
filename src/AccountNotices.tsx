@@ -46,7 +46,7 @@ export function AccountNotices({page=false}:{page?:boolean}) {
       {feed?.items.map(item=><li key={item.id} className="py-3">
         <div className="flex items-start justify-between gap-2">
           <div><p className="font-semibold">{item.title}</p><p className="text-xs text-[var(--text-secondary)]">
-            {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>{item.important?' · Important':''}
+            {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('en')}</time>{item.important?' · Important':''}
           </p></div>
           {!item.read && <button type="button" className="ui-icon-button shrink-0" disabled={busy} aria-label={'Mark '+item.title+' as read'} onClick={()=>void mark(item.id)}><Check size={18} aria-hidden="true"/></button>}
         </div>

@@ -239,9 +239,9 @@ test('bootstrap gives visitors a public entry while sign-in stays closed', async
     assert.match(root.headers.get('content-type') ?? '', /text\/html/);
     assert.equal((await fetch('/auth-center-hero.webp')).status,200);
     const docs = await fetch('/user/docs', {headers:{'accept-language':'en'}});
-    assert.equal(docs.status,302);
+    assert.equal(docs.status,308);
     assert.match(docs.headers.get('location') ?? '', /\/user\/docs\/en$/);
-    assert.match(docs.headers.get('vary') ?? '', /Accept-Language/i);
+    assert.equal(docs.headers.get('vary'), null);
     assert.equal((await fetch('/login')).status,503);
     assert.equal((await fetch('/assets/index-public.css')).status,200);
     assert.equal((await fetch('/assets/private.json')).status,503);

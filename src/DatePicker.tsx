@@ -67,8 +67,8 @@ export default function DatePicker({
     return day >= 1 && day <= daysInMonth ? day : null;
   });
 
-  const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' }).format(viewDate);
-  const monthNames = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat(undefined, { month: 'short' }).format(new Date(year, index, 1)));
+  const monthLabel = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric' }).format(viewDate);
+  const monthNames = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat('en', { month: 'short' }).format(new Date(year, index, 1)));
 
   return (
     <div ref={rootRef} className="relative">

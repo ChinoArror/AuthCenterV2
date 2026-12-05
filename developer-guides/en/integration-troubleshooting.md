@@ -1,4 +1,4 @@
-# Subapp SSO integration troubleshooting (EdgePDF case)
+# Subapp SSO integration troubleshooting (Example App case)
 
 > Updated: 2026-10-24. This historical troubleshooting record is being updated. For new login integrations and JWT expiry, follow [Unified sign-in and silent renewal](unified-login-and-silent-renewal.md).
 
@@ -99,21 +99,11 @@ Use `uuid`/`sub` for every asset, usage row, audit entry, and other ownership re
 
 If tracking analytics, send `login` after a successful callback, page views on entry, duration on exit, and product-specific events such as `pdf_generate` or `r2_upload`. Make non-critical tracking fire-and-forget where appropriate.
 
-**Historical note:** The original EdgePDF integration used `app_id=edge-pdf` and callback `https://pdf.andog.eu/sso-callback`. A secret value shown in the old source document is intentionally omitted here. Store active app secrets only in Worker secrets; rotate any credential that was ever published in a public document.
+**Historical note:** The original Example App integration used `app_id=edge-pdf` and callback `https://pdf.andog.eu/sso-callback`. A secret value shown in the old source document is intentionally omitted here. Store active app secrets only in Worker secrets; rotate any credential that was ever published in a public document.
 
 ## Admin-role compatibility
 
 JWTs include `email`, `email_verified`, `role`, and optionally a complete `avatar_url`. Legacy subapps may still treat `name === "admin"` as an admin, but all new subapps must use `role === "admin"` and `role === "user"`. Registration rejects usernames and full names containing `admin` in any case to reduce confusion while legacy apps migrate.
-
-## SSO session latency behind ESA and a proxy Worker (2026-10-24)
-
-Start with the ordinary D1-backed limiter and finish the ESA and proxy Worker configuration. Consider a Workers Rate Limiting binding for the login endpoint **only if** real sign-ins on that multi-layer route are slow and stage timings identify the D1 limiter as the bottleneck. Do not replace every D1 limiter merely because a proxy was added.
-
-One Point `.cn` session exchange took 19.52 seconds. Its application `Server-Timing` header reported `rate-limit=18525 ms`, `auth-verify=97 ms`, `db-session=694 ms`, and `total=19316 ms`. The wait was in the D1 limiter call; this evidence does not identify the underlying D1 delay or implicate ESA caching or Auth Center verification. The rate-limit table had only 12 rows and a primary-key index. Timing a public configuration endpoint cannot substitute for timing an authenticated exchange.
-
-Instrument the application response with token-free `Server-Timing` stages for rate limiting, `/api/verify`, and session creation; compare them with the browser request duration. Never share callback JWTs, Cookie or Set-Cookie values, or secrets in logs and screenshots. If the limiter is the confirmed long tail, change only that entry point: Point uses `AUTH_SESSION_RATE_LIMIT` at 10 requests per 60 seconds; AI and other strict limits still use D1. Successful logins still create D1 sessions. Recheck a real sign-in and 429 behavior after deployment.
-
-The former limiter performed a D1 `rate_limits` UPSERT on every attempt. The new login limiter consumes **zero D1 rows** for its check, while the remaining session reads and writes are unchanged. Determine exact savings from the old query's `meta.rows_read` and `meta.rows_written`, not from request count alone. Workers Rate Limiting is approximate, local to each Cloudflare location, and supports only 10- or 60-second windows; it is not equivalent to the old global 30-per-10-minute D1 window. Keep D1 or use a Durable Object when a strict worldwide limit is required. IP keys can group unrelated users behind one egress IP. See [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/) and [Workers Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 
 ## V2.4 compatibility note
 

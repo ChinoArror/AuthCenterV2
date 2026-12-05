@@ -19,7 +19,7 @@ import { alternateCnCallback, resolveAppCallback } from './appCallback';
 import { authenticateAdministrator, clearSessionCookies, durableSessionActive, eligibleLegacyDevice, findRefreshSession, issueDurableSession, recordSessionApp, refreshSeconds, revokeDurableSession, rotateRefreshSession, setAccessCookie, signDurableSession } from './durableSession';
 import { buildRegistrationSeries, parseRegistrationRange } from './registrationStats';
 import { passwordProblem } from './passwordPolicy';
-import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, localizedDocsPath, normalizedPath, preferredDocsLanguage, type SeoPage } from './seo';
+import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, docsAlias, normalizedPath, type SeoPage } from './seo';
 
 type D1Database = any;
 type AnalyticsEngineDataset = any;
@@ -671,11 +671,11 @@ function getTestIdentityRiskReasons(input: any) {
   if (input.data_scope === 'public_write') reasons.push('public_write can open sensitive public config, template, and cache APIs');
   if (input.data_scope === 'private_read') reasons.push('private_read can read real user content, files, records, or settings');
   if (input.data_scope === 'private_write') reasons.push('private_write can read and modify real app data');
-  if (input.role === 'admin') reasons.push('模拟管理员 role=admin');
-  if (input.preview_enabled) reasons.push('Preview 链接可使用长期测试 secret 交换浏览器 session');
-  if (Number(input.session_ttl_minutes) > 60) reasons.push('测试 session 超过 60 分钟');
-  if (parseJsonArrayField(input.allowed_subapps).some((item) => item === '*' || item === 'all')) reasons.push('允许访问全部应用');
-  if (Date.parse(input.expires_at) - Date.now() > 7 * 86400 * 1000) reasons.push('测试身份有效期超过 7 天');
+  if (input.role === 'admin') reasons.push('Simulated administrator role=admin');
+  if (input.preview_enabled) reasons.push('Preview links can exchange a long-lived test secret for a browser session');
+  if (Number(input.session_ttl_minutes) > 60) reasons.push('Test session lasts longer than 60 minutes');
+  if (parseJsonArrayField(input.allowed_subapps).some((item) => item === '*' || item === 'all')) reasons.push('Access to every app');
+  if (Date.parse(input.expires_at) - Date.now() > 7 * 86400 * 1000) reasons.push('Test identity remains valid for more than seven days');
   return reasons;
 }
 
@@ -689,7 +689,7 @@ function buildTestAgentCommand(c: any, identity: any, secret?: string | null) {
     '  -H "Content-Type: application/json" \\',
     `  -d '{"name":"${identity.name}","secret":"${secretValue}","target_subapp":"${target}"}'`,
     '',
-    `提醒：login_url 需在 ${identity.one_time_token_ttl_seconds || 60} 秒内打开；登录后的测试 session 有效 ${identity.session_ttl_minutes || 30} 分钟；data_scope=${identity.data_scope}；不要把 secret 写入 GitHub、日志、公开聊天或前端代码。`,
+    `Open login_url within ${identity.one_time_token_ttl_seconds || 60} seconds. The test session lasts ${identity.session_ttl_minutes || 30} minutes. data_scope=${identity.data_scope}. Keep the secret out of GitHub, logs, public chats, and frontend code.`,
   ].join('\n');
 }
 
@@ -2686,7 +2686,7 @@ app.post('/api/admin/test-identities', async (c) => {
     const input = normalizeTestIdentityInput(body);
     const existing: any = await c.env.DB.prepare('SELECT id, status FROM test_identities WHERE name = ? AND deleted_at IS NULL').bind(input.name).first();
     if (existing) {
-      return c.json({ ok: false, error: `测试身份 name 已存在：${input.name}` }, 409);
+      return c.json({ ok: false, error: `A test identity with this name already exists: ${input.name}` }, 409);
     }
     const deletedBlockers: any = await c.env.DB.prepare('SELECT id, name FROM test_identities WHERE name = ? AND deleted_at IS NOT NULL').bind(input.name).all();
     for (const row of deletedBlockers.results || []) {
@@ -2744,7 +2744,7 @@ app.post('/api/admin/test-identities', async (c) => {
     });
   } catch (e: any) {
     if (String(e?.message || '').includes('UNIQUE constraint failed: test_identities.name')) {
-      return c.json({ ok: false, error: '测试身份 name 已存在，请换一个 name。' }, 409);
+      return c.json({ ok: false, error: 'A test identity with this name already exists. Choose a different name.' }, 409);
     }
     return c.json({ ok: false, error: e.message || 'Unable to create test identity' }, 400);
   }
@@ -2900,7 +2900,7 @@ app.post('/api/admin/test-identities/:id/enable', async (c) => {
   if (!identity) return c.json({ error: 'Test identity not found' }, 404);
   if (Date.parse(identity.expires_at) <= Date.now()) {
     await cleanupExpiredTestIdentities(c);
-    return c.json({ error: '测试身份已过期并删除' }, 410);
+    return c.json({ error: 'The test identity has expired and was deleted.' }, 410);
   }
   await c.env.DB.prepare("UPDATE test_identities SET status = 'active', disabled_at = NULL, updated_at = ? WHERE id = ?").bind(now, id).run();
   await c.env.DB.prepare(`
@@ -3186,13 +3186,13 @@ function computePermissionCell(user: any, app: any, permission: any, threshold =
   let label = 'OFF';
   if (user.status !== 'active' || (app.status || 'active') !== 'active') {
     status = 'disabled';
-    label = '禁用';
+    label = 'Disabled';
   } else if (!enabled) {
     status = 'off';
     label = 'OFF';
   } else if (exceeded) {
     status = 'exceeded';
-    label = '超额';
+    label = 'Over limit';
   } else if (nearLimit) {
     status = 'near_limit';
     label = `${Math.round(maxPercent * 100)}%`;
@@ -3244,7 +3244,7 @@ async function loadPermissionMatrixData(c: any) {
   const appsResult = await c.env.DB.prepare(`
     SELECT app_id, app_name, callback_url, use_agent_limit, created_at,
            COALESCE(short_name, '') AS short_name,
-           COALESCE(app_group, '未分组') AS app_group,
+           COALESCE(app_group, 'Ungrouped') AS app_group,
            COALESCE(status, 'active') AS status
     FROM apps
     ORDER BY app_name ASC
@@ -3267,7 +3267,7 @@ async function loadPermissionMatrixData(c: any) {
   const apps = (appsResult.results || []).map((app: any) => ({
     ...app,
     short_name: makeAppShortName(app),
-    app_group: app.app_group || '未分组',
+    app_group: app.app_group || 'Ungrouped',
     status: app.status || 'active',
   }));
   const permissions = permissionsResult.results || [];
@@ -3341,7 +3341,7 @@ async function buildPermissionMatrix(c: any) {
     filters: {
       roles: Array.from(new Set(users.map((user: any) => user.role || 'user'))),
       plans: Array.from(new Set(users.map((user: any) => user.plan))),
-      app_groups: Array.from(new Set(apps.map((app: any) => app.app_group || '未分组'))),
+      app_groups: Array.from(new Set(apps.map((app: any) => app.app_group || 'Ungrouped'))),
       statuses: ['all', 'enabled', 'off', 'near_limit', 'exceeded', 'override', 'disabled'],
     },
     users: visibleUsers,
@@ -3755,24 +3755,9 @@ app.get('*', async (c) => {
   if (path.startsWith('/_seo/')) return new Response('Not found', { status: 404, headers: { 'X-Robots-Tag': 'noindex' } });
 
   const pages = await seoPages(c);
-  const localizedDocument = path.match(/^\/dev\/docs\/(en|zh)\/(.+)$/);
-  if (localizedDocument) {
-    try {
-      const canonicalDoc = localizedDocsPath(path, localizedDocument[1] as 'en' | 'zh');
-      if (canonicalDoc !== path && classifyPublicPath(canonicalDoc, pages)) {
-        return Response.redirect(`${url.origin}${canonicalDoc}${url.search}`, 301);
-      }
-    } catch { /* Invalid legacy slug falls through to 404. */ }
-  }
-  if (path === '/dev/docs' || path === '/user/docs' || (path.startsWith('/dev/docs/') && !/^\/dev\/docs\/(?:en|zh)(?:\/|$)/.test(path))) {
-    const language = preferredDocsLanguage(c.req.header('Accept-Language') || null);
-    const legacyDoc = path === '/dev/docs' && url.searchParams.has('doc')
-      ? pages.find((page) => page.language === language && page.legacyFilename === url.searchParams.get('doc'))
-      : null;
-    const target = legacyDoc?.path || localizedDocsPath(path === '/dev/docs' ? path : path, language);
-    if (classifyPublicPath(target, pages)) {
-      return new Response(null, { status: 302, headers: { Location: `${getRequestOrigin(c)}${target}`, Vary: 'Accept-Language', 'Cache-Control': 'private, no-store' } });
-    }
+  const docsTarget = docsAlias(path, url.searchParams);
+  if (docsTarget && classifyPublicPath(docsTarget, pages)) {
+    return new Response(null, { status: 308, headers: { Location: docsTarget } });
   }
   const page = classifyPublicPath(path, pages);
   if (page?.asset) {

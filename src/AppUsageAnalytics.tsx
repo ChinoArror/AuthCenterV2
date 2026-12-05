@@ -11,15 +11,15 @@ const aiFields={
   output_tokens:'Output tokens',cached_tokens:'Cached tokens',thinking_tokens:'Thinking tokens',total_tokens:'Total tokens',billed_units:'Billed units',
 };
 const storageFields={used:'Logical used',reserved:'Reserved',available:'Available',objects:'Objects',uploaded:'Uploaded',released:'Released'};
-const number=new Intl.NumberFormat();
+const number=new Intl.NumberFormat('en');
 function files(bytes:number) {
   for (const [factor,label] of [[1024**3,'GiB'],[1024**2,'MiB'],[1024,'KiB']] as const) {
-    if (bytes>=factor) return (bytes/factor).toLocaleString(undefined,{maximumFractionDigits:2})+' '+label;
+    if (bytes>=factor) return (bytes/factor).toLocaleString('en',{maximumFractionDigits:2})+' '+label;
   }
   return number.format(bytes)+' B';
 }
 const days={ '24h':1,'7d':7,'30d':30 };
-const dateLabel=(time:number,hours:boolean)=>new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',...(hours?{hour:'numeric'}:{})}).format(time*1000);
+const dateLabel=(time:number,hours:boolean)=>new Intl.DateTimeFormat('en',{month:'short',day:'numeric',...(hours?{hour:'numeric'}:{})}).format(time*1000);
 
 export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'storage'}) {
   const [range,setRange]=useState<Window>('7d');
@@ -78,7 +78,7 @@ export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'
     </div>
     {!report && <p role="status">{error || 'Loading usage…'}</p>}
     {report && <>
-      <p className="mb-3 text-sm text-[var(--text-secondary)]">Collection started <time dateTime={new Date(report.started_at*1000).toISOString()}>{new Date(report.started_at*1000).toLocaleString()}</time>. Chart buckets use UTC.</p>
+      <p className="mb-3 text-sm text-[var(--text-secondary)]">Collection started <time dateTime={new Date(report.started_at*1000).toISOString()}>{new Date(report.started_at*1000).toLocaleString('en')}</time>. Chart buckets use UTC.</p>
       <dl className="grid grid-cols-2 gap-4 mb-5 sm:grid-cols-3 lg:grid-cols-5">
         {Object.entries(ai?aiFields:storageFields).map(([field,label])=><div key={field}>
           <dt className="text-sm text-[var(--text-secondary)]">{label}</dt><dd className="font-semibold tabular-nums">{format(field,report.stats[field])}</dd>
@@ -90,7 +90,7 @@ export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'
             <CartesianGrid stroke="var(--border)" />
             <XAxis dataKey="at" type="number" domain={['dataMin','dataMax']} scale="time" tickFormatter={value=>dateLabel(value,report.period===3600)} stroke="var(--text-secondary)"/>
             <YAxis stroke="var(--text-secondary)" tickFormatter={value=>format(ai?'total_tokens':'used',value)}/>
-            <Tooltip labelFormatter={value=>new Date(Number(value)*1000).toLocaleString()} formatter={value=>format(ai?'total_tokens':'used',Number(value))}
+            <Tooltip labelFormatter={value=>new Date(Number(value)*1000).toLocaleString('en')} formatter={value=>format(ai?'total_tokens':'used',Number(value))}
               contentStyle={{background:'var(--surface)',color:'var(--text-primary)',border:'1px solid var(--border)'}}/>
             <Legend/>
             {series.map(([field,label,color])=><Line key={field} dataKey={field} name={label} stroke={color} strokeWidth={2} isAnimationActive={false}/>)}

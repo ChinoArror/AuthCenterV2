@@ -10,11 +10,11 @@ Do not implement email, password, verification-code, Google/GitHub OAuth, or ref
 https://accounts.aryuki.com/login?app_id=<APP_ID>&redirect=<URL_ENCODED_CALLBACK>
 ```
 
-The root path `/` with the same parameters enters the sign-in flow too; the legacy `client_id` parameter remains supported. By default, the callback must equal the app's configured HTTPS `.com` `callback_url`. An administrator may turn **Allow .cn callback** on in app registration or details; `/dash` shows the state. When enabled, the corresponding `aryuki.cn` host with the exact same path is accepted. The switch takes effect on new login requests. When off, a `.cn` login request falls back to the original `.com` callback instead of failing. After checking that the app is active and the user is allowed, Auth Center appends `token` to the callback query. Never log a callback URL containing a JWT.
+The root path `/` with the same parameters enters the sign-in flow too; the legacy `client_id` parameter remains supported. Legacy integrations use the registered HTTPS callback. After checking that the app is active and the user is allowed, Auth Center appends `token` to the callback query. Never log a callback URL containing a JWT.
 
-Choose the Auth Center login host and app callback from the **verified public request origin**: `.com` uses `accounts.aryuki.com` and the stored callback; `.cn` uses `accounts.aryuki.cn` and the matching `.cn` callback. For ESA traffic, the Worker must verify the HMAC origin proof covering version `v1`, public host, method, path and query, and a timestamp within five minutes. Never trust `Host`, `Origin`, or `X-Forwarded-Host` alone. Auth Center checks the app ID, callback host/path, and switch again. **A client that restricts reachable domains may fail to open the `.com` fallback when `.cn` is disabled. Check its allowed-domain list before release.**
+Use canonical origins and exact registered callbacks. Do not build callback targets from unverified forwarding headers.
 
-Passkeys follow browser WebAuthn domain rules: a credential registered on `.com` cannot be used directly on `.cn`. Register a separate credential from the `.cn` page if passkey sign-in is needed there.
+Passkeys are scoped to the registered WebAuthn relying party.
 
 After receiving the token, call `GET https://accounts.aryuki.com/api/verify?app_id=<APP_ID>` with `Authorization: Bearer <token>`. Success retains the `{ "valid": true, "user": ... }` response shape. On sensitive backend requests, check the local JWT expiration and, as needed, call this endpoint to confirm that the account, app permission, and session are still valid. A local cookie does not make an expired JWT valid.
 

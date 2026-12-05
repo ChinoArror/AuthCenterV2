@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { DEFAULT_SITE_URL } from '../src/seo';
-import { translatedDocSlug } from '../src/docsCatalog';
 
 const base = (process.argv[2] || process.env.SEO_BASE_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 const site = process.env.SITE_URL || DEFAULT_SITE_URL;
@@ -23,10 +22,10 @@ function checkHtml(html: string, path: string, title?: string) {
   assert.equal(canonical, `${site}${path === '/' ? '/' : path}`, `${path}: canonical`);
   assert.doesNotMatch(html, /<meta name="robots" content="[^"]*noindex/i, `${path}: unexpected noindex`);
   if (title) assert.ok(html.includes(title), `${path}: expected page content`);
-  if (/\/(?:dev|user)\/docs\/(?:en|zh)(?:\/|$)/.test(path)) {
+  if (/\/(?:dev|user)\/docs\/(?:en|ja)(?:\/|$)/.test(path)) {
     assert.match(html, /<link rel="alternate" hreflang="en"/);
-    assert.match(html, /<link rel="alternate" hreflang="zh-CN"/);
-    assert.match(html, new RegExp(`<html lang="${path.includes('/docs/en') ? 'en' : 'zh-CN'}">`));
+    assert.match(html, /<link rel="alternate" hreflang="ja"/);
+    assert.match(html, new RegExp(`<html lang="${path.includes('/docs/en') ? 'en' : 'ja'}">`));
   }
 }
 
@@ -57,11 +56,11 @@ for (const loc of locs) {
 }
 assert.ok(locs.includes(`${site}/`), 'home listed');
 assert.ok(locs.includes(`${site}/privacy`), 'privacy listed');
-for (const path of ['/dev/docs/en', '/dev/docs/zh', '/user/docs/en', '/user/docs/zh']) {
+for (const path of ['/dev/docs/en', '/dev/docs/ja', '/user/docs/en', '/user/docs/ja']) {
   assert.ok(locs.includes(`${site}${path}`), `${path} listed`);
 }
 assert.ok(!locs.includes(`${site}/dev/docs`) && !locs.includes(`${site}/user/docs`), 'language-neutral aliases excluded');
-const doc = locs.find((loc) => loc.includes('/dev/docs/zh/'));
+const doc = locs.find((loc) => loc.includes('/dev/docs/en/'));
 assert.ok(doc, 'generated document listed');
 
 for (const loc of locs) {
@@ -90,28 +89,24 @@ const slash = await get('/privacy/', 'manual');
 assert.equal(slash.status, 301, 'trailing slash redirects');
 assert.equal(new URL(slash.headers.get('location')!).pathname, '/privacy');
 
-const oldDocumentUrl = `/dev/docs?doc=${encodeURIComponent(decodeURIComponent(new URL(doc).pathname.split('/').at(-1)!) + '.md')}`;
-const oldDocument = await get(oldDocumentUrl, 'manual');
-assert.equal(oldDocument.status, 302, 'legacy document link redirects');
-assert.equal(new URL(oldDocument.headers.get('location')!).pathname, new URL(doc).pathname);
-const oldSlug = new URL(doc).pathname.replace('/dev/docs/zh/', '/dev/docs/');
-const oldSlugResponse = await get(oldSlug, 'manual', 'en-US');
-assert.equal(oldSlugResponse.status, 302, 'legacy slug redirects');
-const legacySlug = decodeURIComponent(oldSlug.split('/').at(-1)!);
-assert.equal(new URL(oldSlugResponse.headers.get('location')!).pathname,
-  '/dev/docs/en/' + encodeURIComponent(translatedDocSlug(legacySlug, 'en')));
-
-for (const [header, suffix] of [['en-US,en;q=0.9', 'en'], ['zh-CN,zh;q=0.9', 'zh']] as const) {
-  for (const prefix of ['/dev/docs', '/user/docs']) {
-    const alias = await get(prefix, 'manual', header);
-    assert.equal(alias.status, 302, `${prefix} negotiates ${suffix}`);
-    assert.equal(new URL(alias.headers.get('location')!).pathname, `${prefix}/${suffix}`);
-    assert.equal(alias.headers.get('vary'), 'Accept-Language');
+const legacy = 'subapp\u63a5\u5165\u6587\u68631';
+for (const path of ['/dev/docs?doc=' + encodeURIComponent(legacy + '.md'),
+    '/dev/docs/' + encodeURIComponent(legacy), '/dev/docs/zh/' + encodeURIComponent(legacy)]) {
+  const old = await get(path, 'manual');
+  assert.equal(old.status, 308);
+  assert.equal(new URL(old.headers.get('location')!,site).pathname,'/dev/docs/en/subapp-integration');
+}
+for (const language of ['en-US','ja-JP','zh-CN']) {
+  for (const prefix of ['/dev/docs','/user/docs']) {
+    const alias = await get(prefix,'manual',language);
+    assert.equal(alias.status,308);
+    assert.equal(new URL(alias.headers.get('location')!,site).pathname,prefix+'/en');
   }
 }
 const englishGuide = await get('/user/docs/en');
 assert.match(await englishGuide.text(), /Recover your password/);
-const chineseGuide = await get('/user/docs/zh');
-assert.match(await chineseGuide.text(), /找回密码/);
+const japaneseGuide = await get('/user/docs/ja');
+assert.match(await japaneseGuide.text(), /lang="ja"/);
+assert.ok(locs.every(loc => !loc.includes('/docs/zh')));
 
 console.log(`SEO checks passed against ${base}: ${locs.length} canonical sitemap URLs`);

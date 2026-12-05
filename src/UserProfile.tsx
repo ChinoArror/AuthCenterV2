@@ -81,7 +81,7 @@ function readFileAsDataUrl(file: File) {
 function formatDate(value?: string | null) {
   if (!value) return 'Not available';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('en');
 }
 
 function useBodyScrollLock() {

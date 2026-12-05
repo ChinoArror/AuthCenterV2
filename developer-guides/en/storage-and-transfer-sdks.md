@@ -21,6 +21,6 @@ From BillingCenter, run `npm install`, `npm run build`, `npm test`, `npm run pac
 
 Use the same idempotency key when retrying an unchanged operation. Check shared allowance when the service returns `storage_quota_exceeded`. Complete verifies actual object bytes and version before publication. Retry `commit_pending` with the same Billing operation. Schedule `reconcilePrivateStorage` to remove expired uploads and replacements. Review uncertain provider initialization and unfinished commits.
 
-The R2 binding supports streaming proxy transfers and Range downloads. For S3 presigned operations, validate signed length, conditional writes and CORS on the specific provider. Keep bucket, key and upload ID pinned for each session. Test ESA and international routes before choosing regional defaults.
+The R2 binding supports streaming proxy transfers and Range downloads. For S3 presigned operations, validate signed length, conditional writes and CORS on the specific provider. Keep bucket, key and upload ID pinned for each session. Test each enabled transfer path in the intended deployment environment.
 
 Migrate existing objects against an inventory that preserves owner, object ID, version and existing access. Reconcile logical allocation once. Keep authorized reads and deletes available when disabling new uploads. AuthCenter exposes the most recent App integration check.

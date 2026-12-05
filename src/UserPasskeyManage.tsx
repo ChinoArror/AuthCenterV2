@@ -209,7 +209,7 @@ export default function UserPasskeyManage() {
                       </div>
                       <div>
                         <h3 className="text-sm font-semibold text-[var(--text-primary)]">{passkey.name}</h3>
-                        <p className="text-sm text-[var(--text-secondary)]">Added {new Date(passkey.created_at).toLocaleString()}</p>
+                        <p className="text-sm text-[var(--text-secondary)]">Added {new Date(passkey.created_at).toLocaleString('en')}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

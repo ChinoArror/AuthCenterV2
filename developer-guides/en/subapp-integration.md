@@ -1,6 +1,6 @@
 # SSO and analytics system (Cloudflare Workers)
 
-> Updated: 2026-10-10. This guide retains historical examples and is being updated. **For new subapps, start with [Unified sign-in and silent renewal](统一登录与静默续期-2026-09-30.md).** Legacy `?token=...` callbacks and `/api/verify?app_id=...` remain supported. After a JWT expires, redirect the browser to Auth Center to renew silently with its valid cookie. Auth Center cannot directly refresh a subapp's own cookie.
+> Updated: 2026-10-10. This guide retains historical examples and is being updated. **For new subapps, start with [Unified sign-in and silent renewal](unified-login-and-silent-renewal.md).** Legacy `?token=...` callbacks and `/api/verify?app_id=...` remain supported. After a JWT expires, redirect the browser to Auth Center to renew silently with its valid cookie. Auth Center cannot directly refresh a subapp's own cookie.
 
 This is a centralized SSO and analytics system built on Cloudflare Workers, D1, and Workers Analytics Engine.
 
@@ -63,7 +63,7 @@ Or call `POST https://accounts.aryuki.com/api/logout` with the Auth Center cooki
 
 ## Historical integration examples
 
-Older callbacks accept `?token=<jwt>`. A subapp receives the token at its callback route, verifies it via `/api/verify?app_id=...`, establishes a local session, and redirects to its own dashboard. Do not log the token-bearing URL. For a React SPA running behind a Worker, ensure the callback route falls back to the app's frontend asset; see [Integration troubleshooting](接入错误经验总结.md).
+Older callbacks accept `?token=<jwt>`. A subapp receives the token at its callback route, verifies it via `/api/verify?app_id=...`, establishes a local session, and redirects to its own dashboard. Do not log the token-bearing URL. For a React SPA running behind a Worker, ensure the callback route falls back to the app's frontend asset; see [Integration troubleshooting](integration-troubleshooting.md).
 
 On every protected backend request, require the verified session, check the correct app permission, and key data by `sub`/`uuid`. When the JWT expires, perform the silent-renewal redirect rather than merely showing an error. This keeps the existing callback protocol and avoids asking users to enter credentials while their Auth Center session is still valid.
 
