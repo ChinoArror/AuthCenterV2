@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify } from 'jose';
+import worker from '../src/index';
+import { generateJWT } from '../src/auth';
+
+const issuer = 'https://accounts.example.invalid';
+const callback = 'https://billing.example.invalid/auth/callback';
+const client = 'billing';
+const service = 'fixture-billing-service-credential';
+const verifier = 'f'.repeat(64);
+const hash = async (v: string) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))).toString('base64url');
+
+async function fixture() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys=ON');
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql']) {
+    sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+  }
+  const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+  const db = {
+    prepare(sql: string) {
+      let args: any[] = [];
+      const statement = {
+        bind(...values: any[]) { args = values; return statement; },
+        async first() { return sqlite.prepare(sql).get(...args) ?? null; },
+        async all() { return { results: sqlite.prepare(sql).all(...args) }; },
+        execute() { return { meta: { changes: sqlite.prepare(sql).run(...args).changes } }; },
+        async run() { return statement.execute(); },
+      };
+      return statement;
+    },
+    async batch(statements: Array<{ execute(): unknown }>) {
+      sqlite.exec('BEGIN');
+      try { const result = statements.map(s => s.execute()); sqlite.exec('COMMIT'); return result; }
+      catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = {
+    DB: db, PUBLIC_BASE_URL: issuer, JWT_SECRET: 'fixture-central-key',
+    AUTH_V2_ISSUER: issuer, AUTH_V2_SIGNING_KID: 'fixture-current',
+    AUTH_V2_SIGNING_JWK: JSON.stringify(await exportJWK(privateKey)), AUTH_V2_RECEIPT_KEY: 'fixture-only-mail-independent-receipt-key-123',
+  };
+  const expires = new Date(Date.now() + 3600e3).toISOString();
+  sqlite.prepare("INSERT INTO users(uuid, username, name, password_hash) VALUES ('user-1','sample','Sample','unused')").run();
+  sqlite.prepare("INSERT INTO auth_sessions(id,user_id,refresh_token_hash,created_at,expires_at) VALUES ('device-1','user-1','placeholder',?,?)").run(new Date().toISOString(), expires);
+  sqlite.prepare("INSERT INTO user_sessions(session_id,uuid,username,expires_at) VALUES ('device-1','user-1','sample',?)").run(expires);
+  sqlite.prepare("INSERT INTO apps(app_id,app_name,callback_url,secret_key) VALUES ('billing','Billing',?,'legacy-key')").run(callback);
+  sqlite.prepare("INSERT INTO auth_v2_clients(app_id,service_hash,access_mode) VALUES ('billing',?,'system')").run(await hash(service));
+  sqlite.prepare('INSERT INTO auth_v2_callbacks(app_id,redirect_uri) VALUES (?,?)').run(client, callback);
+  const cookie = 'sso_session=' + await generateJWT({ uuid: 'user-1', sub: 'user-1', session_id: 'device-1', session_kind: 'durable' }, env.JWT_SECRET, 1);
+  const call = (path: string, init?: RequestInit) => worker.fetch(new Request(issuer + path, init), env as any);
+  const authorize = async (redirect = callback, cookieValue = cookie) => call('/v2/auth/authorize?' + new URLSearchParams({
+    client_id: client, response_type: 'code', state: 'fixture-state', redirect_uri: redirect,
+    code_challenge_method: 'S256', code_challenge: await hash(verifier),
+  }), { headers: { cookie: cookieValue } });
+  const post = (path: string, data: object, credential = service, access?: string) => call('/v2/auth/' + path, {
+    method: 'POST', body: JSON.stringify({ client_id: client, ...data }),
+    headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + credential, ...(access ? { authorization: 'Bearer ' + access } : {}) },
+  });
+  const code = async () => {
+    const response = await authorize();
+    assert.equal(response.status, 302);
+    const next = new URL(response.headers.get('location')!);
+    assert.equal(next.origin + next.pathname, callback);
+    assert.equal(next.searchParams.get('state'), 'fixture-state');
+    assert.equal(next.searchParams.has('token'), false);
+    return next.searchParams.get('code')!;
+  };
+  const exchange = (code: string, proof = verifier, credential = service) => post('token', { grant_type: 'authorization_code', redirect_uri: callback, code, code_verifier: proof }, credential);
+  return { sqlite, call, authorize, code, exchange, post };
+}
+
+test('V2 authorization uses exact callbacks, PKCE and caller binding, and issues a verifiable token once', async () => {
+  const f = await fixture();
+  try {
+    assert.equal((await f.authorize(callback + '?unexpected=1')).status, 400);
+    const login = await f.authorize(callback, '');
+    assert.equal(login.headers.get('location'), '/login');
+    assert.match(login.headers.get('set-cookie') ?? '', /__Host-aryuki_authorize=/);
+    const code = await f.code();
+    assert.equal((await f.exchange(code, verifier, 'wrong')).status, 401);
+    assert.equal((await f.exchange(code, 'e'.repeat(64))).status, 400);
+    const results = await Promise.all([f.exchange(code), f.exchange(code)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+    const grant = await results.find(r => r.ok)!.json() as any;
+    const jwks = await (await f.call('/.well-known/jwks.json')).json() as any;
+    assert.equal(jwks.keys[0].d, undefined);
+    const { payload } = await jwtVerify(grant.access_token, createLocalJWKSet(jwks), { issuer, audience: client, algorithms: ['ES256'] });
+    assert.equal(payload.sub, 'user-1');
+    assert.equal(payload.client_id, client);
+    assert.equal(payload.scope, 'app:session');
+    assert.equal(payload.email, undefined);
+  } finally { f.sqlite.close(); }
+});
+
+test('refresh retries are idempotent and central revocation invalidates app access', async () => {
+  const f = await fixture();
+  try {
+    const start = await (await f.exchange(await f.code())).json() as any;
+    const refresh = (id: string) => f.post('token', { grant_type: 'refresh_token', refresh_token: start.refresh_token, refresh_request_id: id });
+    const rotated = await Promise.all([refresh('fixture-attempt-1'), refresh('fixture-attempt-1')]);
+    assert.ok(rotated.every(r => r.status === 200));
+    const [next, duplicate] = await Promise.all(rotated.map(r => r.json() as Promise<any>));
+    assert.deepEqual(next, duplicate);
+    assert.notEqual(next.refresh_token, start.refresh_token);
+    assert.equal((await f.post('introspect', {}, service, next.access_token)).status, 200);
+    assert.equal((await refresh('different-attempt-2')).status, 400);
+    assert.equal((await f.post('introspect', {}, service, next.access_token)).status, 401);
+
+    const second = await (await f.exchange(await f.code())).json() as any;
+    f.sqlite.exec("UPDATE users SET status = 'paused'");
+    assert.equal((await f.post('introspect', {}, service, second.access_token)).status, 401);
+    f.sqlite.exec("UPDATE users SET status = 'active'");
+    assert.equal((await f.post('revoke', { scope: 'app' }, service, second.access_token)).status, 204);
+    assert.equal((await f.post('introspect', {}, service, second.access_token)).status, 401);
+  } finally { f.sqlite.close(); }
+});
+
+test('legacy logout permits a relative page or registered callback and rejects arbitrary targets', async () => {
+  const f = await fixture();
+  try {
+    const logout = (target: string) => f.call('/logout?' + new URLSearchParams({ redirect: target }));
+    assert.equal((await logout('/login')).headers.get('location'), '/login');
+    assert.equal((await logout(callback + '?signed_out=1')).headers.get('location'), callback + '?signed_out=1');
+    for (const path of ['//foreign.example.invalid/', '/\\foreign.example.invalid/', 'https://foreign.example.invalid/']) {
+      assert.equal((await logout(path)).status, 400);
+    }
+  } finally { f.sqlite.close(); }
+});

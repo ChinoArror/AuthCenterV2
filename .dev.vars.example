@@ -1,5 +1,11 @@
 # Only local values, never production credentials.
 JWT_SECRET=
+AUTH_V2_ISSUER=
+AUTH_V2_SIGNING_JWK=
+AUTH_V2_SIGNING_KID=
+AUTH_V2_RECEIPT_KEY=
+# Production identity writes only open for the epoch recorded in its own D1.
+AUTH_IDENTITY_EPOCH=
 PASSWORD_PEPPER=
 ADMIN_PASSWORD_SECRET=
 GOOGLE_CLIENT_ID=

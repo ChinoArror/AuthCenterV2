@@ -13,6 +13,9 @@
 | `CF_API_TOKEN`、`CF_ACCOUNT_ID` | `src/index.ts` / Analytics Engine 读接口 | 所有者提供最小权限的分析读凭证与账号 ID。部署凭证独立，分析 token 不复用。 |
 | `EMAIL` / `EMAIL_FROM`，`ANALYTICS` | Wrangler、邮件与观察模块 | 绑定与发信域由所有者按环境配置。合成 fixture 不发送外部邮件。 |
 | `EMAIL_JOB_KEY` | `src/emailJobPayload.ts` | 各环境独立随机密钥，保护发送队列中的验证码及私有链接。移除旧 key 前先处理待发任务。合成测试使用独立 fixture。 |
+| `AUTH_V2_SIGNING_JWK`、`AUTH_V2_SIGNING_KID`、`AUTH_V2_ISSUER` | `src/v2/authRoutes.ts` | 新 App 会话使用 ES256。私有 JWK 通过 Workers Secrets 注入，`kid` 可选。已配置正式 issuer `https://accounts.aryuki.com`，两个入口的用户 UUID 和 issuer 一致。JWKS 只发布公钥。 |
+| `AUTH_V2_RECEIPT_KEY` | `src/v2/authRoutes.ts` | 独立随机密钥，保护 45 秒内可恢复的续签响应。与邮件队列、旧 JWT 和密码密钥分别管理。 |
+| `AUTH_IDENTITY_EPOCH` | `src/v2/identityAuthority.ts` | 正式账号路由只在变量与 D1 当前权威 epoch 一致时开放。由批准的切换批次设置。新 D1 起始为 `shadow`。 |
 | 边缘鉴权 `PROXY_ORIGIN_SECRET` | `src/oauthFlow.ts:57–69` | 旧 ESA 原始域识别读取。新版沿用受信边缘规则时按环境注入独立 Secret。 |
 | 非对称签发候选名 `AUTH_SIGNING_PRIVATE_JWK` / `AUTH_SIGNING_KEY_ID` | JWT/JWKS 合约，现有源码未接入 | 按 issuer 分环境生成，私钥是 Worker Secret，公开 JWKS 仅包含公钥和 key ID。 |
 | `SITE_URL`、`PUBLIC_BASE_URL`、`ENVIRONMENT`、`APP_NAME`、TTL 与注册策略；`DB`、`ASSETS`、`AVATAR_BUCKET`、未来 `BILLING` Service Binding | Wrangler 与 Auth 源码 | 公共变量、D1/R2 资源和内部绑定，这些不是 Secret，按环境单独设置。 |
@@ -24,3 +27,9 @@
 ## Cloudflare 部署环境
 
 在项目目录运行 `node node_modules/wrangler/bin/wrangler.js deploy --env cloud`。cloud 对应 `auth-center-worker`，D1 使用 `auth-center-v2-db`，头像 R2 使用 `auth-center-v2-save`。国际站是 `accounts.aryuki.com`，ESA 专用回源为 `accounts-origin.aryuki.com`。引导版公开原样首页、健康检查和现有文档。使用绑定 `EMAIL`，允许发件人 `noreply@accounts.aryuki.com`。邮件本地测试使用模拟绑定。实际投递随正式登录、注册和安全通知流程验收。
+
+## V2 应用接入
+
+登记 `apps`、`auth_v2_clients` 和 `auth_v2_callbacks`，每条回调精确登记完整 HTTPS URL。`service_hash` 使用独立应用凭证的 SHA-256 Base64URL 摘要。Billing 的 `billing` System App 使用现有 Auth 身份，不要求先持有 Billing 商业权益。普通已登记 App 按旧授权矩阵授予 V2 会话。App BFF 使用 S256 PKCE，`POST /v2/auth/token`、`/introspect` 和 `/revoke` 使用服务端凭证。旧 CLI 和 OAuth 接入沿用各自路径。当前仅中央会话中心可以执行设备级或全部会话撤销，BFF 的撤销接口只接受 `scope: "app"`。
+
+新 D1 在 `shadow` 时拒绝账户、密码凭证和 OAuth 关系写入。所有者批准后才由受控迁移工具进入 `importing`，此时 Worker 仍关闭账号路由。完成旧库冻结和迁移核验后，将新库切到 `v2_authoritative`，部署对应 epoch。旧库冻结必须独立验证。

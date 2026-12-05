@@ -1,0 +1,328 @@
+import type { Context, Hono } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
+import { base64url, calculateJwkThumbprint, CompactEncrypt, compactDecrypt, importJWK, jwtVerify, SignJWT } from 'jose';
+import { verifyJWT } from '../auth';
+import { durableSessionActive, findRefreshSession } from '../durableSession';
+
+const root = '/v2/auth';
+const intentCookie = '__Host-aryuki_authorize';
+const accessTtl = 900;
+const codeTtl = 60;
+const receiptTtl = 45;
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+const toIso = (seconds: number) => new Date(seconds * 1000).toISOString();
+const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const validAppId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const validVerifier = /^[A-Za-z0-9._~-]{43,128}$/;
+const validRequestId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/;
+const randomToken = () => base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
+const sha = async (value: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+const digest = async (value: string) => base64url.encode(await sha(value));
+
+type Client = { app_id: string; access_mode: 'system' | 'legacy' };
+type SessionGrant = { access_token: string; refresh_token: string; token_type: 'Bearer'; expires_in: number };
+type Device = { device_id: string; user_id: string; device_expires: number };
+type Grant = Device & { id: string; app_id: string; redirect_uri: string; expires_at: number; refresh_hash: string };
+
+const activeDeviceJoins = `
+  JOIN users u ON u.uuid = s.user_id AND u.status = 'active'
+  JOIN user_sessions d ON d.session_id = s.id AND d.uuid = s.user_id AND d.revoked_at IS NULL
+  JOIN apps a ON a.app_id = v.app_id AND a.status = 'active'
+  LEFT JOIN user_apps p ON p.uuid = u.uuid AND p.app_id = a.app_id
+`;
+const activeDeviceChecks = `v.enabled = 1 AND s.revoked_at IS NULL
+  AND unixepoch(s.expires_at) > unixepoch() AND unixepoch(d.expires_at) > unixepoch()
+  AND (v.access_mode = 'system' OR p.enabled = 1)`;
+
+function bearer(value?: string) {
+  return /^Bearer ([A-Za-z0-9._~-]{1,4096})$/.exec(value || '')?.[1];
+}
+
+function error(c: Context, code: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
+  return c.json({ code }, status, headers);
+}
+
+function config(c: Context) {
+  const { AUTH_V2_ISSUER, AUTH_V2_SIGNING_JWK, AUTH_V2_SIGNING_KID, AUTH_V2_RECEIPT_KEY } = c.env;
+  if (!AUTH_V2_ISSUER || !AUTH_V2_SIGNING_JWK || typeof AUTH_V2_RECEIPT_KEY !== 'string' || AUTH_V2_RECEIPT_KEY.length < 32) {
+    throw new Error('V2 signing configuration unavailable');
+  }
+  const url = new URL(AUTH_V2_ISSUER);
+  if (url.protocol !== 'https:' || AUTH_V2_ISSUER !== url.origin) throw new Error('Invalid V2 issuer');
+  return { issuer: url.origin, raw: String(AUTH_V2_SIGNING_JWK), kid: String(AUTH_V2_SIGNING_KID || ''), receiptKey: AUTH_V2_RECEIPT_KEY };
+}
+
+let loadedKeys: { raw: string; kid: string; key: ReturnType<typeof buildKeys> } | undefined;
+async function buildKeys(raw: string, configuredKid: string) {
+  const { kty, crv, x, y, d } = JSON.parse(raw);
+  if (kty !== 'EC' || crv !== 'P-256' || !x || !y || !d) throw new Error('Invalid V2 signing key');
+  const jwk = { kty, crv, x, y, alg: 'ES256' };
+  const kid = configuredKid || await calculateJwkThumbprint(jwk);
+  const [publicKey, privateKey] = await Promise.all([importJWK(jwk, 'ES256'), importJWK({ ...jwk, d }, 'ES256')]);
+  return { jwk: { ...jwk, kid, use: 'sig' }, publicKey, privateKey };
+}
+
+function keys(conf: ReturnType<typeof config>) {
+  if (loadedKeys?.raw !== conf.raw || loadedKeys?.kid !== conf.kid) {
+    loadedKeys = { raw: conf.raw, kid: conf.kid, key: buildKeys(conf.raw, conf.kid) };
+  }
+  return loadedKeys.key;
+}
+
+async function issue(c: Context, grant: Grant, refresh: string): Promise<SessionGrant> {
+  const conf = config(c);
+  const key = await keys(conf);
+  const now = nowSeconds();
+  const exp = Math.min(now + accessTtl, grant.expires_at, grant.device_expires);
+  const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session' })
+    .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: key.jwk.kid })
+    .setIssuer(conf.issuer).setAudience(grant.app_id).setSubject(grant.user_id).setIssuedAt(now).setExpirationTime(exp)
+    .sign(key.privateKey);
+  return { access_token: access, refresh_token: refresh, token_type: 'Bearer', expires_in: exp - now };
+}
+
+async function centralSession(c: Context) {
+  const token = getCookie(c, 'sso_session');
+  if (token && c.env.JWT_SECRET) {
+    const claims = await verifyJWT(token, c.env.JWT_SECRET).catch(() => null);
+    if (claims?.session_kind === 'durable' && claims.sub !== 'admin' && claims.identity_type !== 'test'
+        && claims.session_id && claims.sub && await durableSessionActive(c, claims)) {
+      return { deviceId: String(claims.session_id), userId: String(claims.sub) };
+    }
+  }
+  const refresh = await findRefreshSession(c);
+  return refresh && !refresh.admin ? { deviceId: refresh.row.id, userId: refresh.row.user_id } : null;
+}
+
+function approvedCallback(uri: string) {
+  try {
+    const url = new URL(uri);
+    return uri === url.href && url.protocol === 'https:' && !url.username && !url.password && !url.hash
+      && !['code', 'state', 'error', 'token'].some(param => url.searchParams.has(param));
+  } catch { return false; }
+}
+
+async function authorize(c: Context) {
+  config(c);
+  const { client_id, redirect_uri, state, code_challenge, code_challenge_method, response_type } = c.req.query();
+  if (!validAppId.test(client_id ?? '') || !redirect_uri || redirect_uri.length > 1024 || !approvedCallback(redirect_uri)
+      || !state || state.length > 512 || !/^[A-Za-z0-9._~-]+$/.test(state) || !/^[A-Za-z0-9_-]{43}$/.test(code_challenge ?? '')
+      || code_challenge_method !== 'S256' || response_type !== 'code') return error(c, 'invalid_request');
+  const params = new URL(c.req.url).searchParams;
+  if (['client_id','redirect_uri','state','code_challenge','code_challenge_method','response_type'].some(name => params.getAll(name).length !== 1)) {
+    return error(c, 'invalid_request');
+  }
+  const registered = await c.env.DB.prepare(`
+    SELECT 1 FROM auth_v2_callbacks cb JOIN auth_v2_clients v ON cb.app_id = v.app_id
+    JOIN apps a ON a.app_id = v.app_id AND a.status = 'active'
+    WHERE cb.app_id = ? AND cb.redirect_uri = ? AND v.enabled = 1
+  `).bind(client_id, redirect_uri).first();
+  if (!registered) return error(c, 'invalid_redirect');
+
+  const session = await centralSession(c);
+  if (!session) {
+    const nonce = randomToken();
+    const now = nowSeconds();
+    const request = new URL(c.req.url);
+    await c.env.DB.prepare('INSERT INTO auth_v2_login_intents VALUES (?, ?, ?)')
+      .bind(await digest(nonce), request.pathname + '?' + new URLSearchParams({ client_id, redirect_uri, state,
+        code_challenge, code_challenge_method, response_type }), now + 300).run();
+    setCookie(c, intentCookie, nonce, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 300 });
+    return c.redirect('/login');
+  }
+  const code = randomToken();
+  const now = nowSeconds();
+  const result = await c.env.DB.prepare(`
+    INSERT INTO auth_v2_codes (code_hash, app_id, device_id, redirect_uri, challenge, created_at, expires_at)
+    SELECT ?, v.app_id, s.id, ?, ?, ?, ? FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = ?
+    ${activeDeviceJoins}
+    WHERE s.id = ? AND s.user_id = ? AND ${activeDeviceChecks}
+  `).bind(await digest(code), redirect_uri, code_challenge, now, now + codeTtl, client_id, session.deviceId, session.userId).run();
+  if (!result.meta.changes) return error(c, 'access_denied', 403);
+  await resumeV2Authorization(c);
+  const next = new URL(redirect_uri);
+  next.searchParams.set('code', code);
+  next.searchParams.set('state', state);
+  return c.redirect(next.href);
+}
+
+export async function resumeV2Authorization(c: Context) {
+  const nonce = getCookie(c, intentCookie);
+  if (!nonce || !/^[A-Za-z0-9_-]{43}$/.test(nonce)) return null;
+  const row = await c.env.DB.prepare(
+    'DELETE FROM auth_v2_login_intents WHERE intent_hash = ? AND expires_at > ? RETURNING request_path'
+  ).bind(await digest(nonce), nowSeconds()).first();
+  setCookie(c, intentCookie, '', { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 0 });
+  return row?.request_path?.startsWith(root + '/authorize?') ? String(row.request_path) : null;
+}
+
+async function authenticateClient(c: Context, id: unknown): Promise<Client | null> {
+  const credential = bearer(c.req.header('x-aryuki-service-authorization'));
+  if (!credential || credential.length < 24 || typeof id !== 'string' || !validAppId.test(id)) return null;
+  return c.env.DB.prepare(`
+    SELECT v.app_id, v.access_mode FROM auth_v2_clients v JOIN apps a ON a.app_id = v.app_id
+    WHERE v.app_id = ? AND v.service_hash = ? AND v.enabled = 1 AND a.status = 'active'
+  `).bind(id, await digest(credential)).first();
+}
+
+function activeGrant(c: Context, appId: string, id: string): Promise<Grant | null> {
+  return c.env.DB.prepare(`
+    SELECT g.*, s.user_id, MIN(unixepoch(s.expires_at), unixepoch(d.expires_at)) AS device_expires
+    FROM auth_v2_grants g JOIN auth_sessions s ON s.id = g.device_id JOIN auth_v2_clients v ON v.app_id = g.app_id
+    ${activeDeviceJoins}
+    WHERE g.id = ? AND g.app_id = ? AND g.revoked_at IS NULL AND g.expires_at > unixepoch() AND ${activeDeviceChecks}
+      AND EXISTS (SELECT 1 FROM auth_v2_callbacks WHERE app_id = g.app_id AND redirect_uri = g.redirect_uri)
+  `).bind(id, appId).first();
+}
+
+async function exchange(c: Context, client: Client, body: Record<string, unknown>) {
+  const { code, code_verifier, redirect_uri } = body;
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code) || typeof code_verifier !== 'string'
+      || !validVerifier.test(code_verifier) || typeof redirect_uri !== 'string' || redirect_uri.length > 1024) {
+    return error(c, 'invalid_grant');
+  }
+  const id = crypto.randomUUID();
+  const refresh = `${id}.${randomToken()}`;
+  const codeHash = await digest(code);
+  const challenge = await digest(code_verifier);
+  const row = await c.env.DB.prepare(`
+    SELECT s.id AS device_id, s.user_id, MIN(unixepoch(s.expires_at), unixepoch(d.expires_at)) AS device_expires
+    FROM auth_v2_codes k JOIN auth_sessions s ON s.id = k.device_id JOIN auth_v2_clients v ON v.app_id = k.app_id
+    JOIN auth_v2_callbacks cb ON cb.app_id = k.app_id AND cb.redirect_uri = k.redirect_uri
+    ${activeDeviceJoins}
+    WHERE k.code_hash = ? AND k.app_id = ? AND k.redirect_uri = ? AND k.challenge = ?
+      AND k.expires_at > unixepoch() AND k.consumed_by IS NULL AND ${activeDeviceChecks}
+  `).bind(codeHash, client.app_id, redirect_uri, challenge).first() as Device | null;
+  if (!row) return error(c, 'invalid_grant');
+  const now = nowSeconds();
+  const grant = { ...row, app_id: client.app_id, id, redirect_uri, expires_at: row.device_expires, refresh_hash: await digest(refresh) };
+  const tokens = await issue(c, grant, refresh);
+  const [claim] = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE auth_v2_codes SET consumed_by = ? WHERE code_hash = ? AND app_id = ?
+      AND redirect_uri = ? AND challenge = ? AND expires_at > unixepoch() AND consumed_by IS NULL
+      AND EXISTS (SELECT 1 FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = auth_v2_codes.app_id
+        JOIN auth_v2_callbacks cb ON cb.app_id = v.app_id AND cb.redirect_uri = auth_v2_codes.redirect_uri
+        ${activeDeviceJoins} WHERE s.id = auth_v2_codes.device_id AND ${activeDeviceChecks})`)
+      .bind(id, codeHash, client.app_id, redirect_uri, challenge),
+    c.env.DB.prepare(`INSERT INTO auth_v2_grants (id, app_id, device_id, redirect_uri, refresh_hash, created_at, expires_at)
+      SELECT consumed_by, app_id, device_id, redirect_uri, ?, ?, ? FROM auth_v2_codes WHERE code_hash = ? AND consumed_by = ?`)
+      .bind(grant.refresh_hash, now, grant.expires_at, codeHash, id),
+  ]);
+  return claim.meta.changes ? c.json(tokens, 200, headers) : error(c, 'invalid_grant');
+}
+
+const receiptKey = (c: Context) => sha('aryuki-auth-v2-receipt:' + config(c).receiptKey);
+
+async function recoverRotation(c: Context, grant: Grant, oldHash: string, requestId: string) {
+  const receipt = await c.env.DB.prepare(`SELECT request_id, response_ciphertext, response_expires_at
+    FROM auth_v2_refresh_uses WHERE grant_id = ? AND old_hash = ?`).bind(grant.id, oldHash).first();
+  if (!receipt) return error(c, 'invalid_grant');
+  if (receipt.request_id !== requestId) {
+    await c.env.DB.prepare('UPDATE auth_v2_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+      .bind(nowSeconds(), grant.id).run();
+    return error(c, 'invalid_grant');
+  }
+  if (!receipt.response_ciphertext || receipt.response_expires_at <= nowSeconds()
+      || !await activeGrant(c, grant.app_id, grant.id)) return error(c, 'invalid_grant');
+  const { plaintext } = await compactDecrypt(receipt.response_ciphertext, await receiptKey(c));
+  const result = JSON.parse(decoder.decode(plaintext));
+  if (result.grant_id !== grant.id || result.request_id !== requestId || result.old_hash !== oldHash) throw new Error('Invalid receipt binding');
+  return c.json(result.tokens, 200, headers);
+}
+
+async function rotate(c: Context, client: Client, body: Record<string, unknown>) {
+  const { refresh_token, refresh_request_id } = body;
+  if (typeof refresh_token !== 'string' || !/^[a-f0-9-]{36}\.[A-Za-z0-9_-]{43}$/.test(refresh_token)
+      || typeof refresh_request_id !== 'string' || !validRequestId.test(refresh_request_id)) return error(c, 'invalid_grant');
+  const [id] = refresh_token.split('.');
+  const item = await activeGrant(c, client.app_id, id);
+  if (!item) return error(c, 'invalid_grant');
+  const oldHash = await digest(refresh_token);
+  if (oldHash !== item.refresh_hash) return recoverRotation(c, item, oldHash, refresh_request_id);
+  const now = nowSeconds();
+  const token = `${id}.${randomToken()}`;
+  const tokens = await issue(c, item, token);
+  const rotation = crypto.randomUUID();
+  const encrypted = await new CompactEncrypt(encoder.encode(JSON.stringify({ grant_id: id, request_id: refresh_request_id, old_hash: oldHash, tokens })))
+    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(await receiptKey(c));
+  const [changed] = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE auth_v2_grants SET refresh_hash = ?, rotation_id = ?
+      WHERE id = ? AND app_id = ? AND refresh_hash = ? AND revoked_at IS NULL AND expires_at > unixepoch()
+        AND NOT EXISTS (SELECT 1 FROM auth_v2_refresh_uses WHERE grant_id = ? AND request_id = ?)
+        AND EXISTS (SELECT 1 FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = auth_v2_grants.app_id
+          JOIN auth_v2_callbacks cb ON cb.app_id = v.app_id AND cb.redirect_uri = auth_v2_grants.redirect_uri
+          ${activeDeviceJoins} WHERE s.id = auth_v2_grants.device_id AND ${activeDeviceChecks})`)
+      .bind(await digest(token), rotation, id, client.app_id, oldHash, id, refresh_request_id),
+    c.env.DB.prepare(`INSERT INTO auth_v2_refresh_uses (grant_id, old_hash, request_id, response_ciphertext, response_expires_at)
+      SELECT id, ?, ?, ?, ? FROM auth_v2_grants WHERE id = ? AND rotation_id = ?`)
+      .bind(oldHash, refresh_request_id, encrypted, now + receiptTtl, id, rotation),
+  ]);
+  return changed.meta.changes ? c.json(tokens, 200, headers) : recoverRotation(c, item, oldHash, refresh_request_id);
+}
+
+async function authenticatedGrant(c: Context, clientId: string) {
+  const access = bearer(c.req.header('authorization'));
+  if (!access) return null;
+  const conf = config(c);
+  const key = await keys(conf);
+  const result = await jwtVerify(access, key.publicKey, { issuer: conf.issuer, audience: clientId, typ: 'at+jwt', algorithms: ['ES256'],
+    requiredClaims: ['sub','sid','exp','iat','scope','client_id'] }).catch(() => null);
+  if (!result || result.protectedHeader.kid !== key.jwk.kid || result.payload.client_id !== clientId
+      || result.payload.scope !== 'app:session' || typeof result.payload.sid !== 'string') return null;
+  const grant = await activeGrant(c, clientId, result.payload.sid);
+  return grant?.user_id === result.payload.sub ? grant : null;
+}
+
+export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
+  app.use(`${root}/*`, async (c, next) => {
+    c.header('Cache-Control', headers['Cache-Control']);
+    c.header('Referrer-Policy', headers['Referrer-Policy']);
+    await next();
+  });
+  app.get('/.well-known/jwks.json', async (c) => {
+    try { return c.json({ keys: [(await keys(config(c))).jwk] }, 200, { 'Cache-Control': 'public, max-age=60' }); }
+    catch { return error(c, 'auth_v2_unavailable', 503); }
+  });
+  app.get(`${root}/authorize`, async (c) => {
+    try { return await authorize(c); }
+    catch { return error(c, 'auth_v2_unavailable', 503); }
+  });
+  app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
+    const operation = c.req.param('operation');
+    if (!['introspect', 'token', 'revoke'].includes(operation)) return c.notFound();
+    if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
+    try {
+      config(c);
+      const client = await authenticateClient(c, body.client_id);
+      if (!client) return error(c, 'invalid_client', 401);
+      if (operation === 'token') {
+        if (body.grant_type === 'authorization_code') return await exchange(c, client, body);
+        if (body.grant_type === 'refresh_token') return await rotate(c, client, body);
+        return error(c, 'unsupported_grant_type');
+      }
+      const grant = await authenticatedGrant(c, client.app_id);
+      if (!grant) return error(c, 'invalid_token', 401);
+      if (operation === 'introspect') return c.json({ active: true, sub: grant.user_id, client_id: grant.app_id, sid: grant.id }, 200, headers);
+      // Global and device revocation belong to the central account session center.
+      if (body.scope !== 'app') return error(c, 'insufficient_scope', 403);
+      await c.env.DB.prepare('UPDATE auth_v2_grants SET revoked_at = ? WHERE id = ? AND app_id = ? AND revoked_at IS NULL')
+        .bind(nowSeconds(), grant.id, grant.app_id).run();
+      return c.body(null, 204, headers);
+    } catch { return error(c, 'auth_v2_unavailable', 503); }
+  });
+}
+
+export async function cleanupV2Auth(db: any) {
+  const now = nowSeconds();
+  await db.batch([
+    db.prepare('DELETE FROM auth_v2_login_intents WHERE expires_at <= ?').bind(now),
+    db.prepare('DELETE FROM auth_v2_codes WHERE expires_at <= ?').bind(now),
+    db.prepare('UPDATE auth_v2_refresh_uses SET response_ciphertext = NULL WHERE response_expires_at <= ? AND response_ciphertext IS NOT NULL').bind(now),
+    db.prepare('DELETE FROM auth_v2_grants WHERE expires_at <= ? OR revoked_at <= ?').bind(now, now - 86400),
+  ]);
+}

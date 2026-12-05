@@ -1,4 +1,6 @@
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
+import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
+import { identityAvailable } from './v2/identityAuthority';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { hashPassword, generateSalt, verifyPassword, generateJWT, verifyJWT } from './auth';
@@ -39,6 +41,11 @@ type Bindings = {
   ADMIN_PASSWORD?: string;
   ADMIN_PASSWORD_SECRET?: string;
   JWT_SECRET: string;
+  AUTH_V2_ISSUER?: string;
+  AUTH_V2_SIGNING_JWK?: string;
+  AUTH_V2_SIGNING_KID?: string;
+  AUTH_V2_RECEIPT_KEY?: string;
+  AUTH_IDENTITY_EPOCH?: string;
   CF_ACCOUNT_ID: string;
   CF_API_TOKEN: string;
   GITHUB_CLIENT_ID: string;
@@ -88,16 +95,14 @@ app.use('*', async (c, next) => {
     if (!ingress) return rejectIngress();
     c.set('ingressPublicOrigin', ingress.publicOrigin);
   }
-  if (c.env.RELEASE_MODE === 'bootstrap') {
-    const path = new URL(c.req.url).pathname;
-    const publicPage = path === '/' || path === '/privacy' || /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path);
-    const readOnly = c.req.method === 'GET' || c.req.method === 'HEAD';
-    const webAsset = path === '/auth-center-hero.webp' || /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
-    if (path !== '/healthz' && !(readOnly && (publicPage || webAsset))) {
-      return c.json({ code: 'auth_not_open' }, 503, {
-        'Cache-Control': 'no-store', 'Retry-After': '60', 'X-Robots-Tag': 'noindex'
-      });
-    }
+  const path = new URL(c.req.url).pathname;
+  const readOnly = c.req.method === 'GET' || c.req.method === 'HEAD';
+  const publicPage = ['/', '/privacy', '/robots.txt', '/sitemap.xml'].includes(path) || /^(?:\/dev\/docs|\/user\/docs)(?:\/|$)/.test(path);
+  const webAsset = path === '/auth-center-hero.webp' || /^\/assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path);
+  if (path !== '/healthz' && !(readOnly && (publicPage || webAsset)) && !await identityAvailable(c.env)) {
+    return c.json({ code: 'auth_not_open' }, 503, {
+      'Cache-Control': 'no-store', 'Retry-After': '60', 'X-Robots-Tag': 'noindex'
+    });
   }
   await next();
 });
@@ -116,6 +121,7 @@ app.get('/healthz', async (c) => {
   }
 });
 app.use('*', cors());
+registerV2Auth(app);
 
 function getAdminCookieExpiryDays(c: any) {
   const configured = Number(c.env.ADMIN_COOKIE_EXPIRY_DAYS);
@@ -1161,7 +1167,26 @@ app.get('/logout', async (c) => {
   if (refresh) await revokeSession(c, refresh.row.id);
   clearSessionCookies(c);
   const redirect = c.req.query('redirect');
-  if (redirect) return c.redirect(redirect);
+  if (redirect) {
+    const origin = getRequestOrigin(c);
+    if (redirect.startsWith('/') && !redirect.startsWith('//') && !/[\\\u0000-\u001f]/u.test(redirect)) {
+      const location = new URL(redirect, origin);
+      if (location.origin === origin) return c.redirect(location.pathname + location.search + location.hash);
+    }
+    const location = URL.canParse(redirect) ? new URL(redirect) : null;
+    if (location?.protocol === 'https:' && !location.username && !location.password && !location.hash) {
+      if (location.origin === origin) return c.redirect(location.pathname + location.search);
+      const callback = location.origin + location.pathname;
+      const { results } = await c.env.DB.prepare(`SELECT callback_url, allow_cn_callback FROM apps
+        WHERE status = 'active' AND (callback_url LIKE ? ESCAPE '\\' OR allow_cn_callback = 1)`)
+        .bind(callback.replace(/[\\%_]/g, '\\$&') + '%').all();
+      for (const app of results || []) {
+        const registered = resolveAppCallback(app, location.href);
+        if (registered) return c.redirect(registered.url);
+      }
+    }
+    return c.json({ code: 'invalid_logout_redirect' }, 400, { 'Cache-Control': 'no-store' });
+  }
   return c.json({ success: true, message: 'Logged out successfully' });
 });
 
@@ -3727,6 +3752,17 @@ app.get('*', async (c) => {
   }
 
   if (isKnownPrivatePath(path)) {
+    if (c.env.AUTH_V2_SIGNING_JWK && getCookie(c, '__Host-aryuki_authorize')
+        && (path.startsWith('/user/') || path === '/account/security')) {
+      const central = await authenticateCookieSession(c);
+      if (central?.payload.session_kind === 'durable' && central.user.status === 'active') {
+        const resume = await resumeV2Authorization(c);
+        if (resume) return new Response(null, { status: 302, headers: {
+          Location: resume, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+          'Set-Cookie': '__Host-aryuki_authorize=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax',
+        } });
+      }
+    }
     if (path.startsWith('/preview')) setPreviewResponseHeaders(c);
     const shell = await c.env.ASSETS.fetch('https://assets.local/');
     const html = (await shell.text()).replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
@@ -3746,10 +3782,11 @@ app.get('*', async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
-    if (env.RELEASE_MODE === 'bootstrap') return;
+    if (!await identityAvailable(env)) return;
     await cleanupExpiredAvatarDeletes(env);
     await cleanupExpiredPendingRegistrations(env);
     await releaseExpiredRegisterInvites(env);
     await cleanupOAuthFlow(env);
+    if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
   },
 };
