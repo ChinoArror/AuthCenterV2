@@ -34,7 +34,7 @@ export function readStorageApp(c: Context, appId: string) {
 }
 
 export function registerStorageAppAdmin(app: Hono<any>, currentSession: (c: any, allowAdmin: boolean) => Promise<any>) {
-  app.all('/admin/apps/:app_id/storage', bodyLimit({maxSize:4096}), async c => {
+  app.all('/admin/apps/:app_id/storage', bodyLimit({maxSize:4096}), async (c: any) => {
     if (c.req.method !== 'PUT') return c.json({ code:'method_not_allowed' },405,headers);
     const active = await currentSession(c,true);
     if (!active || active.payload.role !== 'admin' || active.payload.session_kind !== 'durable'
