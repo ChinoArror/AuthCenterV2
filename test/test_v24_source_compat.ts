@@ -12,6 +12,7 @@ function fixture(releaseMode?: string) {
   db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   db.exec("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'standard'");
   db.exec(readFileSync(new URL('../migrations/0009_app_version.sql',import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0012_account_creation_source.sql',import.meta.url),'utf8'));
   const binding = {
     prepare(sql: string) {
       let args: any[] = [];
@@ -87,6 +88,9 @@ test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota
     const auth = {authorization:'Bearer ' + callback.searchParams.get('token')};
     assert.equal((await fetch('/api/verify?app_id=demo', {headers:auth})).status,200);
     assert.equal((await fetch('/api/verify?app_id=other', {headers:auth})).status,403);
+    const unbound = await fetch('/api/verify', {headers:auth});
+    assert.equal(unbound.status,403, 'test session needs its target app');
+    assert.equal((await unbound.json() as any).code,'target_subapp_mismatch');
     assert.equal((await fetch('/admin/auth/users', {headers:auth})).status,403);
     assert.equal((await fetch('/admin/apps', {headers:auth})).status,401);
     assert.equal((await fetch(reply.login_url)).status,400);
@@ -193,6 +197,12 @@ test('legacy admin user routes neither return an old plaintext value nor record 
     const {uuid} = await created.json() as {uuid:string};
     const raw = () => db.prepare('SELECT password_plain FROM users WHERE uuid=?').get(uuid) as {password_plain:string|null};
     assert.equal(raw().password_plain === null,true);
+    assert.equal((db.prepare('SELECT creation_source, account_type FROM users WHERE uuid=?').get(uuid) as any).creation_source,'admin');
+    for (const method of ['PUT','DELETE']) {
+      const blocked = await fetch('/admin/apps/billing', {method, headers:{'content-type':'application/json', ...admin}, body: method === 'PUT' ? '{"app_name":"x"}' : undefined});
+      assert.equal(blocked.status,409);
+      assert.equal((await blocked.json() as any).code,'system_app_protected');
+    }
     db.prepare('UPDATE users SET password_plain=? WHERE uuid=?').run('synthetic-legacy-stored-value',uuid);
     const users = await (await fetch('/admin/users', {headers:admin})).json() as Array<Record<string,unknown>>;
     assert.equal(users.some(user => Object.hasOwn(user,'password_plain')),false);

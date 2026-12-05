@@ -12,7 +12,7 @@ import { generateJWT, verifyJWT } from './auth';
 import { createVersionedPasswordHash, replacePassword, verifyVersionedPassword } from './passwordKdf';
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
-import { cleanupExpiredPendingRegistrations, registerEmailAuthFeature, releaseExpiredRegisterInvites } from './emailAuthFeature';
+import { cleanupExpiredPendingRegistrations, enqueueEmail, registerEmailAuthFeature, releaseExpiredRegisterInvites, retryPendingEmailJobs } from './emailAuthFeature';
 import { buildPreviewUrl, expandPreviewApps, normalizePreviewEnabled, previewSessionExpiresAt } from './testPreview';
 import { cleanupOAuthFlow, registerOAuthFlow, verifiedAccountsOrigin } from './oauthFlow';
 import { alternateCnCallback, resolveAppCallback } from './appCallback';
@@ -454,6 +454,7 @@ function toUserSummary(c: any, user: any) {
     email_verified: !!user.email_verified,
     role: user.role || 'user',
     account_type: user.account_type || 'standard',
+    creation_source: user.creation_source || null,
     status: user.status,
     auth_provider: user.auth_provider || 'legacy',
     cookie_expiry_days: user.cookie_expiry_days,
@@ -1949,7 +1950,12 @@ app.get('/api/verify', async (c) => {
         await writeTestAudit(c, { testIdentityId: identityId, eventType: 'access_denied', targetSubapp: appId, success: false, detail: { reason: 'session_inactive' } });
         return c.json({ error: 'Test session expired' }, 403);
       }
-      if (appId && !testIdentityAllowsSubapp(identity, appId)) {
+      // C01: a test session is bound to the App it was issued for; it cannot be replayed against another App.
+      if (!appId || appId !== session.target_subapp) {
+        await writeTestAudit(c, { testIdentityId: identityId, eventType: 'access_denied', targetSubapp: appId, success: false, detail: { reason: 'target_subapp_mismatch' } });
+        return c.json({ error: 'This test session was issued for a different app', code: 'target_subapp_mismatch' }, 403);
+      }
+      if (!testIdentityAllowsSubapp(identity, appId)) {
         await writeTestAudit(c, { testIdentityId: identityId, eventType: 'access_denied', targetSubapp: appId, success: false, detail: { reason: 'subapp_not_allowed' } });
         return c.json({ error: 'No permission for this app' }, 403);
       }
@@ -2517,6 +2523,8 @@ registerMfa(app, {
   session: authenticateCookieSession,
   issue: (c, user, appId) => issueDurableSession(c,user,buildTokenPayload(c,user),appId),
   clear: clearSessionCookies,
+  sendEmail: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
+  rpOrigin: (c) => verifiedAccountsOrigin(c),
 });
 
 // --- Admin Routes ---
@@ -2529,6 +2537,12 @@ async function adminAuthGuard(c: any, next: any) {
 
 // Apply admin auth to all admin routes. New code must use role=admin for JWTs.
 app.use('/admin/*', adminAuthGuard);
+app.on(['PUT', 'DELETE', 'POST', 'PATCH'], ['/admin/apps/:app_id', '/admin/apps/:app_id/storage'], async (c, next) => {
+  if (await systemAppProtected(c, c.req.param('app_id'))) {
+    return c.json({ error: 'The Billing system App is managed by deployment and cannot be changed here.', code: 'system_app_protected' }, 409);
+  }
+  return next();
+});
 app.use('/api/admin/*', adminAuthGuard);
 registerStorageAppAdmin(app,authenticateCookieSession);
 registerAppVersions(app);
@@ -2951,7 +2965,7 @@ app.post('/api/test-auth/usage', async (c) => {
 // Users CRUD
 app.get('/admin/users', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT user_id, id, uuid, username, name, email, email_verified, role, status, account_type, auth_provider, cookie_expiry_days, created_at, updated_at, last_login_at, github_id, birthday, avatar_data, avatar_key FROM users'
+    'SELECT user_id, id, uuid, username, name, email, email_verified, role, status, account_type, creation_source, auth_provider, cookie_expiry_days, created_at, updated_at, last_login_at, github_id, birthday, avatar_data, avatar_key FROM users'
   ).all();
   return c.json((results || []).map((user: any) => toUserSummary(c, user)));
 });
@@ -2976,7 +2990,7 @@ app.post('/admin/users', async (c) => {
   try {
     avatarKey = await resolveAvatarKeyUpdate(c, uuid, avatarData, null);
     await c.env.DB.prepare(
-      "INSERT INTO users (id, uuid, username, name, role, status, auth_provider, email_verified, password_hash, password_salt, password_plain, cookie_expiry_days, birthday, avatar_data, avatar_key, updated_at, account_type) VALUES (?, ?, ?, ?, 'user', 'active', 'sso', 0, ?, '', NULL, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'beta')"
+      "INSERT INTO users (id, uuid, username, name, role, status, auth_provider, email_verified, password_hash, password_salt, password_plain, cookie_expiry_days, birthday, avatar_data, avatar_key, updated_at, account_type, creation_source) VALUES (?, ?, ?, ?, 'user', 'active', 'sso', 0, ?, '', NULL, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'beta', 'admin')"
     ).bind(uuid, uuid, username, name, hash, cookieExpiryDays, birthday, null, avatarKey).run();
     return c.json({ success: true, uuid });
   } catch (e: any) {
@@ -3098,6 +3112,14 @@ app.get('/admin/apps', async (c) => {
 });
 
 app.post('/admin/apps', c => c.json({ code:'v2_registration_required' },409));
+
+// B03: the Billing system App (fixed app_id, system access mode) is provisioned by migration/cutover only.
+// Ordinary App administration cannot rename, re-point, reconfigure storage for, or delete it.
+async function systemAppProtected(c: any, appId: string) {
+  if (appId === 'billing') return true;
+  const row: any = await c.env.DB.prepare("SELECT 1 AS system FROM auth_v2_clients WHERE app_id = ? AND access_mode = 'system'").bind(appId).first().catch(() => null);
+  return row?.system === 1;
+}
 
 app.put('/admin/apps/:app_id', async (c) => {
   const appId = c.req.param('app_id');
@@ -3805,6 +3827,7 @@ export default {
     await cleanupExpiredAvatarDeletes(env);
     await cleanupExpiredPendingRegistrations(env);
     await releaseExpiredRegisterInvites(env);
+    await retryPendingEmailJobs(env);
     await cleanupOAuthFlow(env);
     if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
   },

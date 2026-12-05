@@ -573,6 +573,16 @@ function renderEmail(templateName: string, payload: any) {
   const username = String(payload.username || payload.username_or_email || 'there');
   const security = '\n\nIf you did not request this action, ignore this message or change your password and contact an administrator.';
 
+  if (templateName === 'mfa_email_otp') {
+    const code = String(payload.code || '');
+    const title = 'Your verification code - Auth Center';
+    const intro = `Use this code to finish signing in. It expires in ${expire} minutes and can be used once.`;
+    const html = buildEmailLayout(title, 'Your verification code', intro, `<div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;text-align:center;margin:20px 0;">${escapeHtml(code)}</div>`, '', '');
+    return { subject: title, html, text: `Your verification code is: ${code}
+
+It expires in ${expire} minutes and can be used once. Never share it.${security}` };
+  }
+
   if (templateName === 'login_otp') {
     const code = String(payload.code || '');
     const title = 'Your sign-in code - Auth Center';
@@ -664,6 +674,24 @@ export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string
   `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, sealed, nowIso()).run();
   c.executionCtx?.waitUntil?.(sendEmailJob(c, id));
   return id;
+}
+
+/**
+ * E04: cron retry for email jobs whose first send never ran (waitUntil dropped or binding missing at the time).
+ * Only 'pending' jobs are retried. Jobs stuck in 'sending' may already have been delivered, so they are marked
+ * delivery_unknown instead of being re-sent (no duplicate codes or links).
+ */
+export async function retryPendingEmailJobs(env: any, limit = 20) {
+  const c = { env } as unknown as Ctx;
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  await env.DB.prepare(`UPDATE email_jobs SET status = 'delivery_unknown', last_error = 'EMAIL_DELIVERY_UNKNOWN'
+    WHERE status = 'sending' AND created_at < ?`).bind(new Date(Date.now() - 15 * 60_000).toISOString()).run();
+  await env.DB.prepare(`UPDATE email_jobs SET status = 'pending' WHERE status = 'failed' AND last_error = 'EMAIL_BINDING_UNAVAILABLE'
+    AND attempts < 5 AND created_at > ?`).bind(new Date(Date.now() - 24 * 3600_000).toISOString()).run();
+  const due = await env.DB.prepare(`SELECT id FROM email_jobs WHERE status = 'pending' AND attempts < 5 AND created_at < ?
+    ORDER BY created_at LIMIT ?`).bind(cutoff, limit).all();
+  for (const job of due.results || []) await sendEmailJob(c, String(job.id));
+  return (due.results || []).length;
 }
 
 function emailJobSecret(c: Ctx) {

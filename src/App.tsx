@@ -971,7 +971,7 @@ function Dashboard() {
                               <span className={`px-3 py-1 text-xs rounded-full font-medium ${u.status === 'active' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'}`}>
                                 {u.status.toUpperCase()}
                               </span>
-                              <span className="text-xs text-[var(--text-secondary)]">{u.account_type === 'beta' ? 'Beta User' : 'User'}</span>
+                              <span className="text-xs text-[var(--text-secondary)]">{u.account_type === 'beta' ? 'Beta User' : 'User'}{u.creation_source && u.creation_source !== 'unrecorded' ? ` · ${({ self_registration: 'Self sign-up', register_code: 'Register code', oauth_google: 'Google sign-up', oauth_github: 'GitHub sign-up', admin: 'Created by admin', legacy_import: 'Legacy import' } as Record<string, string>)[u.creation_source] || u.creation_source}` : ''}</span>
                             </div>
                             <div className="mt-3 flex max-w-full flex-col gap-2 sm:flex-row sm:items-center">
 

@@ -1,7 +1,10 @@
-export type MfaMethod = 'totp' | 'recovery';
+import { startAuthentication } from '@simplewebauthn/browser';
+
+export type MfaMethod = 'totp' | 'passkey' | 'email' | 'recovery';
 
 export type MfaChallengeInfo = {
   methods: MfaMethod[];
+  email_hint?: string;
 };
 
 export type MfaChallengeVerifyResult = {
@@ -11,6 +14,11 @@ export type MfaChallengeVerifyResult = {
 
 export type MfaStatusResult = {
   enabled: boolean;
+  email_otp?: boolean;
+  passkey?: boolean;
+  email_available?: boolean;
+  passkeys_registered?: number;
+  recovery_remaining?: number;
 };
 
 export type MfaEnrollmentStartResult = {
@@ -51,7 +59,7 @@ export class MfaApiError extends Error {
   }
 }
 
-const SUPPORTED_MFA_METHODS: readonly MfaMethod[] = ['totp', 'recovery'];
+const SUPPORTED_MFA_METHODS: readonly MfaMethod[] = ['totp', 'passkey', 'email', 'recovery'];
 
 export function filterSupportedMfaMethods(methods: unknown): MfaMethod[] {
   if (!Array.isArray(methods)) return [];
@@ -145,12 +153,39 @@ async function mfaRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function fetchMfaChallenge(): Promise<MfaChallengeInfo> {
-  const data = await mfaRequest<{ methods?: unknown }>('/v2/mfa/challenge', { method: 'GET' });
-  return { methods: filterSupportedMfaMethods(data.methods) };
+  const data = await mfaRequest<{ methods?: unknown; email_hint?: unknown }>('/v2/mfa/challenge', { method: 'GET' });
+  return { methods: filterSupportedMfaMethods(data.methods), email_hint: typeof data.email_hint === 'string' ? data.email_hint : undefined };
+}
+
+export async function sendMfaEmailCode(): Promise<{ email_hint?: string }> {
+  const data = await mfaRequest<{ email_hint?: unknown }>('/v2/mfa/challenge/email', { method: 'POST', body: JSON.stringify({}) });
+  return { email_hint: typeof data.email_hint === 'string' ? data.email_hint : undefined };
+}
+
+export async function verifyMfaPasskey(): Promise<MfaChallengeVerifyResult> {
+  const options = await mfaRequest<any>('/v2/mfa/challenge/passkey', { method: 'POST', body: JSON.stringify({}) });
+  const response = await startAuthentication({ optionsJSON: options });
+  const data = await mfaRequest<{ redirect_to?: unknown }>('/v2/mfa/challenge', {
+    method: 'POST', body: JSON.stringify({ method: 'passkey', response }),
+  });
+  return { ok: true, redirect_to: typeof data.redirect_to === 'string' ? data.redirect_to : undefined };
+}
+
+export async function regenerateRecoveryCodes(code: string): Promise<string[]> {
+  const data = await mfaRequest<{ recovery_codes?: unknown }>('/v2/mfa/recovery-codes/regenerate', {
+    method: 'POST', body: JSON.stringify({ method: 'totp', code: normalizeTotpInput(code) }),
+  });
+  return Array.isArray(data.recovery_codes) ? data.recovery_codes.filter((item): item is string => typeof item === 'string') : [];
+}
+
+export async function updateMfaMethods(code: string, changes: { email_otp?: boolean; passkey?: boolean }) {
+  return mfaRequest<{ email_otp: boolean; passkey: boolean }>('/v2/mfa/methods', {
+    method: 'POST', body: JSON.stringify({ method: 'totp', code: normalizeTotpInput(code), ...changes }),
+  });
 }
 
 export async function verifyMfaChallenge(method: MfaMethod, code: string): Promise<MfaChallengeVerifyResult> {
-  const normalizedCode = method === 'totp' ? normalizeTotpInput(code) : code.trim();
+  const normalizedCode = method === 'totp' || method === 'email' ? normalizeTotpInput(code) : code.trim();
   const data = await mfaRequest<{ ok?: boolean; redirect_to?: unknown }>('/v2/mfa/challenge', {
     method: 'POST',
     body: JSON.stringify({ method, code: normalizedCode }),
@@ -162,8 +197,12 @@ export async function verifyMfaChallenge(method: MfaMethod, code: string): Promi
 }
 
 export async function fetchMfaStatus(): Promise<MfaStatusResult> {
-  const data = await mfaRequest<{ enabled?: unknown }>('/v2/mfa/status', { method: 'GET' });
-  return { enabled: Boolean(data.enabled) };
+  const data = await mfaRequest<Record<string, unknown>>('/v2/mfa/status', { method: 'GET' });
+  return {
+    enabled: Boolean(data.enabled), email_otp: Boolean(data.email_otp), passkey: Boolean(data.passkey),
+    email_available: Boolean(data.email_available), passkeys_registered: Number(data.passkeys_registered || 0),
+    recovery_remaining: Number(data.recovery_remaining || 0),
+  };
 }
 
 export async function startMfaEnrollment(): Promise<MfaEnrollmentStartResult> {

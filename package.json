@@ -12,7 +12,7 @@
     "test:oauth": "tsx test/test_oauth_registration_policy.ts && tsx test/test_oauth_provider.ts && tsx test/test_google_oidc.ts && tsx test/test_oauth_sso_policy.ts && tsx test/test_registration_stats.ts && tsx test/test_oauth_migration.ts && tsx test/test_oauth_routes.ts && tsx test/test_oauth_flow_integration.ts",
     "test:policy": "tsx test/test_registration_policy_and_quota.ts",
     "test:v24": "node node_modules/tsx/dist/cli.mjs test/test_test_identity_preview_contract.ts && node node_modules/tsx/dist/cli.mjs test/test_v24_source_compat.ts && node node_modules/tsx/dist/cli.mjs test/test_v24_password_migration.ts && node node_modules/tsx/dist/cli.mjs test/test_password_plain_recording.ts && node --test test/test_v2_plain_password.mjs",
-    "test:v2": "node node_modules/tsx/dist/cli.mjs --test test/v2-auth.test.ts",
+    "test:v2": "node node_modules/tsx/dist/cli.mjs --test test/v2-auth.test.ts test/v2-mfa.test.ts",
     "test:seo": "tsx test/test_seo.ts",
     "check:seo": "tsx scripts/checkSeo.ts"
   },

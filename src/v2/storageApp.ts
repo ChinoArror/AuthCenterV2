@@ -77,6 +77,11 @@ export function registerStorageAppAdmin(app: Hono<any>, currentSession: (c: any,
       FROM apps a LEFT JOIN auth_v2_clients v USING(app_id) LEFT JOIN auth_app_storage s USING(app_id)
       WHERE a.app_id=?`).bind(appId).first();
     if (!record) return c.json({ code:'app_not_found' },404,headers);
+    // F04: read-only probe, at most once per App every 30 seconds.
+    const last = await db.prepare('SELECT checked_at FROM auth_app_integration_checks WHERE app_id=?').bind(appId).first();
+    if (last && last.checked_at > Math.floor(Date.now()/1000) - 30) {
+      return c.json({ code:'check_rate_limited', retry_after: last.checked_at + 30 - Math.floor(Date.now()/1000) },429,{ ...headers, 'Retry-After':'30' });
+    }
     const checkedAt = Math.floor(Date.now()/1000);
     const applicable = record.storage_enabled === 1;
     const response = applicable ? await registryRequest(c.env,encodeURIComponent(appId)+'/catalog-status') : null;

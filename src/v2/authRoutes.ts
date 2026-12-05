@@ -78,12 +78,27 @@ function keys(conf: ReturnType<typeof config>) {
   return loadedKeys.key;
 }
 
+// D07: authentication context. A user device that completed a second factor is AAL2 and carries amr=['mfa'].
+// Older schemas without the MFA column (and admin devices, which have their own session model) report AAL1.
+async function assurance(c: Context, grant: Pick<Grant, 'device_id' | 'device_kind'>) {
+  if (grant.device_kind !== 'user') return { acr: 'aal1' as const, amr: [] as string[] };
+  try {
+    const row: any = await c.env.DB.prepare('SELECT * FROM auth_sessions WHERE id = ?').bind(grant.device_id).first();
+    if (row?.mfa_verified !== 1) return { acr: 'aal1' as const, amr: [] as string[] };
+    // amr marks how the second factor was proven, so Apps can require phishing-resistant 'hwk' (Passkey) for step-up.
+    const marker: Record<string, string> = { totp: 'otp', email: 'email', passkey: 'hwk', recovery: 'rec' };
+    return { acr: 'aal2' as const, amr: ['mfa', ...(marker[row.mfa_method] ? [marker[row.mfa_method]] : [])] };
+  } catch { return { acr: 'aal1' as const, amr: [] as string[] }; }
+}
+
 async function issue(c: Context, grant: Grant, refresh: string): Promise<SessionGrant> {
   const conf = config(c);
   const key = await keys(conf);
   const now = nowSeconds();
   const exp = Math.min(now + accessTtl, grant.expires_at, grant.device_expires);
-  const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session', identity_type:grant.device_kind })
+  const context = await assurance(c, grant);
+  const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session', identity_type:grant.device_kind,
+    acr: context.acr, ...(context.amr.length ? { amr: context.amr } : {}) })
     .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: key.jwk.kid })
     .setIssuer(conf.issuer).setAudience(grant.app_id).setSubject(grant.user_id).setIssuedAt(now).setExpirationTime(exp)
     .sign(key.privateKey);
@@ -338,7 +353,8 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
           const adminSession=grant.device_kind==='admin'
             ? await c.env.DB.prepare('SELECT unixepoch(created_at) AS authenticated_at FROM admin_auth_sessions WHERE id=? AND revoked_at IS NULL').bind(grant.device_id).first()
             : null;
-          return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id,
+          const context = await assurance(c, grant);
+          return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id, acr:context.acr, amr:context.amr,
             ...(grant.device_kind==='admin' ? {identity_type:'admin',authenticated_at:adminSession?.authenticated_at ?? null} : {}) },200,headers);
         }
         if (body.required_scope==='ai:generate') {

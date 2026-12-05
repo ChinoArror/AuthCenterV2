@@ -9,8 +9,9 @@ import LegalFooter from './LegalFooter';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
 import { getMfaChallengeRedirect, resolveSafeMfaDestination, verifyMfaChallenge, fetchMfaChallenge, fetchMfaStatus,
-  startMfaEnrollment, confirmMfaEnrollment, disableMfa, formatTotpSecretForDisplay, isSafeOtpAuthUri } from './mfaClient';
-import type { MfaMethod, MfaEnrollmentStartResult } from './mfaClient';
+  startMfaEnrollment, confirmMfaEnrollment, disableMfa, formatTotpSecretForDisplay, isSafeOtpAuthUri,
+  sendMfaEmailCode, verifyMfaPasskey, regenerateRecoveryCodes, updateMfaMethods } from './mfaClient';
+import type { MfaMethod, MfaEnrollmentStartResult, MfaStatusResult } from './mfaClient';
 import './landing.css';
 
 const API_BASE = '';
@@ -802,58 +803,83 @@ export function ResetPasswordPage() {
   );
 }
 
+const mfaMethodLabels: Record<MfaMethod, string> = {
+  totp: 'Authenticator app', passkey: 'Passkey', email: 'Email code', recovery: 'Recovery code',
+};
+
 export function MfaChallengePage() {
   const [methods, setMethods] = React.useState<MfaMethod[]>([]);
   const [method, setMethod] = React.useState<MfaMethod>('totp');
+  const [emailHint, setEmailHint] = React.useState('');
+  const [emailSent, setEmailSent] = React.useState(false);
   const [code, setCode] = React.useState('');
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    void fetchMfaChallenge().then(info => setMethods(info.methods)).catch((error: Error) => setMessage(error.message));
+    void fetchMfaChallenge().then(info => { setMethods(info.methods); setEmailHint(info.email_hint || ''); })
+      .catch((error: Error) => setMessage(error.message));
   }, []);
 
-  async function verify(event: React.FormEvent) {
-    event.preventDefault();
+  async function run(task: () => Promise<{ redirect_to?: string } | void>) {
     setBusy(true);
     setMessage('');
     try {
-      const result = await verifyMfaChallenge(method, code);
-      window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/account/security'));
+      const result = await task();
+      if (result) window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/account/security'));
     } catch (error) {
-      setMessage((error as Error).message);
+      setMessage((error as Error).name === 'NotAllowedError' ? 'Passkey verification was cancelled.' : (error as Error).message);
       setCode('');
     } finally { setBusy(false); }
   }
 
+  const numeric = method === 'totp' || method === 'email';
   return <AuthFrame title="Verify your sign-in" login>
     {message && <p role="alert" className="mb-4 text-sm">{message}</p>}
-    {methods.length > 0 && <form className="space-y-4" onSubmit={verify}>
-      <Field label={method === 'totp' ? 'Authenticator code' : 'Recovery code'}>
-        <input value={code} onChange={event => setCode(event.target.value)} inputMode={method === 'totp' ? 'numeric' : 'text'}
-          autoComplete={method === 'totp' ? 'one-time-code' : 'off'} required maxLength={method === 'totp' ? 6 : 22} />
+    {methods.length > 1 && <fieldset className="mb-4">
+      <legend className="mb-2 text-sm font-medium">Verification method</legend>
+      <div className="grid gap-2 sm:grid-cols-2">{methods.map(item => <label key={item} className="ui-card-subtle flex items-center gap-2 p-3 text-sm">
+        <input type="radio" name="mfa-method" checked={method === item} onChange={() => { setMethod(item); setCode(''); setMessage(''); }} />
+        {mfaMethodLabels[item]}
+      </label>)}</div>
+    </fieldset>}
+    {methods.length > 0 && method === 'passkey' && <button type="button" className="ui-button-primary w-full" disabled={busy}
+      onClick={() => void run(() => verifyMfaPasskey())}>Verify with a passkey</button>}
+    {methods.length > 0 && method === 'email' && !emailSent && <div className="space-y-3">
+      <p className="text-sm">We'll send a one-time code to {emailHint || 'your verified email address'}.</p>
+      <button type="button" className="ui-button-primary w-full" disabled={busy} onClick={() => void run(async () => {
+        const sent = await sendMfaEmailCode(); setEmailHint(sent.email_hint || emailHint); setEmailSent(true);
+      })}>Send code</button>
+    </div>}
+    {methods.length > 0 && method !== 'passkey' && (method !== 'email' || emailSent) && <form className="space-y-4" onSubmit={event => {
+      event.preventDefault(); void run(() => verifyMfaChallenge(method, code));
+    }}>
+      {method === 'email' && <p className="text-sm">Enter the code sent to {emailHint}. It expires in 10 minutes.</p>}
+      <Field label={mfaMethodLabels[method]}>
+        <input value={code} onChange={event => setCode(event.target.value)} inputMode={numeric ? 'numeric' : 'text'}
+          autoComplete={numeric ? 'one-time-code' : 'off'} required maxLength={numeric ? 6 : 22} />
       </Field>
       <button className="ui-button-primary w-full" disabled={busy}>Verify sign-in</button>
-      {methods.includes('recovery') && <button type="button" className="ui-button-secondary w-full" onClick={() => {
-        setMethod(method === 'totp' ? 'recovery' : 'totp'); setCode(''); setMessage('');
-      }}>{method === 'totp' ? 'Use a recovery code' : 'Use an authenticator code'}</button>}
+      {method === 'email' && <button type="button" className="ui-button-secondary w-full" disabled={busy}
+        onClick={() => void run(async () => { await sendMfaEmailCode(); setMessage('A new code was sent.'); })}>Send a new code</button>}
     </form>}
     <Link className="mt-4 block text-center" to="/login">Back to sign in</Link>
   </AuthFrame>;
 }
 
 function MfaSettings() {
-  const [enabled, setEnabled] = React.useState<boolean | null>(null);
+  const [status, setStatus] = React.useState<MfaStatusResult | null>(null);
   const [enrollment, setEnrollment] = React.useState<MfaEnrollmentStartResult | null>(null);
   const [codes, setCodes] = React.useState<string[]>([]);
   const [code, setCode] = React.useState('');
   const [disableMethod, setDisableMethod] = React.useState<MfaMethod>('totp');
+  const [manageCode, setManageCode] = React.useState('');
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const enabled = status?.enabled ?? null;
 
-  React.useEffect(() => {
-    void fetchMfaStatus().then(result => setEnabled(result.enabled)).catch(() => {});
-  }, []);
+  const refresh = React.useCallback(() => fetchMfaStatus().then(setStatus).catch(() => {}), []);
+  React.useEffect(() => { void refresh(); }, [refresh]);
 
   async function action(run: () => Promise<void>) {
     setBusy(true);
@@ -867,11 +893,37 @@ function MfaSettings() {
     <h2 id="mfa-title" className="text-lg font-semibold">Multi-factor authentication</h2>
     {message && <p role="alert" className="text-sm">{message}</p>}
     {codes.length ? <div className="space-y-3">
-      <p>Save these one-time recovery codes. They appear only once.</p>
-      <ul className="grid gap-2 break-all font-mono sm:grid-cols-2">{codes.map(value => <li key={value}>{value}</li>)}</ul>
-      <Link className="ui-button-primary inline-flex" to="/login">Continue to sign in</Link>
+      <p>Save these one-time recovery codes somewhere safe. They appear only once, and any earlier codes no longer work.</p>
+      <ul className="grid gap-2 break-all font-mono sm:grid-cols-2" translate="no">{codes.map(value => <li key={value}>{value}</li>)}</ul>
+      {enabled && status?.recovery_remaining !== undefined
+        ? <button type="button" className="ui-button-primary" onClick={() => { setCodes([]); void refresh(); }}>I saved my codes</button>
+        : <Link className="ui-button-primary inline-flex" to="/login">Continue to sign in</Link>}
     </div> : !enabled && !enrollment ? <button type="button" className="ui-button-primary" disabled={busy}
-      onClick={() => void action(async () => setEnrollment(await startMfaEnrollment()))}>Set up an authenticator</button> :
+      onClick={() => void action(async () => setEnrollment(await startMfaEnrollment()))}>Set up an authenticator</button> : <>
+      {enabled && <div className="space-y-3">
+        <p className="text-sm">Your authenticator app is your main verification method. You can also allow these methods when you sign in:</p>
+        <Field label="Current authenticator code (required to change settings)">
+          <input value={manageCode} onChange={event => setManageCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
+        </Field>
+        <div className="grid gap-2">
+          <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
+            <span>Email codes {status?.email_available ? '' : '(verify your email first)'}<br /><small className="text-[var(--text-secondary)]">Convenient but less secure than a passkey.</small></span>
+            <input type="checkbox" checked={Boolean(status?.email_otp)} disabled={busy || !status?.email_available || manageCode.length !== 6}
+              onChange={event => void action(async () => { await updateMfaMethods(manageCode, { email_otp: event.target.checked }); setManageCode(''); await refresh(); })} />
+          </label>
+          <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
+            <span>Passkeys {status?.passkeys_registered ? `(${status.passkeys_registered} registered)` : '(register a passkey first)'}<br /><small className="text-[var(--text-secondary)]">Phishing-resistant. Recommended.</small></span>
+            <input type="checkbox" checked={Boolean(status?.passkey)} disabled={busy || !status?.passkeys_registered || manageCode.length !== 6}
+              onChange={event => void action(async () => { await updateMfaMethods(manageCode, { passkey: event.target.checked }); setManageCode(''); await refresh(); })} />
+          </label>
+        </div>
+        <p className="text-sm">Recovery codes left: <strong>{status?.recovery_remaining ?? 0}</strong></p>
+        <button type="button" className="ui-button-secondary" disabled={busy || manageCode.length !== 6}
+          onClick={() => void action(async () => {
+            if (!confirm('Create new recovery codes? Your current recovery codes will stop working.')) return;
+            setCodes(await regenerateRecoveryCodes(manageCode)); setManageCode('');
+          })}>Create new recovery codes</button>
+      </div>}
       <form className="space-y-4" onSubmit={event => {
         event.preventDefault();
         void action(async () => {
@@ -880,7 +932,7 @@ function MfaSettings() {
             window.location.assign('/login');
           } else {
             const result = await confirmMfaEnrollment(code);
-            setEnrollment(null); setCode(''); setCodes(result.recovery_codes); setEnabled(true);
+            setEnrollment(null); setCode(''); setCodes(result.recovery_codes); setStatus({ enabled: true });
           }
         });
       }}>
@@ -889,6 +941,7 @@ function MfaSettings() {
           <p className="break-all font-mono" translate="no">{formatTotpSecretForDisplay(enrollment.secret)}</p>
           {isSafeOtpAuthUri(enrollment.otpauth_uri) && <a href={enrollment.otpauth_uri}>Open authenticator</a>}
         </div>}
+        {enabled && <h3 className="text-base font-semibold">Turn off MFA</h3>}
         {enabled && <Field label="Verification method"><select value={disableMethod} onChange={event => { setDisableMethod(event.target.value as MfaMethod); setCode(''); }}>
           <option value="totp">Authenticator</option><option value="recovery">Recovery code</option>
         </select></Field>}
@@ -896,7 +949,8 @@ function MfaSettings() {
           autoComplete={disableMethod === 'totp' ? 'one-time-code' : 'off'} inputMode={disableMethod === 'totp' ? 'numeric' : 'text'}
           onChange={event => setCode(event.target.value)} maxLength={disableMethod === 'totp' ? 6 : 22} /></Field>
         <button className="ui-button-primary" disabled={busy}>{enabled ? 'Turn off MFA' : 'Confirm and enable MFA'}</button>
-      </form>}
+      </form>
+    </>}
   </section>;
 }
 
@@ -909,7 +963,6 @@ export function AccountSecurityPage() {
   const [emailForm, setEmailForm] = React.useState({ new_email: '', password: '', turnstile: '' });
   const [emailTurnstileReset, setEmailTurnstileReset] = React.useState(0);
   const [passwordForm, setPasswordForm] = React.useState({ old_password: '', new_password: '', confirm_password: '' });
-  const [registerCode, setRegisterCode] = React.useState('');
 
   const load = React.useCallback(async () => {
     const me = await fetch(`${API_BASE}/api/account/me`, { credentials: 'include' });
@@ -965,17 +1018,6 @@ export function AccountSecurityPage() {
     window.location.href = '/login';
   };
 
-  const applyRegisterCode = async (event: React.FormEvent) => {
-    event.preventDefault();
-    try {
-      const data = await apiPost('/api/account/register-code/apply', { register_code: registerCode });
-      setMessage(data.message);
-      setRegisterCode('');
-    } catch (error: any) {
-      setMessage(error.message);
-    }
-  };
-
   return (
     <WideFrame title="Account Security">
       {!user ? <Notice>Loading...</Notice> : (
@@ -1012,11 +1054,6 @@ export function AccountSecurityPage() {
               <Field label="New password"><input type="password" value={passwordForm.new_password} onChange={(event) => setPasswordForm({ ...passwordForm, new_password: event.target.value })} /><PasswordStrength password={passwordForm.new_password} /></Field>
               <Field label="Confirm password"><input type="password" value={passwordForm.confirm_password} onChange={(event) => setPasswordForm({ ...passwordForm, confirm_password: event.target.value })} /></Field>
               <button className="ui-button-primary w-full">{user.has_password === false ? 'Add password' : 'Update password'}</button>
-            </form>
-            <form onSubmit={applyRegisterCode} className="mt-6 space-y-4 border-t border-[var(--border)] pt-5">
-              <h2 className="text-lg font-semibold">Register code</h2>
-              <Field label="Code"><input value={registerCode} onChange={(event) => setRegisterCode(event.target.value)} /></Field>
-              <button className="ui-button-secondary w-full" disabled={!registerCode}>Apply configuration</button>
             </form>
           </section>
 

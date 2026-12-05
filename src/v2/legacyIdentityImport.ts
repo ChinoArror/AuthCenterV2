@@ -77,7 +77,7 @@ export async function importLegacyIdentity(db: Target, snapshot: LegacyIdentityS
     await db.batch([
       db.prepare(`INSERT INTO users(user_id,id,uuid,username,name,email,email_verified,role,status,auth_provider,
         password_hash,password_salt,password_plain,cookie_expiry_days,github_id,birthday,avatar_key,avatar_original_key,
-        avatar_data,created_at,updated_at,last_login_at,account_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',NULL,?,?,?,?,?,?,?,?,?,'beta')`)
+        avatar_data,created_at,updated_at,last_login_at,account_type,creation_source) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',NULL,?,?,?,?,?,?,?,?,?,'beta','legacy_import')`)
         .bind(snapshot.userId,snapshot.id,snapshot.uuid,snapshot.username,snapshot.displayName,snapshot.email,snapshot.emailVerified,
           snapshot.role,snapshot.status,snapshot.provider,hash,snapshot.cookieExpiryDays,snapshot.githubId,snapshot.birthday,
           snapshot.avatarKey,snapshot.avatarOriginalKey,snapshot.avatarData ?? null,snapshot.createdAt,snapshot.updatedAt,snapshot.lastLoginAt),

@@ -1,6 +1,6 @@
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateJWT, verifyJWT } from './auth';
-import { requireSecondFactor } from './v2/mfa';
+import { requireSecondFactor, verifiedMfaMethod } from './v2/mfa';
 
 const ACCESS_MAX = 3600;
 const REFRESH_MAX = 30 * 86400;
@@ -86,8 +86,9 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
     await c.env.DB.prepare(`INSERT INTO admin_auth_sessions (id, refresh_token_hash, user_agent, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?)`).bind(sessionId, hash, agent, new Date().toISOString(), expiresAt).run();
   } else {
-    await c.env.DB.prepare(`INSERT INTO auth_sessions (id, user_id, refresh_token_hash, user_agent, ip_hash, created_at, expires_at${mfaVerified ? ', mfa_verified' : ''})
-      VALUES (?, ?, ?, ?, ?, ?, ?${mfaVerified ? ', 1' : ''})`).bind(sessionId, userId, hash, agent, ipHash, new Date().toISOString(), expiresAt).run();
+    await c.env.DB.prepare(`INSERT INTO auth_sessions (id, user_id, refresh_token_hash, user_agent, ip_hash, created_at, expires_at${mfaVerified ? ', mfa_verified, mfa_method' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?${mfaVerified ? ', 1, ?' : ''})`).bind(sessionId, userId, hash, agent, ipHash, new Date().toISOString(), expiresAt,
+      ...(mfaVerified ? [verifiedMfaMethod(c)] : [])).run();
     await c.env.DB.prepare(`INSERT INTO user_sessions (session_id, uuid, username, ip_address, user_agent, browser, device_type, app_id, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(sessionId, userId, user.username, ip || null,
       agent, 'Unknown', 'Unknown', appId, expiresAt).run();
