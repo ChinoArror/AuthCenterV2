@@ -35,8 +35,10 @@ preview_urls = false
 
 [env.cloud.vars]
 ENVIRONMENT = "production"
-RELEASE_MODE = "bootstrap"
-AUTH_MFA_ENABLED = "false"
+RELEASE_MODE = "active"
+AUTH_IDENTITY_EPOCH = "3"
+ADMIN_USERNAME = "admin"
+AUTH_MFA_ENABLED = "true"
 SIGNUP_GIFTS_ENABLED = "false"
 SITE_URL = "https://accounts.aryuki.com"
 PUBLIC_BASE_URL = "https://accounts.aryuki.com"

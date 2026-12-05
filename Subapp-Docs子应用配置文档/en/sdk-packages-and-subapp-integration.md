@@ -1,0 +1,92 @@
+# SDK packages and SubApp integration
+
+The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin the published alpha version `0.1.0-alpha.1` while integrating.
+
+| Package | Use | Aryuki dependencies |
+| --- | --- | --- |
+| [@aryuki-dev/shared-types](https://github.com/orgs/aryuki-dev/packages/npm/package/shared-types) | Both transports, session and storage types, HTTP errors | None |
+| [@aryuki-dev/auth-sdk](https://github.com/orgs/aryuki-dev/packages/npm/package/auth-sdk) | PKCE, grant exchange, refresh, revocation, Test Access | shared-types |
+| [@aryuki-dev/billing-sdk](https://github.com/orgs/aryuki-dev/packages/npm/package/billing-sdk) | Usage, entitlements, storage metering, Checkout and Portal | shared-types |
+| [@aryuki-dev/ai-sdk](https://github.com/orgs/aryuki-dev/packages/npm/package/ai-sdk) | Non-streaming generation and SSE | shared-types |
+| [@aryuki-dev/storage-sdk](https://github.com/orgs/aryuki-dev/packages/npm/package/storage-sdk) | SubApp file sessions, R2 Binding and S3 adapter | shared-types, billing-sdk |
+| [@aryuki-dev/transfer-client](https://github.com/orgs/aryuki-dev/packages/npm/package/transfer-client) | Browser transfer queue, multipart progress and resume | shared-types |
+| [@aryuki-dev/storage-vue](https://github.com/orgs/aryuki-dev/packages/npm/package/storage-vue) | Vue upload queue and styles | Vue 3.5 peer |
+
+## Install
+
+Add the package scope to the project `.npmrc` and authenticate with a classic GitHub PAT that has `read:packages` and package access. Authorize the token for organization SSO where required.
+
+```ini
+@aryuki-dev:registry=https://npm.pkg.github.com
+```
+
+PowerShell:
+
+```powershell
+npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+```
+
+Git Bash:
+
+```bash
+npm login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
+npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+```
+
+For Cloudflare Workers Builds, add the build secret `GITHUB_PACKAGES_TOKEN` with value `<READ_PACKAGES_PAT>` and commit the lockfile and the following variable reference in `.npmrc`.
+
+```ini
+@aryuki-dev:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}
+```
+
+## Connect a SubApp
+
+1. Register the App ID, exact HTTPS callbacks and audience. Provision an independent service credential in the SubApp Worker.
+2. Use `AuthClient.authorizeUrl(origin,{redirectUri,state,challenge})` with PKCE S256. Validate state before calling `exchange({code,verifier,redirectUri},options)`. The BFF stores the returned `SessionGrant` server-side and sets a Secure, HttpOnly host-only cookie.
+3. Use `refresh(refreshToken,requestId,options)` with the same request ID for concurrent retries and `revoke({scope},options)` for logout. Read `verifyUserToken(options,scope?)` and `getAppConfig(options)` for scope and audience evidence. CLI Test Access uses `exchangeTestAccess({name,secret,targetSubapp?},options)` and legacy clients can call `verifyLegacy(token,options)`.
+4. Pass a service credential and the matching user access token to Billing. `usage(options)` returns `UsageSummary`; `entitlements(options)` and `listModels(options,capability?)` return `{items}`. `checkout({price_code,quantity,operation_id},options)` returns an order ID and hosted URL. `portal(options)` returns a hosted URL. Availability depends on the environment. `AiClient.generate({input,model_code?,operation_id},options)` returns `{request_id,text}`; `stream(input,options)` yields typed SSE events.
+5. For files, call `storagePolicy(appId,options)`, then `reserveAttachment`, `commitAttachment`, `renewAttachment` or `releaseAttachment` with the operation ID. The SubApp Worker uses `createStorageHandler({appId,db,adapter,billing,authenticate})` and its own bucket. The browser can use `TransferClient` and optionally `StorageUploader` with `UploadController` and `@aryuki-dev/storage-vue/style.css`.
+6. As administrator, run a same-origin `POST /admin/apps/{id}/integration-check`, then use GET to read the last report. The Billing internal binding provides Registry and policy evidence at `GET /v1/internal/apps/{id}/catalog-status`. Review unknown or failed checks with the App owner. Reports are advisory and leave deployment and App state under owner control.
+
+Use `HttpTransport('https://accounts.aryuki.com')` for an HTTP Auth client, or pass a Worker binding as `ServiceBindingTransport(env.AUTH_SERVICE, 'https://accounts.aryuki.com')`. Both accept `RequestOptions` with optional access and service tokens, idempotency and correlation IDs, and an abort signal. TypeScript signatures ship with each package. `ApiError` includes `status`, `code`, `requestId`, `retryable` and `retryAfter`. Common codes include `invalid_client`, `invalid_grant`, `authentication_required`, `STORAGE_QUOTA_EXCEEDED`, `UPLOAD_SESSION_EXPIRED`, `IDEMPOTENCY_CONFLICT`, `BILLING_UNAVAILABLE` and `portal_unavailable`. Reauthenticate on 401, check authorization on 403, reconcile a conflict on 409, and respect retry details on 429 and 503.
+
+## Run a local integration
+
+Install shared-types, auth-sdk and billing-sdk from the commands above. Save the following as `example.mjs` and run `node example.mjs`. Both transports operate on synthetic data.
+
+```js
+import assert from 'node:assert/strict';
+import { HttpTransport, ServiceBindingTransport } from '@aryuki-dev/shared-types';
+import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { BillingClient } from '@aryuki-dev/billing-sdk';
+
+async function fetchFixture(request) {
+  const { pathname } = new URL(request.url);
+  if (pathname === '/v2/auth/token') return Response.json({
+    access_token: 'fixture-access', refresh_token: 'fixture-refresh',
+    token_type: 'Bearer', expires_in: 900,
+  });
+  if (pathname === '/v1/me/entitlements' && request.headers.get('authorization') === 'Bearer fixture-access') {
+    return Response.json({ items: [{ app_id: 'demo', access: true }] });
+  }
+  return Response.json({ code: 'not_found' }, { status: 404 });
+}
+for (const transport of [
+  new HttpTransport('https://fixture.example.invalid', fetchFixture),
+  new ServiceBindingTransport({ fetch: fetchFixture }),
+]) {
+  const grant = await new AuthClient(transport, 'demo').exchange(
+    { code: 'fixture-code', verifier: 'fixture-verifier', redirectUri: 'https://app.example.invalid/callback' },
+    { serviceToken: 'fixture-service' },
+  );
+  const { items } = await new BillingClient(transport).entitlements({ accessToken: grant.access_token });
+  assert.equal(items[0].access, true);
+}
+console.log('Both transports passed');
+```
+
+## Updating and publishing
+
+Pin a compatible package set and test persisted sessions, idempotent operations, HTTP and binding integration before upgrading. Use SemVer and keep existing published versions. Obtain authorization for each new release. Build, test, pack and inspect the archives, then publish shared-types first, followed by its consumers in dependency order. For this alpha series, use `npm publish ./artifacts/<tarball>.tgz --registry=https://npm.pkg.github.com --access=restricted --tag=alpha`. Verify each version with an independent install from GitHub Packages.

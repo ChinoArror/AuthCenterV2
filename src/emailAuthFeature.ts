@@ -46,7 +46,7 @@ function envInt(c: Ctx, key: string, fallback: number) {
 }
 
 function adminPassword(c: Ctx) {
-  return envString(c, 'ADMIN_PASSWORD_SECRET') || envString(c, 'ADMIN_PASSWORD');
+  return envString(c, 'ADMIN_PASSWORD_SECRET') || (c.env.ENVIRONMENT !== 'production' ? envString(c, 'ADMIN_PASSWORD') : '');
 }
 
 function getPublicBaseUrl(c: Ctx) {
@@ -817,7 +817,7 @@ async function requireAdmin(c: Ctx) {
       const separator = decoded.indexOf(':');
       const username = decoded.slice(0, separator);
       const password = decoded.slice(separator + 1);
-      if (username === c.env.ADMIN_USERNAME && password === adminPassword(c)) {
+      if (username === c.env.ADMIN_USERNAME && typeof password === 'string' && password.length > 0 && password === adminPassword(c)) {
         return {
           payload: { role: 'admin', username, sub: 'admin' },
           user: { uuid: 'admin', id: 'admin', username, role: 'admin', status: 'active' },
@@ -1238,7 +1238,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const isAdminIdentifier =
       identifier.toLowerCase() === String(c.env.ADMIN_USERNAME || 'admin').toLowerCase()
       || (!!adminEmail && email === adminEmail);
-    if (isAdminIdentifier && password === adminPassword(c)) {
+    if (isAdminIdentifier && typeof password === 'string' && password.length > 0 && password === adminPassword(c)) {
       const admin = { uuid: 'admin', user_id: '0', username: c.env.ADMIN_USERNAME || 'admin', name: 'Admin', email: c.env.ADMIN_EMAIL || null,
         email_verified: !!c.env.ADMIN_EMAIL, role: 'admin', status: 'active', auth_provider: 'sso', cookie_expiry_days: Number(c.env.ADMIN_COOKIE_EXPIRY_DAYS || 7) };
       const { token } = await issueDurableSession(c, admin, admin, body.app_id || 'auth-center');

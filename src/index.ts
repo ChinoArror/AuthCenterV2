@@ -139,7 +139,7 @@ function getAdminCookieExpiryDays(c: any) {
 }
 
 function getAdminPassword(c: any) {
-  return String(c.env.ADMIN_PASSWORD_SECRET || c.env.ADMIN_PASSWORD || '');
+  return String(c.env.ADMIN_PASSWORD_SECRET || (c.env.ENVIRONMENT !== 'production' ? c.env.ADMIN_PASSWORD : '') || '');
 }
 
 function getClientIp(c: any) {
@@ -971,7 +971,7 @@ app.post('/login', async (c) => {
   let userToAuth: any = null;
   const adminEmail = normalizeLoginEmail(c.env.ADMIN_EMAIL || '');
 
-  if ((identifier === c.env.ADMIN_USERNAME || (!!adminEmail && loginEmail === adminEmail)) && password === getAdminPassword(c)) {
+  if ((identifier === c.env.ADMIN_USERNAME || (!!adminEmail && loginEmail === adminEmail)) && typeof password === 'string' && password.length > 0 && password === getAdminPassword(c)) {
     userToAuth = {
       uuid: 'admin',
       user_id: "0",
@@ -2143,7 +2143,7 @@ app.post('/api/users/:uuid/verify-password', async (c) => {
   const { password } = await c.req.json();
 
   if (uuid === 'admin') {
-    if (password === getAdminPassword(c)) {
+    if (typeof password === 'string' && password.length > 0 && password === getAdminPassword(c)) {
       const token = await generateJWT({ action: 'bind', uuid }, c.env.JWT_SECRET, 1 / 24);
       return c.json({ success: true, bind_token: token });
     } else {
@@ -2494,7 +2494,7 @@ async function adminAuthGuard(c: any, next: any) {
       const separatorIndex = decoded.indexOf(':');
       const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : '';
       const password = separatorIndex >= 0 ? decoded.slice(separatorIndex + 1) : '';
-      if (username === c.env.ADMIN_USERNAME && password === getAdminPassword(c)) {
+      if (username === c.env.ADMIN_USERNAME && typeof password === 'string' && password.length > 0 && password === getAdminPassword(c)) {
         return next();
       }
     } catch (e) { }

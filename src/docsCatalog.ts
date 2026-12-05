@@ -6,6 +6,7 @@ export const englishDocSlugs: Record<string, string> = {
   'api用量限制app接入指南': 'api-usage-limits',
   '接入错误经验总结': 'integration-troubleshooting',
   '存储与文件传输SDK': 'storage-and-transfer-sdks',
+  'SDK发布与子应用接入': 'sdk-packages-and-subapp-integration',
 };
 
 export function translatedDocSlug(slug: string, language: 'en' | 'zh'): string {

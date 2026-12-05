@@ -45,6 +45,7 @@ export type LegacyIdentitySnapshot = LegacyPasswordSnapshot & {
   githubId: string | null;
   birthday: string | null;
   avatarKey: string | null;
+  avatarData?: string | null;
   avatarOriginalKey: string | null;
   createdAt: string;
   updatedAt: string;
@@ -76,10 +77,10 @@ export async function importLegacyIdentity(db: Target, snapshot: LegacyIdentityS
     await db.batch([
       db.prepare(`INSERT INTO users(user_id,id,uuid,username,name,email,email_verified,role,status,auth_provider,
         password_hash,password_salt,password_plain,cookie_expiry_days,github_id,birthday,avatar_key,avatar_original_key,
-        created_at,updated_at,last_login_at,account_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',NULL,?,?,?,?,?,?,?,?,'beta')`)
+        avatar_data,created_at,updated_at,last_login_at,account_type) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',NULL,?,?,?,?,?,?,?,?,?,'beta')`)
         .bind(snapshot.userId,snapshot.id,snapshot.uuid,snapshot.username,snapshot.displayName,snapshot.email,snapshot.emailVerified,
           snapshot.role,snapshot.status,snapshot.provider,hash,snapshot.cookieExpiryDays,snapshot.githubId,snapshot.birthday,
-          snapshot.avatarKey,snapshot.avatarOriginalKey,snapshot.createdAt,snapshot.updatedAt,snapshot.lastLoginAt),
+          snapshot.avatarKey,snapshot.avatarOriginalKey,snapshot.avatarData ?? null,snapshot.createdAt,snapshot.updatedAt,snapshot.lastLoginAt),
       db.prepare(`INSERT INTO legacy_identity_imports(user_uuid,source_revision,import_epoch,credential_state) VALUES (?,?,?,?)`)
         .bind(snapshot.uuid,snapshot.sourceRevision,epoch,credential.state),
       ...(credential.state === 'rehashed' ? [db.prepare(`INSERT INTO user_credentials(user_id,password_hash,password_algo,password_updated_at)

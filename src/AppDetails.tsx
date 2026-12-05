@@ -5,6 +5,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
 import { adminRequest } from './adminSessionClient';
 import { CnCallbackSwitch } from './CnCallbackSwitch';
+import AppIntegrationCheck from './AppIntegrationCheck';
 
 export default function AppDetails() {
     const { appId } = useParams<{ appId: string }>();
@@ -14,6 +15,7 @@ export default function AppDetails() {
     const [users, setUsers] = useState<any[]>([]);
     const [permissions, setPermissions] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [savedCheck, setSavedCheck] = useState({ appId: '', revision: 0 });
 
     // Edit form state
     const [displayName, setDisplayName] = useState('');
@@ -107,6 +109,7 @@ export default function AppDetails() {
         });
         if (res.ok) {
             alert('Saved successfully!');
+            setSavedCheck(({ revision }) => ({ appId: appData.app_id, revision: revision + 1 }));
             fetchData();
         } else {
             alert('Failed to save');
@@ -231,6 +234,9 @@ export default function AppDetails() {
                         </div>
                     </div>
                 </div>
+
+                <AppIntegrationCheck key={appData.app_id} appId={appData.app_id}
+                    savedRevision={savedCheck.appId === appData.app_id ? savedCheck.revision : 0} />
 
                 {useAgentLimit && (
                     <>

@@ -6,7 +6,7 @@ Each SubApp owns its file index, ACL, Worker and private bucket. AuthCenter chec
 
 ## Local install and versioning
 
-Use `@aryuki/storage-sdk` for the Worker, adapters and D1 migration, `@aryuki/transfer-client` for browser transfers and `@aryuki/storage-vue` for an optional upload queue. Install the matching Shared Types, Auth SDK and Billing SDK release. The current storage protocol version is 1.
+Use `@aryuki-dev/storage-sdk` for the Worker, adapters and D1 migration, `@aryuki-dev/transfer-client` for browser transfers and `@aryuki-dev/storage-vue` for an optional upload queue. Install the matching Shared Types, Auth SDK and Billing SDK release. The current storage protocol version is 1.
 
 From BillingCenter, run `npm install`, `npm run build`, `npm test`, `npm run pack` and `npm run verify:install`. Install the tarballs from `artifacts/` in a test consumer. The owner selects the registry, version and publication scope. Review the packaged files and exact dependencies before manually publishing. A deployed App uses a new SDK after rebuilding and deploying the App with the updated lockfile.
 
@@ -15,7 +15,7 @@ From BillingCenter, run `npm install`, `npm run build`, `npm test`, `npm run pac
 1. Register the App and its exact callbacks in AuthCenter. Configure its V2 service credential, storage capability and Billing policy reference.
 2. Configure the corresponding Billing policy and account capacity. The examples cover a single PUT policy with a 20 MiB ceiling and a multipart policy with a 3 GiB ceiling and 16 MiB parts.
 3. Apply the SDK migration to the App's D1 database. Bind the App's private bucket and Auth/Billing Workers. Create the handler with an App session verifier and ACL. Browser access can use the App's own BFF Cookie and same-origin CSRF checks. Keep service credentials in Workers Secrets.
-4. Instantiate `TransferClient` with the App origin and optional `IndexedDbTransfers`. Namespace persisted metadata by account. Restore it on page load and reselect the original file. The optional Vue uploader accepts the client as its controller. Import `@aryuki/storage-vue/style.css`.
+4. Instantiate `TransferClient` with the App origin and optional `IndexedDbTransfers`. Namespace persisted metadata by account. Restore it on page load and reselect the original file. The optional Vue uploader accepts the client as its controller. Import `@aryuki-dev/storage-vue/style.css`.
 
 ## Development and recovery
 

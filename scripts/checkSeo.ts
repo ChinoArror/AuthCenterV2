@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { DEFAULT_SITE_URL } from '../src/seo';
+import { translatedDocSlug } from '../src/docsCatalog';
 
 const base = (process.argv[2] || process.env.SEO_BASE_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 const site = process.env.SITE_URL || DEFAULT_SITE_URL;
@@ -96,7 +97,9 @@ assert.equal(new URL(oldDocument.headers.get('location')!).pathname, new URL(doc
 const oldSlug = new URL(doc).pathname.replace('/dev/docs/zh/', '/dev/docs/');
 const oldSlugResponse = await get(oldSlug, 'manual', 'en-US');
 assert.equal(oldSlugResponse.status, 302, 'legacy slug redirects');
-assert.equal(new URL(oldSlugResponse.headers.get('location')!).pathname, new URL(doc).pathname.replace('/dev/docs/zh/', '/dev/docs/en/'));
+const legacySlug = decodeURIComponent(oldSlug.split('/').at(-1)!);
+assert.equal(new URL(oldSlugResponse.headers.get('location')!).pathname,
+  '/dev/docs/en/' + encodeURIComponent(translatedDocSlug(legacySlug, 'en')));
 
 for (const [header, suffix] of [['en-US,en;q=0.9', 'en'], ['zh-CN,zh;q=0.9', 'zh']] as const) {
   for (const prefix of ['/dev/docs', '/user/docs']) {
