@@ -60,3 +60,8 @@ Use your normal account to sign in. Test Access is a separate access workflow. T
 ## Optional two-step verification
 
 When available, open your account security settings after signing in again. Add the setup key to an authenticator and enter its current code. Store the recovery codes offline when they are displayed. Changing the setting signs out existing sessions. You can use an unused recovery code if your authenticator is unavailable.
+
+
+## App versions and access
+
+New Apps use V2. Older Apps can use their compatible sign-in and authorization until an administrator converts them. App IDs and user UUIDs stay the same. Billing honors verified permanent access after conversion. While the central session is valid, the V2 App can renew its App session in the background.

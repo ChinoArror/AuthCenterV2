@@ -4,18 +4,19 @@ import { identityAvailable } from './v2/identityAuthority';
 import { registerMfa } from './v2/mfa';
 import { drainSignupGifts } from './v2/signupGifts';
 import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
+import { appVersionColumns, registerAppVersions, retryAppVersionCommands } from './v2/appVersions';
 import { HTTPException } from 'hono/http-exception';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { hashPassword, generateSalt, generateJWT, verifyJWT } from './auth';
-import { createVersionedPasswordHash, verifyVersionedPassword } from './passwordKdf';
+import { generateJWT, verifyJWT } from './auth';
+import { createVersionedPasswordHash, replacePassword, verifyVersionedPassword } from './passwordKdf';
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { cleanupExpiredPendingRegistrations, registerEmailAuthFeature, releaseExpiredRegisterInvites } from './emailAuthFeature';
 import { buildPreviewUrl, expandPreviewApps, normalizePreviewEnabled, previewSessionExpiresAt } from './testPreview';
 import { cleanupOAuthFlow, registerOAuthFlow, verifiedAccountsOrigin } from './oauthFlow';
 import { alternateCnCallback, resolveAppCallback } from './appCallback';
-import { clearSessionCookies, durableSessionActive, findRefreshSession, issueDurableSession, recordSessionApp, refreshSeconds, revokeDurableSession, rotateRefreshSession, setAccessCookie, accessSeconds } from './durableSession';
+import { authenticateAdministrator, clearSessionCookies, durableSessionActive, eligibleLegacyDevice, findRefreshSession, issueDurableSession, recordSessionApp, refreshSeconds, revokeDurableSession, rotateRefreshSession, setAccessCookie, signDurableSession } from './durableSession';
 import { buildRegistrationSeries, parseRegistrationRange } from './registrationStats';
 import { passwordProblem } from './passwordPolicy';
 import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, localizedDocsPath, normalizedPath, preferredDocsLanguage, type SeoPage } from './seo';
@@ -130,7 +131,16 @@ app.get('/healthz', async (c) => {
       { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
   }
 });
-app.use('*', cors());
+app.use('/.well-known/jwks.json', cors({origin:'*',allowMethods:['GET','HEAD']}));
+app.use('*', async (c, next) => {
+  if (!['GET','HEAD','OPTIONS'].includes(c.req.method)) {
+    const origin = c.req.header('Origin');
+    if (c.req.header('Sec-Fetch-Site') === 'cross-site' || (origin && origin !== getRequestOrigin(c))) {
+      return c.json({ code:'invalid_origin' },403,{'Cache-Control':'no-store'});
+    }
+  }
+  await next();
+});
 registerV2Auth(app);
 
 function getAdminCookieExpiryDays(c: any) {
@@ -912,14 +922,14 @@ async function revokeSession(c: any, sessionId: string) {
   await revokeDurableSession(c, sessionId);
 }
 
-async function authenticateCookieSession(c: any, allowAdmin = false) {
+async function authenticateCookieSession(c: any, allowAdmin = false, allowLegacyUpgrade = false) {
   const token = getCookie(c, 'sso_session');
   if (!token) return null;
 
   try {
     const payload = await verifyJWT(token, c.env.JWT_SECRET);
 
-    if (!await durableSessionActive(c, payload)) return null;
+    if (!await durableSessionActive(c, payload) && !(allowLegacyUpgrade && await eligibleLegacyDevice(c, payload))) return null;
 
     if (payload.uuid === 'admin') {
       return allowAdmin ? { token, payload, session: null } : null;
@@ -1096,8 +1106,7 @@ app.post('/api/register', async (c) => {
   }
 
   const uuid = crypto.randomUUID();
-  const salt = generateSalt();
-  const hash = await hashPassword(password, salt);
+  const {hash} = await createVersionedPasswordHash(password,c.env.PASSWORD_PEPPER || '');
   let avatarKey: string | null = null;
 
   try {
@@ -1112,7 +1121,7 @@ app.post('/api/register', async (c) => {
       username,
       name,
       hash,
-      salt,
+      '',
       config.cookie_expiry_days,
       birthday || null,
       null,
@@ -1161,44 +1170,60 @@ app.post('/api/register', async (c) => {
   }
 });
 
-// Logout
 app.post('/api/logout', async (c) => {
+  const origin = c.req.header('Origin');
+  if (origin ? origin !== getRequestOrigin(c) : c.req.header('Sec-Fetch-Site') !== 'same-origin') {
+    return c.json({ code:'invalid_origin' },403,{'Cache-Control':'no-store'});
+  }
+  const redirect = c.req.query('redirect');
+  const target = redirect ? await safeLogoutRedirect(c, redirect) : null;
+  if (redirect && !target) return c.json({ code: 'invalid_logout_redirect' }, 400, { 'Cache-Control': 'no-store' });
   const activeSession = await authenticateCookieSession(c, true);
   const refresh = await findRefreshSession(c);
   if (activeSession?.payload?.session_id) await revokeSession(c, activeSession.payload.session_id);
   if (refresh) await revokeSession(c, refresh.row.id);
   clearSessionCookies(c);
-  return c.json({ success: true });
+  if (target || c.req.query('confirmed') === '1') return c.redirect(target || '/', 303);
+  return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
 });
 
-app.get('/logout', async (c) => {
-  const activeSession = await authenticateCookieSession(c, true);
-  const refresh = await findRefreshSession(c);
-  if (activeSession?.payload?.session_id) await revokeSession(c, activeSession.payload.session_id);
-  if (refresh) await revokeSession(c, refresh.row.id);
-  clearSessionCookies(c);
-  const redirect = c.req.query('redirect');
+async function safeLogoutRedirect(c: any, redirect: string): Promise<string | null> {
   if (redirect) {
     const origin = getRequestOrigin(c);
     if (redirect.startsWith('/') && !redirect.startsWith('//') && !/[\\\u0000-\u001f]/u.test(redirect)) {
       const location = new URL(redirect, origin);
-      if (location.origin === origin) return c.redirect(location.pathname + location.search + location.hash);
+      if (location.origin === origin) return location.pathname + location.search + location.hash;
     }
     const location = URL.canParse(redirect) ? new URL(redirect) : null;
     if (location?.protocol === 'https:' && !location.username && !location.password && !location.hash) {
-      if (location.origin === origin) return c.redirect(location.pathname + location.search);
+      if (location.origin === origin) return location.pathname + location.search;
       const callback = location.origin + location.pathname;
       const { results } = await c.env.DB.prepare(`SELECT callback_url, allow_cn_callback FROM apps
         WHERE status = 'active' AND (callback_url LIKE ? ESCAPE '\\' OR allow_cn_callback = 1)`)
         .bind(callback.replace(/[\\%_]/g, '\\$&') + '%').all();
       for (const app of results || []) {
         const registered = resolveAppCallback(app, location.href);
-        if (registered) return c.redirect(registered.url);
+        if (registered) return registered.url;
       }
     }
+  }
+  return null;
+}
+
+app.get('/logout', async (c) => {
+  const redirect = c.req.query('redirect');
+  if (redirect && !await safeLogoutRedirect(c, redirect)) {
     return c.json({ code: 'invalid_logout_redirect' }, 400, { 'Cache-Control': 'no-store' });
   }
-  return c.json({ success: true, message: 'Logged out successfully' });
+  const query = new URLSearchParams({ confirmed: '1' });
+  if (redirect) query.set('redirect', redirect);
+  const action = '/api/logout?' + query.toString().replaceAll('&', '&amp;');
+  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign out · Aryuki</title>
+    <main><h1>Sign out of Aryuki?</h1><form method="post" action="${action}"><button type="submit">Sign out</button> <a href="/">Cancel</a></form></main></html>`, 200, {
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Referrer-Policy': 'no-referrer',
+  });
 });
 
 // Check Active SSO Session
@@ -1216,14 +1241,14 @@ app.post('/api/auth/session/continue', async (c) => {
   let redirect = String(body.redirect_uri || body.redirect || '').trim();
   if (!!appId !== !!redirect) return c.json({ ok: false, error: 'Application and callback are required together' }, 400);
   if (appId) {
-    const app: any = await c.env.DB.prepare('SELECT callback_url, allow_cn_callback, status FROM apps WHERE app_id = ?').bind(appId).first();
+    const app: any = await c.env.DB.prepare("SELECT callback_url, allow_cn_callback, status FROM apps WHERE app_id = ? AND app_version = 'legacy'").bind(appId).first();
     const resolved = app?.status === 'active' ? resolveAppCallback(app, redirect) : null;
     if (!resolved) return c.json({ ok: false, error: 'Invalid callback' }, 400);
     redirect = resolved.url;
   }
   const found = await findRefreshSession(c);
   if (!found) {
-    const legacy = await authenticateCookieSession(c, true);
+    const legacy = await authenticateCookieSession(c, false, true);
     if (!legacy || legacy.payload.session_kind === 'durable' || (!legacy.user && legacy.payload.uuid !== 'admin')) {
       clearSessionCookies(c);
       return c.json({ ok: false, error: 'Session expired', callback_url: appId ? redirect : null }, 401);
@@ -1235,6 +1260,10 @@ app.post('/api/auth/session/continue', async (c) => {
       const permission = await c.env.DB.prepare('SELECT 1 FROM user_apps WHERE uuid = ? AND app_id = ? AND COALESCE(enabled, 1) = 1').bind(previousUser.uuid, appId).first();
       if (!permission) return c.json({ ok: false, error: 'No permission for this application' }, 403);
     }
+    const legacyDevice = await c.env.DB.prepare(`UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
+      WHERE session_id = ? AND uuid = ? AND revoked_at IS NULL AND unixepoch(expires_at) > unixepoch()
+      RETURNING session_id`).bind(legacy.payload.session_id, previousUser.uuid).first();
+    if (!legacyDevice) return c.json({ ok: false, error: 'Session expired' }, 401);
     const upgraded = await issueDurableSession(c, previousUser, buildTokenPayload(c, previousUser), appId || 'auth-center');
     if (appId) {
       const callback = new URL(redirect);
@@ -1265,7 +1294,7 @@ app.post('/api/auth/session/continue', async (c) => {
     }
   }
   await rotateRefreshSession(c, found);
-  const token = await generateJWT({ ...buildTokenPayload(c, user, found.row.id), session_kind: 'durable' }, c.env.JWT_SECRET, accessSeconds(c) / 86400);
+  const token = await signDurableSession(c, buildTokenPayload(c, user, found.row.id), user.uuid, found.row.id);
   setAccessCookie(c, token);
   await recordSessionApp(c, found.row.id, user.uuid, appId || 'auth-center');
   if (appId) {
@@ -1719,13 +1748,7 @@ app.post('/api/user/change-password', async (c) => {
   const passwordError = passwordProblem(String(newPassword));
   if (passwordError) return c.json({ error: passwordError }, 400);
 
-  const newSalt = generateSalt();
-  const newHash = await hashPassword(newPassword, newSalt);
-
-  await c.env.DB.prepare(
-    'UPDATE users SET password_hash = ?, password_salt = ?, password_plain = NULL, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?'
-  ).bind(newHash, newSalt, activeSession.user.uuid).run();
-  await c.env.DB.prepare('DELETE FROM user_credentials WHERE user_id = ?').bind(activeSession.user.uuid).run().catch(() => null);
+  await replacePassword(c.env.DB,activeSession.user.uuid,String(newPassword),c.env.PASSWORD_PEPPER || '',activeSession.payload.session_id);
 
   return c.json({ success: true });
 });
@@ -1886,28 +1909,20 @@ app.get('/api/verify', async (c) => {
   try {
     const payload = await verifyJWT(token, c.env.JWT_SECRET);
 
-    if (!await durableSessionActive(c, payload)) return c.json({ error: 'Session revoked or expired' }, 401);
-    if (payload.session_kind !== 'durable' && payload.identity_type !== 'test' && !payload.test_session && payload.session_id && payload.uuid !== 'admin') {
-      const prior: any = await c.env.DB.prepare('SELECT revoked_at, expires_at FROM user_sessions WHERE session_id = ?').bind(payload.session_id).first();
-      if (prior && (prior.revoked_at || Date.parse(prior.expires_at) <= Date.now())) return c.json({ error: 'Session revoked or expired' }, 401);
-    }
-
-    if (payload.uuid === 'admin') {
-      return c.json({ valid: true, user: payload });
-    }
-
-    if (payload.identity_type === 'test' || payload.test_session === true) {
+    if (payload.identity_type === 'test' && payload.test_session === true && payload.auth_provider === 'test_identity'
+        && payload.sub === payload.uuid && payload.sub !== 'admin' && payload.session_id && payload.target_subapp !== 'auth-center-preview') {
       const identityId = payload.sub || payload.uuid;
       const sessionId = payload.session_id;
       const [identity, session]: any[] = await Promise.all([
         c.env.DB.prepare('SELECT id, status, allowed_subapps, expires_at, disabled_at, deleted_at FROM test_identities WHERE id = ?').bind(identityId).first(),
-        c.env.DB.prepare('SELECT id, status, expires_at, revoked_at FROM test_sessions WHERE id = ? AND test_identity_id = ?').bind(sessionId, identityId).first(),
+        c.env.DB.prepare('SELECT id, status, expires_at, revoked_at, target_subapp, session_token_hash FROM test_sessions WHERE id = ? AND test_identity_id = ?').bind(sessionId, identityId).first(),
       ]);
-      if (!identity || identity.status !== 'active' || identity.disabled_at || identity.deleted_at || Date.parse(identity.expires_at) <= Date.now()) {
+      if (!identity || identity.status !== 'active' || identity.disabled_at || identity.deleted_at || !(Date.parse(identity.expires_at) > Date.now())) {
         await writeTestAudit(c, { testIdentityId: identityId, eventType: 'access_denied', targetSubapp: appId, success: false, detail: { reason: 'identity_inactive' } });
         return c.json({ error: 'Test identity is inactive' }, 403);
       }
-      if (!session || session.status !== 'active' || session.revoked_at || Date.parse(session.expires_at) <= Date.now()) {
+      if (!session || session.status !== 'active' || session.revoked_at || !(Date.parse(session.expires_at) > Date.now())
+          || session.target_subapp !== payload.target_subapp || session.session_token_hash !== await sha256Hex(token)) {
         await writeTestAudit(c, { testIdentityId: identityId, eventType: 'access_denied', targetSubapp: appId, success: false, detail: { reason: 'session_inactive' } });
         return c.json({ error: 'Test session expired' }, 403);
       }
@@ -1917,6 +1932,13 @@ app.get('/api/verify', async (c) => {
       }
       return c.json({ valid: true, user: payload, legacy_subapp_compat: true });
     }
+
+    if (!await durableSessionActive(c, payload)) return c.json({ error: 'Session revoked or expired' }, 401);
+    if (appId) {
+      const appRecord = await c.env.DB.prepare('SELECT app_version,status FROM apps WHERE app_id=?').bind(appId).first();
+      if (!appRecord || appRecord.status!=='active' || appRecord.app_version==='v2') return c.json({error:'Legacy app verification unavailable'},403);
+    }
+    if (payload.uuid === 'admin') return c.json({ valid: true, user: payload });
 
     // Check if user is active in DB (crucial for pause/continue)
     const user: any = await c.env.DB.prepare('SELECT status FROM users WHERE uuid = ?').bind(payload.uuid).first();
@@ -1948,7 +1970,7 @@ app.get('/api/quota/check', async (c) => {
 
   if (!uuid || !appId || !secret) return c.json({ error: 'Missing uuid, app_id or secret' }, 400);
 
-  const appRecord: any = await c.env.DB.prepare('SELECT secret_key, use_agent_limit FROM apps WHERE app_id = ?').bind(appId).first();
+  const appRecord: any = await c.env.DB.prepare("SELECT secret_key, use_agent_limit FROM apps WHERE app_id = ? AND app_version='legacy'").bind(appId).first();
   if (!appRecord || appRecord.secret_key !== secret) return c.json({ error: 'Unauthorized' }, 401);
 
   if (!appRecord.use_agent_limit) {
@@ -2023,7 +2045,7 @@ app.post('/api/quota/consume', async (c) => {
 
   if (!uuid || !app_id || !secret) return c.json({ error: 'Missing fields' }, 400);
 
-  const appRecord: any = await c.env.DB.prepare('SELECT secret_key, use_agent_limit FROM apps WHERE app_id = ?').bind(app_id).first();
+  const appRecord: any = await c.env.DB.prepare("SELECT secret_key, use_agent_limit FROM apps WHERE app_id = ? AND app_version='legacy'").bind(app_id).first();
   if (!appRecord || appRecord.secret_key !== secret) return c.json({ error: 'Unauthorized' }, 401);
 
   if (!appRecord.use_agent_limit) {
@@ -2477,29 +2499,8 @@ registerMfa(app, {
 // --- Admin Routes ---
 
 async function adminAuthGuard(c: any, next: any) {
-  const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.split(' ')[1];
-      const payload = await verifyJWT(token, c.env.JWT_SECRET);
-      if (payload.role === 'admin' && payload.identity_type !== 'test' && payload.test_session !== true && await durableSessionActive(c, payload)) {
-        return next();
-      }
-    } catch (e) { }
-  }
-
-  if (authHeader && authHeader.startsWith('Basic ')) {
-    try {
-      const decoded = atob(authHeader.substring(6));
-      const separatorIndex = decoded.indexOf(':');
-      const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : '';
-      const password = separatorIndex >= 0 ? decoded.slice(separatorIndex + 1) : '';
-      if (username === c.env.ADMIN_USERNAME && typeof password === 'string' && password.length > 0 && password === getAdminPassword(c)) {
-        return next();
-      }
-    } catch (e) { }
-  }
-
+  if (c.req.method==='GET' && ['/admin/passkey','/admin/security'].includes(new URL(c.req.url).pathname)) return next();
+  if (await authenticateAdministrator(c)) return next();
   return c.json({ error: 'Admin authentication required' }, 401);
 }
 
@@ -2507,6 +2508,7 @@ async function adminAuthGuard(c: any, next: any) {
 app.use('/admin/*', adminAuthGuard);
 app.use('/api/admin/*', adminAuthGuard);
 registerStorageAppAdmin(app,authenticateCookieSession);
+registerAppVersions(app);
 
 app.get('/admin/stats/external-registrations', async (c) => {
   const granularity = c.req.query('granularity') || 'day';
@@ -2920,7 +2922,7 @@ app.post('/api/test-auth/usage', async (c) => {
   const authHeader = c.req.header('Authorization');
   const secret = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
   if (!appId || !identityId || !secret) return c.json({ error: 'Missing fields' }, 400);
-  const appRecord: any = await c.env.DB.prepare('SELECT secret_key FROM apps WHERE app_id = ?').bind(appId).first();
+  const appRecord: any = await c.env.DB.prepare("SELECT secret_key FROM apps WHERE app_id = ? AND app_version='legacy'").bind(appId).first();
   if (!appRecord || appRecord.secret_key !== secret) return c.json({ error: 'Unauthorized' }, 401);
   await c.env.DB.prepare(`
     INSERT INTO test_api_usage_records (id, test_identity_id, session_id, subapp, api_path, method, amount, status_code, created_at, metadata)
@@ -2943,7 +2945,7 @@ app.post('/api/test-auth/usage', async (c) => {
 // Users CRUD
 app.get('/admin/users', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT user_id, id, uuid, username, name, email, email_verified, role, status, auth_provider, cookie_expiry_days, created_at, updated_at, last_login_at, github_id, birthday, avatar_data, avatar_key FROM users'
+    'SELECT user_id, id, uuid, username, name, email, email_verified, role, status, account_type, auth_provider, cookie_expiry_days, created_at, updated_at, last_login_at, github_id, birthday, avatar_data, avatar_key FROM users'
   ).all();
   return c.json((results || []).map((user: any) => toUserSummary(c, user)));
 });
@@ -2962,15 +2964,14 @@ app.post('/admin/users', async (c) => {
   const existingUser: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE lower(username) = lower(?)').bind(username).first();
   if (existingUser) return c.json({ error: 'Username already exists' }, 409);
   const uuid = crypto.randomUUID();
-  const salt = generateSalt();
-  const hash = await hashPassword(password, salt);
+  const {hash} = await createVersionedPasswordHash(password,c.env.PASSWORD_PEPPER || '');
   let avatarKey: string | null = null;
 
   try {
     avatarKey = await resolveAvatarKeyUpdate(c, uuid, avatarData, null);
     await c.env.DB.prepare(
-      "INSERT INTO users (id, uuid, username, name, role, status, auth_provider, email_verified, password_hash, password_salt, password_plain, cookie_expiry_days, birthday, avatar_data, avatar_key, updated_at) VALUES (?, ?, ?, ?, 'user', 'active', 'sso', 0, ?, ?, NULL, ?, ?, ?, ?, CURRENT_TIMESTAMP)"
-    ).bind(uuid, uuid, username, name, hash, salt, cookieExpiryDays, birthday, null, avatarKey).run();
+      "INSERT INTO users (id, uuid, username, name, role, status, auth_provider, email_verified, password_hash, password_salt, password_plain, cookie_expiry_days, birthday, avatar_data, avatar_key, updated_at, account_type) VALUES (?, ?, ?, ?, 'user', 'active', 'sso', 0, ?, '', NULL, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'beta')"
+    ).bind(uuid, uuid, username, name, hash, cookieExpiryDays, birthday, null, avatarKey).run();
     return c.json({ success: true, uuid });
   } catch (e: any) {
     await deleteAvatarIfPresent(c, avatarKey);
@@ -3010,14 +3011,7 @@ app.put('/admin/users/:uuid/password', async (c) => {
   const { password } = await c.req.json();
   const passwordError = passwordProblem(String(password || ''));
   if (passwordError) return c.json({ error: passwordError }, 400);
-  const salt = generateSalt();
-  const hash = await hashPassword(password, salt);
-  await c.env.DB.prepare(
-    'UPDATE users SET password_hash = ?, password_salt = ?, password_plain = NULL, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?'
-  ).bind(hash, salt, uuid).run();
-  await c.env.DB.prepare('DELETE FROM user_credentials WHERE user_id = ?').bind(uuid).run().catch(() => null);
-  await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL').bind(uuid).run().catch(() => null);
-  await c.env.DB.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE uuid = ? AND revoked_at IS NULL').bind(uuid).run().catch(() => null);
+  await replacePassword(c.env.DB,uuid,String(password),c.env.PASSWORD_PEPPER || '');
   return c.json({ success: true });
 });
 
@@ -3089,43 +3083,37 @@ app.post('/admin/users/:uuid/continue', async (c) => {
 
 // Apps CRUD
 app.get('/admin/apps', async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT * FROM apps').all();
-  return c.json(results);
+  const { results } = await c.env.DB.prepare(`SELECT app_id, app_name, short_name, app_group, status,
+    callback_url, allow_cn_callback, use_agent_limit, created_at, updated_at, ${appVersionColumns} FROM apps
+    UNION ALL SELECT c.app_id,json_extract(c.config_json,'$.app_name'),NULL,NULL,'pending',
+    json_extract(c.config_json,'$.callbacks[0]'),0,0,NULL,NULL,'v2',NULL,NULL,'pending' FROM app_version_commands c
+    WHERE c.action='register' AND c.state='pending' AND NOT EXISTS(SELECT 1 FROM apps a WHERE a.app_id=c.app_id)`).all();
+  return c.json(results,200,{'Cache-Control':'no-store'});
 });
 
-app.post('/admin/apps', async (c) => {
-  const { app_id, app_name, callback_url, secret_key, use_agent_limit, allow_cn_callback } = await c.req.json();
-  if (allow_cn_callback !== undefined && typeof allow_cn_callback !== 'boolean') return c.json({ error: 'Invalid .cn callback setting' }, 400);
-  const allowCn = allow_cn_callback === true ? 1 : 0;
-  if (allowCn && !alternateCnCallback(String(callback_url || ''))) return c.json({ error: 'The callback must be an Aryuki HTTPS .com URL without query or fragment to enable .cn' }, 400);
-  try {
-    const existingApp: any = await c.env.DB.prepare('SELECT app_id FROM apps WHERE app_id = ?').bind(app_id).first();
-    if (existingApp) return c.json({ error: 'App ID already exists' }, 409);
-    await c.env.DB.prepare(
-      'INSERT INTO apps (app_id, app_name, callback_url, secret_key, use_agent_limit, allow_cn_callback) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(app_id, app_name, callback_url, secret_key, use_agent_limit ? 1 : 0, allowCn).run();
-    return c.json({ success: true });
-  } catch (e: any) {
-    return c.json({ error: e.message }, 400);
-  }
-});
+app.post('/admin/apps', c => c.json({ code:'v2_registration_required' },409));
 
 app.put('/admin/apps/:app_id', async (c) => {
   const appId = c.req.param('app_id');
-  const { app_name, callback_url, secret_key, use_agent_limit, allow_cn_callback } = await c.req.json();
+  const { app_name, callback_url, use_agent_limit, allow_cn_callback } = await c.req.json();
   if (allow_cn_callback !== undefined && typeof allow_cn_callback !== 'boolean') return c.json({ error: 'Invalid .cn callback setting' }, 400);
-  const existing: any = await c.env.DB.prepare('SELECT allow_cn_callback FROM apps WHERE app_id = ?').bind(appId).first();
+  const existing: any = await c.env.DB.prepare('SELECT allow_cn_callback,app_version FROM apps WHERE app_id = ?').bind(appId).first();
   if (!existing) return c.json({ error: 'App not found' }, 404);
+  if (existing.app_version==='v2') return c.json({code:'v2_registry_required'},409);
   const allowCn = allow_cn_callback === undefined ? Number(existing.allow_cn_callback || 0) : allow_cn_callback ? 1 : 0;
   if (allowCn && !alternateCnCallback(String(callback_url || ''))) return c.json({ error: 'The callback must be an Aryuki HTTPS .com URL without query or fragment to enable .cn' }, 400);
   await c.env.DB.prepare(
-    'UPDATE apps SET app_name = ?, callback_url = ?, secret_key = ?, use_agent_limit = ?, allow_cn_callback = ? WHERE app_id = ?'
-  ).bind(app_name, callback_url, secret_key, use_agent_limit ? 1 : 0, allowCn, appId).run();
+    'UPDATE apps SET app_name = ?, callback_url = ?, use_agent_limit = ?, allow_cn_callback = ? WHERE app_id = ?'
+  ).bind(app_name, callback_url, use_agent_limit ? 1 : 0, allowCn, appId).run();
   return c.json({ success: true });
 });
 
 app.delete('/admin/apps/:app_id', async (c) => {
   const appId = c.req.param('app_id');
+  const record=await c.env.DB.prepare('SELECT app_version FROM apps WHERE app_id=?').bind(appId).first();
+  if (record?.app_version==='v2') return c.json({code:'v2_retirement_required'},409);
+  const pending=await c.env.DB.prepare("SELECT 1 FROM app_version_commands WHERE app_id=? AND state='pending'").bind(appId).first();
+  if (pending) return c.json({code:'operation_pending'},409);
   await c.env.DB.prepare('DELETE FROM user_apps WHERE app_id = ?').bind(appId).run().catch(() => null);
   await c.env.DB.prepare('DELETE FROM test_api_usage_records WHERE subapp = ?').bind(appId).run().catch(() => null);
   await c.env.DB.prepare('DELETE FROM apps WHERE app_id = ?').bind(appId).run();
@@ -3776,9 +3764,9 @@ app.get('*', async (c) => {
 
   if (isKnownPrivatePath(path)) {
     if (c.env.AUTH_V2_SIGNING_JWK && getCookie(c, '__Host-aryuki_authorize')
-        && (path.startsWith('/user/') || path === '/account/security')) {
-      const central = await authenticateCookieSession(c);
-      if (central?.payload.session_kind === 'durable' && central.user.status === 'active') {
+        && (path.startsWith('/user/') || path === '/account/security' || path==='/dash')) {
+      const central = await authenticateCookieSession(c,path==='/dash');
+      if (central?.payload.session_kind === 'durable' && (central.payload.sub==='admin' || central.user?.status==='active')) {
         const resume = await resumeV2Authorization(c);
         if (resume) return new Response(null, { status: 302, headers: {
           Location: resume, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
@@ -3806,8 +3794,9 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
     await drainSignupGifts(env);
-    await syncStorageAppRegistry(env);
     if (!await identityAvailable(env)) return;
+    await retryAppVersionCommands(env);
+    await syncStorageAppRegistry(env);
     await cleanupExpiredAvatarDeletes(env);
     await cleanupExpiredPendingRegistrations(env);
     await releaseExpiredRegisterInvites(env);

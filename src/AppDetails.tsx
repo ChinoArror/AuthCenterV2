@@ -6,10 +6,13 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsToolti
 import { adminRequest } from './adminSessionClient';
 import { CnCallbackSwitch } from './CnCallbackSwitch';
 import AppIntegrationCheck from './AppIntegrationCheck';
+import AppVersionForm from './AppVersionForm';
+import { useThemeMode } from './theme';
 
 export default function AppDetails() {
     const { appId } = useParams<{ appId: string }>();
     const navigate = useNavigate();
+    const { theme } = useThemeMode();
 
     const [appData, setAppData] = useState<any>(null);
     const [users, setUsers] = useState<any[]>([]);
@@ -103,7 +106,6 @@ export default function AppDetails() {
                 app_name: displayName,
                 callback_url: callbackUrl,
                 allow_cn_callback: allowCnCallback,
-                secret_key: appData.secret_key, // keep the same
                 use_agent_limit: useAgentLimit
             })
         });
@@ -152,22 +154,21 @@ export default function AppDetails() {
     }
 
     const useLimit = appData.use_agent_limit === 1;
+    const legacy = appData.app_version === 'legacy';
 
     // Add random colors for chart lines
     const colors = ['#8b5cf6', '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4'];
 
     return (
-        <div className="app-details-page min-h-screen bg-[#0B0F19] text-white p-4 md:p-8 lg:p-12 overflow-y-auto w-full relative">
-            <div className="absolute top-0 left-[-10%] w-[40%] h-[40%] bg-purple-600/20 rounded-full blur-[120px] pointer-events-none" />
-
+        <div data-theme={theme} className="dashboard-theme app-details-page min-h-screen bg-[var(--bg)] text-[var(--text-primary)] p-4 md:p-8 lg:p-12 overflow-y-auto w-full relative">
             <div className="max-w-6xl mx-auto relative z-10 space-y-8">
                 <button onClick={() => navigate('/dash')} className="flex items-center gap-2 text-purple-300 hover:text-white transition-colors">
                     <ArrowLeft className="w-5 h-5" /> Back to Dashboard
                 </button>
 
-                <header className="bg-white/5 p-6 rounded-3xl border border-white/10 backdrop-blur-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <header className="ui-card p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                        <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-blue-400">
+                        <h1 className="text-3xl font-semibold text-[var(--text-primary)]">
                             App Configuration
                         </h1>
                         <p className="text-purple-200/60 font-mono mt-1 flex items-center gap-2">
@@ -175,17 +176,17 @@ export default function AppDetails() {
                             {useAgentLimit && <span className="bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded text-xs">Agent Limit Enabled</span>}
                         </p>
                     </div>
-                    <motion.button
+                    {legacy && <motion.button
                         whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
                         onClick={handleSave}
                         className="flex items-center gap-2 px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl shadow-lg transition-all"
                     >
                         <Save className="w-5 h-5" /> Save Changes
-                    </motion.button>
+                    </motion.button>}
                 </header>
 
                 {/* Edit Form */}
-                <div className="bg-white/5 backdrop-blur-lg border border-white/10 p-6 xl:p-8 rounded-3xl">
+                {legacy && <div className="ui-card p-6 xl:p-8">
                     <h2 className="text-xl font-semibold mb-6 flex items-center gap-2"><Settings className="w-5 h-5 text-purple-400" /> App Details</h2>
                     <div className="grid md:grid-cols-2 gap-6">
                         <div>
@@ -209,13 +210,6 @@ export default function AppDetails() {
                         <div className="md:col-span-2">
                             <CnCallbackSwitch id="app-detail-cn-callback" checked={allowCnCallback} callbackUrl={callbackUrl} onChange={setAllowCnCallback} />
                         </div>
-                        <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-white/70 mb-2">Secret Key</label>
-                            <div className="w-full bg-black/50 border border-white/5 rounded-xl px-4 py-3 text-white/40 select-none">
-                                ••••••••••••••••••••••••••••••••
-                            </div>
-                            <p className="text-xs text-white/40 mt-2">Secret key is hidden for security reasons.</p>
-                        </div>
                         <div className="md:col-span-2 pt-2 border-t border-white/10 mt-2">
                             <label className="flex items-center gap-3 cursor-pointer group">
                                 <div className="relative flex items-center">
@@ -233,10 +227,15 @@ export default function AppDetails() {
                             </label>
                         </div>
                     </div>
-                </div>
+                </div>}
 
-                <AppIntegrationCheck key={appData.app_id} appId={appData.app_id}
-                    savedRevision={savedCheck.appId === appData.app_id ? savedCheck.revision : 0} />
+                <div id="app-version">
+                    <AppVersionForm key={appData.app_id + appData.app_version} existing={appData} onChanged={()=>void fetchData()} />
+                </div>
+                <div id="app-integration-check">
+                    <AppIntegrationCheck key={appData.app_id} appId={appData.app_id}
+                        savedRevision={savedCheck.appId === appData.app_id ? savedCheck.revision : 0} />
+                </div>
 
                 {useAgentLimit && (
                     <>

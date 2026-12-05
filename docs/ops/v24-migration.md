@@ -27,3 +27,8 @@ AuthCenterV2 从 accounts 的 4dc7ccafc66183f3661926e06a904fce297a29e9 建立本
 ### Test Access 机器凭证独立清册
 
 现有 secret digest 不含 JWT key，持有者可保持 secret 并重新兑换。旧可恢复机器密文以旧 JWT key 派生 AES key，换签发 key 后无法重建旧的管理员复制命令。迁移可保留 digest、范围与过期配置，但仅在获批的旧端受控任务重封装适用的机器凭证，或使用预告、分批的凭证轮换。Beta 本地账户凭证恢复不共用此路径。用新 JWT 拒绝旧会话，同时验证已知机器 secret 与新登录 URL；不因改签发 key 直接删除旧机器凭证或轮换仍在旧服务使用的值。
+
+
+## 逐 App 切换
+
+在台账登记 App ID、当前版本、SubApp 构建版本、精确回调、凭据引用和历史权益证据。运行轻量接入检查，从详情提交转换并记录原始操作 ID、预期版本、Billing 回执和 Auth 审计记录。Billing 尚未确认时应验证 Legacy 计量仍可用，修正原因后重试同一命令。成功后检查旧计量拒绝和 V2 权益校验。回滚兼容代码时继续保留 V2 身份、版本历史和 Billing 权威。

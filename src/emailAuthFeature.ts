@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateJWT, verifyJWT } from './auth';
-import { durableSessionActive, issueDurableSession } from './durableSession';
+import { authenticateAdministrator, durableSessionActive, issueDurableSession } from './durableSession';
 import { resolveAppCallback } from './appCallback';
 import { passwordProblem } from './passwordPolicy';
 import { openEmailJob, sealEmailJob } from './emailJobPayload';
@@ -786,48 +786,12 @@ async function requireAuth(c: Ctx) {
 }
 
 async function requireAdmin(c: Ctx) {
-  const active = await requireAuth(c);
-  if (active?.payload?.role === 'admin' || active?.user?.role === 'admin') return active;
-  const authHeader = c.req.header('Authorization') || '';
-  if (authHeader.startsWith('Bearer ')) {
-    try {
-      const payload = await verifyJWT(authHeader.substring(7), c.env.JWT_SECRET);
-      if (payload.role === 'admin' || payload.uuid === 'admin' || payload.sub === 'admin') {
-        return {
-          payload,
-          user: {
-            uuid: 'admin',
-            id: 'admin',
-            username: c.env.ADMIN_USERNAME || payload.username || 'admin',
-            name: payload.name || 'Admin',
-            email: c.env.ADMIN_EMAIL || payload.email || null,
-            email_verified: true,
-            role: 'admin',
-            status: 'active',
-          },
-        };
-      }
-    } catch {
-      return null;
-    }
-  }
-  if (authHeader.startsWith('Basic ')) {
-    try {
-      const decoded = atob(authHeader.substring(6));
-      const separator = decoded.indexOf(':');
-      const username = decoded.slice(0, separator);
-      const password = decoded.slice(separator + 1);
-      if (username === c.env.ADMIN_USERNAME && typeof password === 'string' && password.length > 0 && password === adminPassword(c)) {
-        return {
-          payload: { role: 'admin', username, sub: 'admin' },
-          user: { uuid: 'admin', id: 'admin', username, role: 'admin', status: 'active' },
-        };
-      }
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const payload = await authenticateAdministrator(c);
+  if (!payload) return null;
+  const user = payload.sub === 'admin'
+    ? { uuid:'admin', id:'admin', username:c.env.ADMIN_USERNAME || 'admin', role:'admin', status:'active' }
+    : await findUserByUuid(c, payload.sub);
+  return user ? { payload, user } : null;
 }
 
 async function redirectOrJson(c: Ctx, redirectUri: string | undefined, token: string, fallbackPath = '', appId?: string) {
@@ -1577,7 +1541,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
     const uuid = c.req.param('uuid');
-    const user: any = await findUserByUuid(c, uuid);
+    const user: any = await c.env.DB.prepare(`SELECT uuid, id, user_id, username, name, email, email_verified, role,
+      status, auth_provider, cookie_expiry_days, birthday, avatar_key, created_at, updated_at, last_login_at, account_type
+      FROM users WHERE uuid=? OR id=?`).bind(uuid,uuid).first();
     if (!user) return c.json({ error: 'User not found' }, 404);
     const userId = user.uuid || user.id;
     const [{ results: sessions }, { results: registerCodes }, { results: oauthBindings }] = await Promise.all([
@@ -1622,6 +1588,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
         FROM oauth_identities WHERE user_uuid = ? ORDER BY provider
       `).bind(userId).all(),
     ]);
+    c.header('Cache-Control','no-store');
     return c.json({ ok: true, user, sessions: sessions || [], register_codes: registerCodes || [], oauth_bindings: oauthBindings || [] });
   });
 

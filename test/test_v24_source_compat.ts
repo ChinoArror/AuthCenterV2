@@ -10,6 +10,8 @@ import { enqueueEmail } from '../src/emailAuthFeature';
 function fixture(releaseMode?: string) {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  db.exec("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'standard'");
+  db.exec(readFileSync(new URL('../migrations/0009_app_version.sql',import.meta.url),'utf8'));
   const binding = {
     prepare(sql: string) {
       let args: any[] = [];
@@ -85,6 +87,8 @@ test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota
     const auth = {authorization:'Bearer ' + callback.searchParams.get('token')};
     assert.equal((await fetch('/api/verify?app_id=demo', {headers:auth})).status,200);
     assert.equal((await fetch('/api/verify?app_id=other', {headers:auth})).status,403);
+    assert.equal((await fetch('/admin/auth/users', {headers:auth})).status,403);
+    assert.equal((await fetch('/admin/apps', {headers:auth})).status,401);
     assert.equal((await fetch(reply.login_url)).status,400);
     const quota = async () => {
       const response = await fetch('/api/quota/check?uuid=' + id + '&app_id=demo', {headers:{authorization:'Bearer fixture-app-key'}});
@@ -134,7 +138,7 @@ test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota
 test('synthetic legacy PBKDF2 needs the historical pepper and never changes the password hash on read', async () => {
   const {db, post} = fixture();
   try {
-    const salt = 'fixture-salt';
+    const salt = 'dce099280ed2472dbc2825dd78d81db9';
     const password = 'Fixture-only-strong-password';
     const good = pbkdf2Sync(password + ':fixture-old-pepper', salt, 100000, 32, 'sha256').toString('hex');
     for (const [uuid, name, hash] of [['correct','fixture-match',good],['wrong','fixture-mismatch', '0'.repeat(64)]]) {
@@ -199,6 +203,34 @@ test('legacy admin user routes neither return an old plaintext value nor record 
     assert.equal(raw().password_plain === null,true);
   } finally {db.close();}
 });
+test('password-binding and revoked administrator sessions are rejected outside their purpose', async () => {
+  const {db,fetch,post} = fixture();
+  try {
+    const password = 'fixture-admin-only';
+    const loggedIn=await post('/login',{username:'fixture-admin',password});
+    assert.equal(loggedIn.status,200);
+    const {token}=await loggedIn.json() as {token:string};
+    const auth={authorization:'Bearer '+token};
+    const cookie=loggedIn.headers.getSetCookie().find(value=>value.startsWith('sso_session='))!.split(';')[0];
+    assert.equal((await fetch('/admin/apps',{headers:auth})).status,200);
+    const bind=await post('/admin/bind-token',{},auth);
+    assert.equal(bind.status,200);
+    const {bind_token}=await bind.json() as {bind_token:string};
+    assert.equal((await fetch('/api/verify',{headers:{authorization:'Bearer '+bind_token}})).status,401);
+    assert.equal((await fetch('/api/session',{headers:{cookie:'sso_session='+bind_token}})).status,401);
+    const logoutConfirmation = await fetch('/logout?redirect=%2Flogin',{headers:{cookie}});
+    assert.equal(logoutConfirmation.status,200);
+    assert.match(await logoutConfirmation.text(), /method="post"/);
+    assert.equal((await fetch('/admin/apps',{headers:auth})).status,200);
+    assert.equal((await post('/api/logout',{}, {cookie,origin:'https://foreign.example.invalid'})).status,403);
+    assert.equal((await post('/api/logout',{}, {cookie,origin:'https://auth.example.invalid'})).status,200);
+    assert.equal((await fetch('/admin/apps',{headers:auth})).status,401);
+    assert.equal((await fetch('/admin/auth/users',{headers:auth})).status,403);
+    const cors=await fetch('/api/session',{headers:{origin:'https://foreign.example.invalid'}});
+    assert.equal(cors.headers.get('access-control-allow-origin'),null);
+  } finally {db.close();}
+});
+
 test('bootstrap gives visitors a public entry while sign-in stays closed', async () => {
   const {db, fetch} = fixture('bootstrap');
   try {

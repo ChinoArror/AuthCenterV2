@@ -5,6 +5,7 @@ import { base64url, calculateJwkThumbprint, CompactEncrypt, compactDecrypt, impo
 import { verifyJWT } from '../auth';
 import { durableSessionActive, findRefreshSession } from '../durableSession';
 import { readStorageApp } from './storageApp';
+import { appCommercialAccess } from './appVersions';
 
 const root = '/v2/auth';
 const intentCookie = '__Host-aryuki_authorize';
@@ -25,18 +26,22 @@ const digest = async (value: string) => base64url.encode(await sha(value));
 
 type Client = { app_id: string; access_mode: 'system' | 'legacy' };
 type SessionGrant = { access_token: string; refresh_token: string; token_type: 'Bearer'; expires_in: number };
-type Device = { device_id: string; user_id: string; device_expires: number };
+type Device = { device_id: string; user_id: string; device_expires: number; device_kind:'user'|'admin' };
 type Grant = Device & { id: string; app_id: string; redirect_uri: string; expires_at: number; refresh_hash: string };
 
 const activeDeviceJoins = `
-  JOIN users u ON u.uuid = s.user_id AND u.status = 'active'
-  JOIN user_sessions d ON d.session_id = s.id AND d.uuid = s.user_id AND d.revoked_at IS NULL
+  LEFT JOIN users u ON u.uuid = s.user_id AND s.device_kind='user'
+  LEFT JOIN user_sessions d ON d.session_id = s.id AND d.uuid = s.user_id AND d.revoked_at IS NULL AND s.device_kind='user'
   JOIN apps a ON a.app_id = v.app_id AND a.status = 'active'
   LEFT JOIN user_apps p ON p.uuid = u.uuid AND p.app_id = a.app_id
 `;
 const activeDeviceChecks = `v.enabled = 1 AND s.revoked_at IS NULL
-  AND unixepoch(s.expires_at) > unixepoch() AND unixepoch(d.expires_at) > unixepoch()
-  AND (v.access_mode = 'system' OR p.enabled = 1)`;
+  AND unixepoch(s.expires_at) > unixepoch()
+  AND ((s.device_kind='admin' AND v.app_id='billing' AND v.access_mode='system')
+    OR (s.device_kind='user' AND u.status='active' AND unixepoch(d.expires_at)>unixepoch()
+      AND (v.access_mode = 'system' OR a.app_version='v2' OR p.enabled = 1)))`;
+const deviceExpiry = `CASE WHEN s.device_kind='admin' THEN unixepoch(s.expires_at)
+  ELSE MIN(unixepoch(s.expires_at), unixepoch(d.expires_at)) END`;
 
 function bearer(value?: string) {
   return /^Bearer ([A-Za-z0-9._~-]{1,4096})$/.exec(value || '')?.[1];
@@ -78,7 +83,7 @@ async function issue(c: Context, grant: Grant, refresh: string): Promise<Session
   const key = await keys(conf);
   const now = nowSeconds();
   const exp = Math.min(now + accessTtl, grant.expires_at, grant.device_expires);
-  const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session' })
+  const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session', identity_type:grant.device_kind })
     .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: key.jwk.kid })
     .setIssuer(conf.issuer).setAudience(grant.app_id).setSubject(grant.user_id).setIssuedAt(now).setExpirationTime(exp)
     .sign(key.privateKey);
@@ -89,13 +94,13 @@ async function centralSession(c: Context) {
   const token = getCookie(c, 'sso_session');
   if (token && c.env.JWT_SECRET) {
     const claims = await verifyJWT(token, c.env.JWT_SECRET).catch(() => null);
-    if (claims?.session_kind === 'durable' && claims.sub !== 'admin' && claims.identity_type !== 'test'
+    if (claims?.session_kind === 'durable' && claims.identity_type !== 'test'
         && claims.session_id && claims.sub && await durableSessionActive(c, claims)) {
-      return { deviceId: String(claims.session_id), userId: String(claims.sub) };
+      return { deviceId: String(claims.session_id), userId: String(claims.sub), kind:claims.sub==='admin'?'admin':'user' };
     }
   }
   const refresh = await findRefreshSession(c);
-  return refresh && !refresh.admin ? { deviceId: refresh.row.id, userId: refresh.row.user_id } : null;
+  return refresh ? { deviceId:refresh.row.id, userId:refresh.admin?'admin':refresh.row.user_id, kind:refresh.admin?'admin':'user' } : null;
 }
 
 function approvedCallback(uri: string) {
@@ -134,14 +139,16 @@ async function authorize(c: Context) {
     setCookie(c, intentCookie, nonce, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 300 });
     return c.redirect('/login');
   }
+  if (!await appCommercialAccess(c.env,client_id,session.userId)) return error(c,'access_denied',403);
+  if (session.kind==='admin' && client_id!=='billing') return error(c,'access_denied',403);
   const code = randomToken();
   const now = nowSeconds();
   const result = await c.env.DB.prepare(`
-    INSERT INTO auth_v2_codes (code_hash, app_id, device_id, redirect_uri, challenge, created_at, expires_at)
-    SELECT ?, v.app_id, s.id, ?, ?, ?, ? FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = ?
+    INSERT INTO auth_v2_codes (code_hash, app_id, device_id, redirect_uri, challenge, created_at, expires_at,device_kind)
+    SELECT ?, v.app_id, s.id, ?, ?, ?, ?,s.device_kind FROM auth_v2_central_devices s JOIN auth_v2_clients v ON v.app_id = ?
     ${activeDeviceJoins}
-    WHERE s.id = ? AND s.user_id = ? AND ${activeDeviceChecks}
-  `).bind(await digest(code), redirect_uri, code_challenge, now, now + codeTtl, client_id, session.deviceId, session.userId).run();
+    WHERE s.id = ? AND s.user_id = ? AND s.device_kind=? AND ${activeDeviceChecks}
+  `).bind(await digest(code), redirect_uri, code_challenge, now, now + codeTtl, client_id, session.deviceId, session.userId,session.kind).run();
   if (!result.meta.changes) return error(c, 'access_denied', 403);
   await resumeV2Authorization(c);
   const next = new URL(redirect_uri);
@@ -171,8 +178,9 @@ async function authenticateClient(c: Context, id: unknown): Promise<Client | nul
 
 function activeGrant(c: Context, appId: string, id: string): Promise<Grant | null> {
   return c.env.DB.prepare(`
-    SELECT g.*, s.user_id, MIN(unixepoch(s.expires_at), unixepoch(d.expires_at)) AS device_expires
-    FROM auth_v2_grants g JOIN auth_sessions s ON s.id = g.device_id JOIN auth_v2_clients v ON v.app_id = g.app_id
+    SELECT g.*, s.user_id, ${deviceExpiry} AS device_expires
+    FROM auth_v2_grants g JOIN auth_v2_central_devices s ON s.id=g.device_id AND s.device_kind=g.device_kind
+    JOIN auth_v2_clients v ON v.app_id = g.app_id
     ${activeDeviceJoins}
     WHERE g.id = ? AND g.app_id = ? AND g.revoked_at IS NULL AND g.expires_at > unixepoch() AND ${activeDeviceChecks}
       AND EXISTS (SELECT 1 FROM auth_v2_callbacks WHERE app_id = g.app_id AND redirect_uri = g.redirect_uri)
@@ -190,26 +198,27 @@ async function exchange(c: Context, client: Client, body: Record<string, unknown
   const codeHash = await digest(code);
   const challenge = await digest(code_verifier);
   const row = await c.env.DB.prepare(`
-    SELECT s.id AS device_id, s.user_id, MIN(unixepoch(s.expires_at), unixepoch(d.expires_at)) AS device_expires
-    FROM auth_v2_codes k JOIN auth_sessions s ON s.id = k.device_id JOIN auth_v2_clients v ON v.app_id = k.app_id
+    SELECT s.id AS device_id, s.user_id, s.device_kind, ${deviceExpiry} AS device_expires
+    FROM auth_v2_codes k JOIN auth_v2_central_devices s ON s.id=k.device_id AND s.device_kind=k.device_kind
+    JOIN auth_v2_clients v ON v.app_id = k.app_id
     JOIN auth_v2_callbacks cb ON cb.app_id = k.app_id AND cb.redirect_uri = k.redirect_uri
     ${activeDeviceJoins}
     WHERE k.code_hash = ? AND k.app_id = ? AND k.redirect_uri = ? AND k.challenge = ?
       AND k.expires_at > unixepoch() AND k.consumed_by IS NULL AND ${activeDeviceChecks}
   `).bind(codeHash, client.app_id, redirect_uri, challenge).first() as Device | null;
-  if (!row) return error(c, 'invalid_grant');
+  if (!row || !await appCommercialAccess(c.env,client.app_id,row.user_id)) return error(c, 'invalid_grant');
   const now = nowSeconds();
   const grant = { ...row, app_id: client.app_id, id, redirect_uri, expires_at: row.device_expires, refresh_hash: await digest(refresh) };
   const tokens = await issue(c, grant, refresh);
   const [claim] = await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE auth_v2_codes SET consumed_by = ? WHERE code_hash = ? AND app_id = ?
       AND redirect_uri = ? AND challenge = ? AND expires_at > unixepoch() AND consumed_by IS NULL
-      AND EXISTS (SELECT 1 FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = auth_v2_codes.app_id
+      AND EXISTS (SELECT 1 FROM auth_v2_central_devices s JOIN auth_v2_clients v ON v.app_id = auth_v2_codes.app_id
         JOIN auth_v2_callbacks cb ON cb.app_id = v.app_id AND cb.redirect_uri = auth_v2_codes.redirect_uri
-        ${activeDeviceJoins} WHERE s.id = auth_v2_codes.device_id AND ${activeDeviceChecks})`)
+        ${activeDeviceJoins} WHERE s.id = auth_v2_codes.device_id AND s.device_kind=auth_v2_codes.device_kind AND ${activeDeviceChecks})`)
       .bind(id, codeHash, client.app_id, redirect_uri, challenge),
-    c.env.DB.prepare(`INSERT INTO auth_v2_grants (id, app_id, device_id, redirect_uri, refresh_hash, created_at, expires_at)
-      SELECT consumed_by, app_id, device_id, redirect_uri, ?, ?, ? FROM auth_v2_codes WHERE code_hash = ? AND consumed_by = ?`)
+    c.env.DB.prepare(`INSERT INTO auth_v2_grants (id, app_id, device_id, redirect_uri, refresh_hash, created_at, expires_at,device_kind)
+      SELECT consumed_by, app_id, device_id, redirect_uri, ?, ?, ?,device_kind FROM auth_v2_codes WHERE code_hash = ? AND consumed_by = ?`)
       .bind(grant.refresh_hash, now, grant.expires_at, codeHash, id),
   ]);
   return claim.meta.changes ? c.json(tokens, 200, headers) : error(c, 'invalid_grant');
@@ -240,7 +249,7 @@ async function rotate(c: Context, client: Client, body: Record<string, unknown>)
       || typeof refresh_request_id !== 'string' || !validRequestId.test(refresh_request_id)) return error(c, 'invalid_grant');
   const [id] = refresh_token.split('.');
   const item = await activeGrant(c, client.app_id, id);
-  if (!item) return error(c, 'invalid_grant');
+  if (!item || !await appCommercialAccess(c.env,client.app_id,item.user_id)) return error(c, 'invalid_grant');
   const oldHash = await digest(refresh_token);
   if (oldHash !== item.refresh_hash) return recoverRotation(c, item, oldHash, refresh_request_id);
   const now = nowSeconds();
@@ -253,9 +262,9 @@ async function rotate(c: Context, client: Client, body: Record<string, unknown>)
     c.env.DB.prepare(`UPDATE auth_v2_grants SET refresh_hash = ?, rotation_id = ?
       WHERE id = ? AND app_id = ? AND refresh_hash = ? AND revoked_at IS NULL AND expires_at > unixepoch()
         AND NOT EXISTS (SELECT 1 FROM auth_v2_refresh_uses WHERE grant_id = ? AND request_id = ?)
-        AND EXISTS (SELECT 1 FROM auth_sessions s JOIN auth_v2_clients v ON v.app_id = auth_v2_grants.app_id
+        AND EXISTS (SELECT 1 FROM auth_v2_central_devices s JOIN auth_v2_clients v ON v.app_id = auth_v2_grants.app_id
           JOIN auth_v2_callbacks cb ON cb.app_id = v.app_id AND cb.redirect_uri = auth_v2_grants.redirect_uri
-          ${activeDeviceJoins} WHERE s.id = auth_v2_grants.device_id AND ${activeDeviceChecks})`)
+          ${activeDeviceJoins} WHERE s.id = auth_v2_grants.device_id AND s.device_kind=auth_v2_grants.device_kind AND ${activeDeviceChecks})`)
       .bind(await digest(token), rotation, id, client.app_id, oldHash, id, refresh_request_id),
     c.env.DB.prepare(`INSERT INTO auth_v2_refresh_uses (grant_id, old_hash, request_id, response_ciphertext, response_expires_at)
       SELECT id, ?, ?, ?, ? FROM auth_v2_grants WHERE id = ? AND rotation_id = ?`)
@@ -274,7 +283,9 @@ async function authenticatedGrant(c: Context, clientId: string) {
   if (!result || result.protectedHeader.kid !== key.jwk.kid || result.payload.client_id !== clientId
       || result.payload.scope !== 'app:session' || typeof result.payload.sid !== 'string') return null;
   const grant = await activeGrant(c, clientId, result.payload.sid);
-  return grant?.user_id === result.payload.sub ? grant : null;
+  const kind=result.payload.identity_type || 'user';
+  return grant?.user_id === result.payload.sub && grant.device_kind===kind
+      && await appCommercialAccess(c.env,clientId,grant.user_id) ? grant : null;
 }
 
 export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
@@ -313,7 +324,8 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       const grant = await authenticatedGrant(c, client.app_id);
       if (!grant) return error(c, 'invalid_token', 401);
       if (operation === 'introspect') {
-        if (body.required_scope === undefined) return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id },200,headers);
+        if (body.required_scope === undefined) return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id,
+          ...(grant.device_kind==='admin' ? {identity_type:'admin'} : {}) },200,headers);
         if (body.required_scope !== 'storage:meter') return error(c,'insufficient_scope',403);
         const storage = await readStorageApp(c,client.app_id);
         return storage ? c.json({ active:true, sub:grant.user_id,client_id:grant.app_id,sid:grant.id,storage },200,headers)

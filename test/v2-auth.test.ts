@@ -16,7 +16,7 @@ const hash = async (v: string) => Buffer.from(await crypto.subtle.digest('SHA-25
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql']) {
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   const { privateKey } = await generateKeyPair('ES256', { extractable: true });
@@ -119,12 +119,20 @@ test('refresh retries are idempotent and central revocation invalidates app acce
   } finally { f.sqlite.close(); }
 });
 
-test('legacy logout permits a relative page or registered callback and rejects arbitrary targets', async () => {
+test('legacy logout confirms on GET and redirects on same-origin POST to an allowed target', async () => {
   const f = await fixture();
   try {
     const logout = (target: string) => f.call('/logout?' + new URLSearchParams({ redirect: target }));
-    assert.equal((await logout('/login')).headers.get('location'), '/login');
-    assert.equal((await logout(callback + '?signed_out=1')).headers.get('location'), callback + '?signed_out=1');
+    for (const target of ['/login', callback + '?signed_out=1']) {
+      const confirmation = await logout(target);
+      assert.equal(confirmation.status, 200);
+      assert.match(await confirmation.text(), /method="post"/);
+      const result = await f.call('/api/logout?' + new URLSearchParams({ redirect: target }), {
+        method: 'POST', headers: { origin: issuer },
+      });
+      assert.equal(result.status, 303);
+      assert.equal(result.headers.get('location'), target);
+    }
     for (const path of ['//foreign.example.invalid/', '/\\foreign.example.invalid/', 'https://foreign.example.invalid/']) {
       assert.equal((await logout(path)).status, 400);
     }

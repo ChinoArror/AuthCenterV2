@@ -9,6 +9,7 @@ import ChangePassword from './ChangePassword';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
 import AppDetails from './AppDetails';
+import AppVersionForm from './AppVersionForm';
 import AdminPasskeyManage from './AdminPasskeyManage';
 import UserPasskeyManage from './UserPasskeyManage';
 import { startAuthentication } from '@simplewebauthn/browser';
@@ -22,7 +23,6 @@ import PermissionMatrix from './PermissionMatrix';
 import DatePicker from './DatePicker';
 import { TestAccess, TestIdentityDevPage } from './TestAccess';
 import { DocsLanguageRedirect, SubappDocsPage, UserDocsPage } from './DocsPages';
-import { CnCallbackSwitch } from './CnCallbackSwitch';
 import { TestIdentityPreview } from './TestIdentityPreview';
 import LegalFooter from './LegalFooter';
 import PrivacyPolicy from './PrivacyPolicy';
@@ -323,8 +323,7 @@ function Dashboard() {
   const [activeTab, setActiveTab] = useState('users');
   const [users, setUsers] = useState<any[]>([]);
   const [apps, setApps] = useState<any[]>([]);
-  const [newAppCallbackUrl, setNewAppCallbackUrl] = useState('');
-  const [newAppAllowCn, setNewAppAllowCn] = useState(false);
+  const [appVersionFilter,setAppVersionFilter]=useState("all");
   const [permissions, setPermissions] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -659,30 +658,6 @@ function Dashboard() {
   };
 
   /* ----- Apps API Actions ----- */
-  const createApp = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const fd = new FormData(form);
-    const body: any = Object.fromEntries(fd.entries());
-    body.use_agent_limit = body.use_agent_limit === 'on' ? true : false;
-    body.allow_cn_callback = newAppAllowCn;
-
-    try {
-      const res = await authFetch('/admin/apps', {
-        method: 'POST',
-        body: JSON.stringify(body)
-      });
-      if (res.ok) {
-        fetchApps(); form.reset(); setNewAppCallbackUrl(''); setNewAppAllowCn(false);
-      } else {
-        const errorData = await res.json().catch(() => ({}));
-        alert(`Failed to register app: ${errorData.error || res.statusText}`);
-      }
-    } catch (err: any) {
-      alert(`Network error: ${err.message}`);
-    }
-  };
-
   const deleteApp = async (appId: string) => {
     if (!confirm('Are you sure?')) return;
     const res = await authFetch(`/admin/apps/${appId}`, { method: 'DELETE' });
@@ -994,6 +969,7 @@ function Dashboard() {
                               <span className={`px-3 py-1 text-xs rounded-full font-medium ${u.status === 'active' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'}`}>
                                 {u.status.toUpperCase()}
                               </span>
+                              <span className="text-xs text-[var(--text-secondary)]">{u.account_type === 'beta' ? 'Beta User' : 'User'}</span>
                             </div>
                             <div className="mt-3 flex max-w-full flex-col gap-2 sm:flex-row sm:items-center">
 
@@ -1044,32 +1020,16 @@ function Dashboard() {
 
                 <div className="grid lg:grid-cols-3 gap-8">
                   <div className="lg:col-span-1">
-                    <div className="bg-white/5 backdrop-blur-lg border border-white/10 p-6 rounded-3xl shadow-xl hover:shadow-emerald-500/10 transition-shadow">
-                      <h3 className="text-xl font-semibold mb-6 flex items-center gap-2">
-                        <Settings className="text-emerald-400 w-5 h-5" /> Register App
-                      </h3>
-                      <form onSubmit={createApp} className="space-y-4">
-                        <input name="app_id" placeholder="App ID (e.g. game-client)" required className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-emerald-500 outline-none transition-all placeholder-white/30" />
-                        <input name="app_name" placeholder="Display Name" required className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-emerald-500 outline-none transition-all placeholder-white/30" />
-                        <input name="callback_url" placeholder="Callback URL (Optional)" value={newAppCallbackUrl} onChange={(event) => setNewAppCallbackUrl(event.target.value)} className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-emerald-500 outline-none transition-all placeholder-white/30" />
-                        <CnCallbackSwitch id="new-app-cn-callback" checked={newAppAllowCn} callbackUrl={newAppCallbackUrl} onChange={setNewAppAllowCn} />
-                        <input name="secret_key" placeholder="App Secret Key" required className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-emerald-500 outline-none transition-all placeholder-white/30" />
-
-                        <label className="flex items-center gap-3 bg-black/30 border border-white/5 p-3 rounded-xl cursor-pointer hover:bg-black/50 transition-colors">
-                          <input type="checkbox" name="use_agent_limit" className="w-5 h-5 accent-emerald-500 rounded focus:ring-emerald-500 focus:ring-2 bg-black/50 border-white/10" />
-                          <span className="text-sm font-medium text-emerald-300">是否使用agent 用量限制</span>
-                        </label>
-
-                        <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-3 rounded-xl shadow-lg transition-colors mt-2">
-                          Register Application
-                        </motion.button>
-                      </form>
-                    </div>
+                    <AppVersionForm onChanged={()=>void fetchApps()} />
                   </div>
 
                   <div className="lg:col-span-2 grid gap-4 grid-cols-1 md:grid-cols-2">
+                    <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
+                      <p>{apps.filter(a=>a.app_version==="legacy").length} Legacy · {apps.filter(a=>a.app_version==="v2" && a.status!=="pending").length} V2</p>
+                      <label>Version <select className="ui-input" value={appVersionFilter} onChange={event=>setAppVersionFilter(event.target.value)}><option value="all">All</option><option value="legacy">Legacy</option><option value="v2">V2</option></select></label>
+                    </div>
                     {loading ? <div className="text-center py-10 text-white/50 col-span-2 animate-pulse">Loading apps...</div> :
-                      apps.map((a: any) => (
+                      apps.filter(a=>appVersionFilter==="all" || a.app_version===appVersionFilter).map((a: any) => (
                         <motion.div
                           key={a.app_id}
                           initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
@@ -1084,13 +1044,6 @@ function Dashboard() {
                                   </div>
                                 );
                               })()}
-                              <motion.button
-                                whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}
-                                onClick={(e) => { e.preventDefault(); deleteApp(a.app_id); }}
-                                className="p-2 bg-red-500/10 text-red-500 hover:bg-red-500/20 rounded-lg opacity-0 group-hover:opacity-100 transition-all pointer-events-auto"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </motion.button>
                             </div>
                             <h4 className="font-bold text-xl mb-1 text-white flex items-center gap-2">
                               {a.app_name}
@@ -1100,8 +1053,19 @@ function Dashboard() {
                               </span>
                             </h4>
                             <p className="text-xs font-mono text-emerald-300/70 mb-4">{a.app_id}</p>
+                            <p className="mb-2 text-sm">{a.status==="pending"?"V2 registration pending":a.app_version==="v2"?"V2":"Legacy"}{a.billing_sync==="pending" && a.status!=="pending" ? " · Billing sync pending":""}</p>
                             {a.callback_url && <p className="text-sm text-white/50 bg-black/20 p-2 rounded-lg truncate" title={a.callback_url}>{a.callback_url}</p>}
                           </Link>
+                          {a.app_version === "legacy" && <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <Link className="ui-button-secondary inline-flex" to={`/app/${encodeURIComponent(a.app_id)}#app-version`}>Convert to V2</Link>
+                            <button type="button" className="ui-icon-button text-[var(--danger)]"
+                              aria-label={`Delete ${a.app_name}`}
+                              onClick={() => {
+                                if (window.confirm(`Delete ${a.app_name} from the Legacy App registry?`)) void deleteApp(a.app_id);
+                              }}>
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>}
                         </motion.div>
                       ))
                     }

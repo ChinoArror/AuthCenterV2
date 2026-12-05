@@ -6,6 +6,7 @@ import { generateJWT, generateSalt, hashPassword, verifyJWT } from '../src/auth'
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+sqlite.exec(readFileSync(new URL('../migrations/0009_app_version.sql', import.meta.url), 'utf8'));
 const db = {
   prepare(sql: string) {
     let args: any[] = [];
@@ -118,4 +119,8 @@ const upgraded = await worker.fetch(new Request('https://accounts.aryuki.com/api
 }), env);
 assert.equal(upgraded.status, 200, 'legacy unexpired SSO cookie should upgrade without another login');
 assert.ok(upgraded.headers.getSetCookie().some((value) => value.startsWith('auth_refresh=')));
+const secondUpgrade = await worker.fetch(new Request('https://accounts.aryuki.com/api/auth/session/continue', {
+  method:'POST',headers:{cookie:`sso_session=${oldJwt}`,'Content-Type':'application/json'},body:'{}',
+}),env);
+assert.equal(secondUpgrade.status,401,'an upgraded legacy device cannot issue a second durable session');
 console.log('Session renewal test passed');

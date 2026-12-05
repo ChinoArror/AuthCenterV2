@@ -37,7 +37,6 @@ type UserRecord = {
   role?: string;
   status?: string;
   auth_provider?: string;
-  password_plain?: string | null;
   cookie_expiry_days?: number;
   created_at?: string;
   updated_at?: string;
@@ -182,7 +181,6 @@ export default function UserProfile({ usernameOverride }: { usernameOverride?: s
   const [avatarPreview, setAvatarPreview] = React.useState('');
   const [newPassword, setNewPassword] = React.useState('');
   const [showPasswordInput, setShowPasswordInput] = React.useState(false);
-  const [showPlainPassword, setShowPlainPassword] = React.useState(false);
   const [isLogged, setIsLogged] = React.useState(true);
   const [unlinkProvider, setUnlinkProvider] = React.useState<'github' | 'google' | null>(null);
 
@@ -467,17 +465,6 @@ export default function UserProfile({ usernameOverride }: { usernameOverride?: s
               </div>
             </section>
 
-            <section className="ui-card p-5">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-semibold">Password</h2>
-                <button type="button" className="ui-icon-button" onClick={() => setShowPlainPassword((value) => !value)} aria-label="Toggle password">
-                  {showPlainPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              <div className="mt-4 break-all rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3 font-mono text-sm">
-                {showPlainPassword ? user.password_plain || 'Not recorded' : '••••••••••••'}
-              </div>
-            </section>
           </div>
 
           <div className="space-y-5">

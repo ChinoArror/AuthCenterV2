@@ -1,6 +1,16 @@
 # SDK 发布与 SubApp 接入
 
+## App 版本与迁移
+
+新 App 在「Applications → Register a V2 App」注册。填写精确 HTTPS 回调、商业类型、资源计量、自定义商品需求和适用的 Billing 存储策略。通过 Worker Secrets 保管独立服务凭据。V2 接入使用授权码、PKCE S256、app:session，以及在启用存储时使用 storage:meter。
+
+历史 App 保持 Legacy。先升级 SubApp 的 SDK、回调、服务端续签和 Billing 接入，运行 App Integration Check，再选择 **Convert to V2** 并核对影响。诊断检查不影响部署。Pending 表示 Billing 尚未确认，旧授权和计量仍然生效。修正依赖后用 **Retry Billing sync** 重试原操作。Applied 后无法恢复 Legacy 身份，仍可编辑配置或回滚兼容的 SubApp 代码。
+
+原 App ID、用户 UUID、历史权限记录与已验证的永久权益保留。历史启用记录不能作为付款凭证。切换后由 Billing 决定商业授权和用量。逐个验证普通用户、历史买断用户、会话撤销和后台续签后，再移除旧接入。
+
 ## 已发布的软件包
+
+本轮本地候选 0.1.0-alpha.2 的 Auth SDK 只声明 app 范围撤销，并提供服务身份、scope 和 App 访问检查。Billing 的 Checkout 与 Portal 迁到同源浏览器客户端 BillingBrowserClient，SubApp 服务端采用 attachment 方法。以下 alpha.1 接口说明应结合已知限制使用。
 
 七个包均为 **0.1.0-alpha.1**，发布到 GitHub Packages 的 `aryuki-dev` 组织，安装需要该包的读取权限。Registry 使用 `https://npm.pkg.github.com`，发布标签为 `alpha`。Alpha 版本以精确版本安装。
 

@@ -1,5 +1,13 @@
 # SDK packages and SubApp integration
 
+## App versions and conversion
+
+Register new Apps with **Register a V2 App**. Configure exact HTTPS callbacks, the commercial model, resource meters, custom product requirements and the Billing policy for storage. Keep the App-specific credential in Worker Secrets. Use Authorization Code with PKCE S256 and the app:session scope. Storage metering also requires verified service identity and the storage:meter scope.
+
+Existing Apps remain Legacy until an administrator converts them. Adapt the SubApp SDK, callbacks, server-side refresh and Billing integration before opening **Convert to V2**. Review the advisory App Integration Check and the conversion preview. While Billing confirmation is pending, Legacy access and counters remain authoritative. Repair the dependency and retry the original command. After confirmation, the App remains V2. Configuration updates and V2-compatible code rollback remain available.
+
+App IDs, user UUIDs, historical permissions and verified permanent entitlements survive conversion. A historical permission alone does not establish a paid entitlement. Billing authorizes V2 commercial access and meters usage. Verify ordinary sign-in, grandfathered access, session revocation and background renewal during each App cutover.
+
 The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin the published alpha version `0.1.0-alpha.1` while integrating.
 
 | Package | Use | Aryuki dependencies |
@@ -13,6 +21,8 @@ The seven packages use the private `aryuki-dev` GitHub Packages registry, `https
 | [@aryuki-dev/storage-vue](https://github.com/orgs/aryuki-dev/packages/npm/package/storage-vue) | Vue upload queue and styles | Vue 3.5 peer |
 
 ## Install
+
+The unreleased Auth, Billing and Storage candidates are 0.1.0-alpha.2. App revocation uses scope app. Use BillingBrowserClient for Checkout and Portal from the Billing browser origin. For server-side storage, use the attachment lifecycle methods. The remote alpha.1 packages remain the published releases.
 
 Add the package scope to the project `.npmrc` and authenticate with a classic GitHub PAT that has `read:packages` and package access. Authorize the token for organization SSO where required.
 

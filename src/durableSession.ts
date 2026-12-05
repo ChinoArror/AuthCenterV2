@@ -1,9 +1,35 @@
 import { getCookie, setCookie } from 'hono/cookie';
-import { generateJWT } from './auth';
+import { generateJWT, verifyJWT } from './auth';
 import { requireSecondFactor } from './v2/mfa';
 
 const ACCESS_MAX = 3600;
 const REFRESH_MAX = 30 * 86400;
+const accountsAudience = 'auth-center';
+
+export function sessionIssuer(c: any) {
+  return c.env.AUTH_V2_ISSUER || c.env.SITE_URL || new URL(c.req.url).origin;
+}
+
+// Only the explicit legacy upgrade endpoint can accept this pre-V2 format.
+export async function eligibleLegacyDevice(c: any, payload: any) {
+  if (!payload || ['session_kind','purpose','iss','aud','action','challenge','identity_type','test_session']
+      .some(key => payload[key] !== undefined) || payload.sub === 'admin'
+      || typeof payload.sub !== 'string' || !payload.sub || payload.sub !== payload.uuid
+      || typeof payload.session_id !== 'string' || !payload.session_id) return false;
+  const device = await c.env.DB.prepare(`SELECT u.role FROM user_sessions d JOIN users u ON u.uuid=d.uuid
+    WHERE d.session_id=? AND d.uuid=? AND d.revoked_at IS NULL AND unixepoch(d.expires_at)>unixepoch()
+      AND u.status='active' AND NOT EXISTS (SELECT 1 FROM auth_sessions s WHERE s.id=d.session_id)`)
+    .bind(payload.session_id,payload.sub).first();
+  return Boolean(device && device.role === payload.role);
+}
+
+export function signDurableSession(c: any, payload: any, userId: string, sessionId: string) {
+  return generateJWT({
+    ...payload, sub: userId, uuid: userId, session_id: sessionId, session_kind: 'durable',
+    purpose: userId === 'admin' ? 'accounts_admin_session' : 'accounts_user_session',
+    iss: sessionIssuer(c), aud: accountsAudience, iat: Math.floor(Date.now() / 1000),
+  }, c.env.JWT_SECRET, accessSeconds(c) / 86400);
+}
 
 export function accessSeconds(c: any) {
   const configured = Number(c.env.ACCESS_TOKEN_TTL_SECONDS || ACCESS_MAX);
@@ -67,7 +93,7 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
       agent, 'Unknown', 'Unknown', appId, expiresAt).run();
   }
   await recordSessionApp(c, sessionId, userId, appId);
-  const token = await generateJWT({ ...payload, sub: userId, uuid: userId, session_id: sessionId, session_kind: 'durable', iat: Math.floor(Date.now() / 1000) }, c.env.JWT_SECRET, accessSeconds(c) / 86400);
+  const token = await signDurableSession(c, payload, userId, sessionId);
   setRefreshCookie(c, refresh, ttl);
   setAccessCookie(c, token);
   return { token, sessionId };
@@ -99,18 +125,50 @@ export async function rotateRefreshSession(c: any, found: NonNullable<Awaited<Re
 }
 
 export async function durableSessionActive(c: any, payload: any) {
-  if (payload.session_kind !== 'durable') return true;
-  if (!payload.session_id) return false;
-  const admin = payload.sub === 'admin' || payload.uuid === 'admin';
+  if (!payload || payload.session_kind !== 'durable' || payload.identity_type !== undefined
+      || payload.test_session !== undefined || payload.action !== undefined || payload.challenge !== undefined
+      || typeof payload.session_id !== 'string' || !payload.session_id
+      || typeof payload.sub !== 'string' || !payload.sub || payload.uuid !== payload.sub) return false;
+  const admin = payload.sub === 'admin';
+  const purpose = admin ? 'accounts_admin_session' : 'accounts_user_session';
+  // Prior V2 durable tokens retained their DB session ID but lacked the envelope.
+  // Accept that version only when all envelope claims are absent and the session is live.
+  if ((payload.purpose !== undefined || payload.iss !== undefined || payload.aud !== undefined)
+      && (payload.purpose !== purpose || payload.iss !== sessionIssuer(c) || payload.aud !== accountsAudience)) return false;
+  if (admin && payload.role !== 'admin') return false;
   const table = admin ? 'admin_auth_sessions' : 'auth_sessions';
   const row: any = await c.env.DB.prepare(`SELECT id FROM ${table} WHERE id = ? ${admin ? '' : 'AND user_id = ?'} AND revoked_at IS NULL AND expires_at > ?`)
     .bind(...(admin ? [payload.session_id, new Date().toISOString()] : [payload.session_id, payload.sub || payload.uuid, new Date().toISOString()])).first();
   if (!row) return false;
   if (!admin) {
-    const session: any = await c.env.DB.prepare('SELECT revoked_at FROM user_sessions WHERE session_id = ?').bind(payload.session_id).first();
-    if (!session || session.revoked_at) return false;
+    const session: any = await c.env.DB.prepare(`SELECT u.role FROM user_sessions d
+      JOIN users u ON u.uuid = d.uuid
+      WHERE d.session_id = ? AND d.uuid = ? AND d.revoked_at IS NULL AND d.expires_at > ? AND u.status = 'active'`)
+      .bind(payload.session_id, payload.sub, new Date().toISOString()).first();
+    if (!session || (payload.role !== undefined && session.role !== payload.role)) return false;
   }
   return true;
+}
+
+export async function authenticateAdministrator(c: any) {
+  const auth = c.req.header('Authorization') || '';
+  try {
+    if (auth.startsWith('Basic ')) {
+      const raw = atob(auth.slice(6));
+      const split = raw.indexOf(':');
+      const password = c.env.ADMIN_PASSWORD_SECRET || (c.env.ENVIRONMENT !== 'production' ? c.env.ADMIN_PASSWORD : '');
+      if (split > 0 && password && raw.slice(0, split) === c.env.ADMIN_USERNAME && raw.slice(split + 1) === password) {
+        return { sub:'admin', uuid:'admin', username:c.env.ADMIN_USERNAME, role:'admin' };
+      }
+      return null;
+    }
+    const token = auth.startsWith('Bearer ') ? auth.slice(7) : !auth ? getCookie(c,'sso_session') : undefined;
+    if (!token) return null;
+    const payload = await verifyJWT(token,c.env.JWT_SECRET);
+    return payload.role === 'admin' && await durableSessionActive(c,payload) ? payload : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function revokeDurableSession(c: any, sessionId: string) {
