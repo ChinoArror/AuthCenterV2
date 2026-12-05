@@ -8,7 +8,7 @@ type AppOption = {
   app_name: string;
 };
 
-const BILLING_GIFTS_URL = 'https://billing.aryuki.com/dash/gifts';
+const BILLING_GIFTS_URL = 'https://billing.aryuki.com/dash/registration-gifts';
 export type RegisterCodeRecord = {
   code: string;
   template_name: string | null;

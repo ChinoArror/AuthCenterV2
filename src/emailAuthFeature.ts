@@ -262,7 +262,7 @@ async function defaultRegistrationConfig(c: Ctx) {
 }
 
 function billingRegistrationGiftsUrl(c: Ctx) {
-  return (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/gifts';
+  return (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/registration-gifts';
 }
 
 async function externalRegistrationEnabled(c: Ctx) {

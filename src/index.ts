@@ -2627,7 +2627,7 @@ app.get('/admin/register-codes', async (c) => {
 });
 
 app.post('/admin/register-codes/batch', async (c) => {
-  return c.json({ code: 'registration_codes_moved_to_billing', billing_url: (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/gifts' }, 410);
+  return c.json({ code: 'registration_codes_moved_to_billing', billing_url: (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/registration-gifts' }, 410);
 });
 app.post('/admin/register-codes/bulk-action', async (c) => {
   const { codes, action } = await c.req.json();
