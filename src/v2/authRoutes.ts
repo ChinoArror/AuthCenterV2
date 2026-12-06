@@ -6,7 +6,14 @@ import { base64url, calculateJwkThumbprint, CompactEncrypt, compactDecrypt, impo
 import { verifyJWT } from '../auth';
 import { durableSessionActive, findRefreshSession } from '../durableSession';
 import { readStorageApp } from './storageApp';
-import { appCommercialAccess } from './appVersions';
+import { appCommercialAccess as commercialAccess } from './appVersions';
+import { restrictionFor } from '../risk';
+
+// App access also stops while an administrator has paused the account's App access (risk console).
+async function appCommercialAccess(env: any, appId: string, userId: string) {
+  if (['apps', 'all'].includes(await restrictionFor(env.DB, userId))) return false;
+  return commercialAccess(env, appId, userId);
+}
 
 const root = '/v2/auth';
 const intentCookie = '__Host-aryuki_authorize';

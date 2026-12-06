@@ -15,7 +15,7 @@ const digest = async (v: string) => base64url.encode(new Uint8Array(await crypto
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0011_mfa_methods.sql', '0013_email_delivery.sql']) {
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0010_billing_admin_grants.sql', '0011_mfa_methods.sql', '0013_email_delivery.sql', '0015_trust_risk_mfa_methods.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   const db = {
@@ -39,32 +39,40 @@ async function fixture() {
   const sent: Array<{ to: string; text: string }> = [];
   const env = {
     DB: db, PUBLIC_BASE_URL: origin, JWT_SECRET: 'fixture-central-key', AUTH_MFA_ENABLED: 'true', AUTH_MFA_SECRET: mfaSecret,
+    ADMIN_USERNAME: 'root', ADMIN_PASSWORD: 'fixture-admin-password', PASSWORD_PEPPER: 'fixture-pepper',
     EMAIL_TEST_ADAPTER: { allowReservedRecipients: true, async send(message: any) { sent.push({ to: message.to, text: message.text }); } },
   };
   const secret = crypto.getRandomValues(new Uint8Array(20));
   sqlite.prepare("INSERT INTO users(uuid, username, name, password_hash, email, email_verified) VALUES ('user-1','sample','Sample','unused','sample@example.invalid',1)").run();
-  sqlite.prepare('INSERT INTO auth_mfa_totp VALUES (?, ?, 0)').run('user-1', await sealEmailJob(mfaSecret, 'totp:user-1', { secret: base64url.encode(secret) }));
+  sqlite.prepare('INSERT INTO auth_mfa_totp VALUES (?, ?, 0, NULL)').run('user-1', await sealEmailJob(mfaSecret, 'totp:user-1', { secret: base64url.encode(secret) }));
   sqlite.prepare('INSERT INTO auth_mfa_recovery VALUES (?, ?)').run('user-1', await digest('A'.repeat(22)));
+  sqlite.prepare('INSERT INTO auth_mfa_state VALUES (?, ?)').run('user-1', Math.floor(Date.now() / 1000));
+  sqlite.prepare("INSERT INTO users(uuid, username, name, password_hash, email, email_verified) VALUES ('user-2','second','Second','unused','second@example.invalid',1)").run();
   const totp = () => totpAtStep(secret, Math.floor(Date.now() / 30000));
   const pending: Promise<unknown>[] = [];
   const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(origin + path, init), env as any,
     { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException() {} } as any);
-  const post = (path: string, body: object, cookie: string) => call(path, {
-    method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', origin, cookie },
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0';
+  const post = (path: string, body: object, cookie: string, extra: Record<string, string> = {}) => call(path, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', origin, cookie, 'user-agent': ua, ...extra },
   });
   const challenge = async () => {
     const token = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
     sqlite.prepare('INSERT INTO auth_mfa_challenges VALUES (?, ?, ?, NULL, ?)').run(await digest(token), 'user-1', 'auth-center', Math.floor(Date.now() / 1000) + 300);
     return '__Host-aryuki_mfa=' + token;
   };
-  const session = async () => {
+  /** A signed-in session; trusted = it proved who it is just now (method), like a fresh sign-in. */
+  const session = async (user = 'user-1', trusted: string | null = null, ageSeconds = 0) => {
     const expires = new Date(Date.now() + 3600e3).toISOString();
     const id = crypto.randomUUID();
-    sqlite.prepare("INSERT INTO auth_sessions(id,user_id,refresh_token_hash,created_at,expires_at,mfa_verified) VALUES (?,'user-1','placeholder',?,?,1)").run(id, new Date().toISOString(), expires);
-    sqlite.prepare("INSERT INTO user_sessions(session_id,uuid,username,expires_at) VALUES (?,'user-1','sample',?)").run(id, expires);
-    return 'sso_session=' + await generateJWT({ uuid: 'user-1', sub: 'user-1', session_id: id, session_kind: 'durable' }, env.JWT_SECRET, 1);
+    sqlite.prepare("INSERT INTO auth_sessions(id,user_id,refresh_token_hash,created_at,expires_at,mfa_verified) VALUES (?,?,'placeholder',?,?,1)").run(id, user, new Date().toISOString(), expires);
+    sqlite.prepare("INSERT INTO user_sessions(session_id,uuid,username,expires_at,user_agent) VALUES (?,?,'sample',?,?)").run(id, user, expires, ua);
+    if (trusted) sqlite.prepare('INSERT INTO auth_session_verifications VALUES (?, ?, ?, ?)').run(id, user, trusted, Math.floor(Date.now() / 1000) - ageSeconds);
+    const cookie = 'sso_session=' + await generateJWT({ uuid: user, sub: user, session_id: id, session_kind: 'durable' }, env.JWT_SECRET, 1);
+    return Object.assign(cookie, { id });
   };
-  return { sqlite, call, post, challenge, session, sent, pending, totp };
+  const admin = { authorization: 'Basic ' + btoa('root:fixture-admin-password') };
+  return { sqlite, call, post, challenge, session, sent, pending, totp, ua, admin };
 }
 
 test('Email OTP is an opt-in second factor: rate limited, single use, and recorded on the session', async () => {
@@ -74,12 +82,13 @@ test('Email OTP is an opt-in second factor: rate limited, single use, and record
     assert.deepEqual((await (await f.call('/v2/mfa/challenge', { headers: { cookie } })).json() as any).methods, ['totp', 'recovery']);
     assert.equal((await f.post('/v2/mfa/challenge/email', {}, cookie)).status, 409, 'not offered until enabled');
 
-    const owner = await f.session();
-    assert.equal((await f.post('/v2/mfa/methods', { method: 'recovery', code: 'A'.repeat(22), email_otp: true }, owner)).status, 400,
-      'recovery codes cannot change factors');
-    const enabled = await f.post('/v2/mfa/methods', { method: 'totp', code: await f.totp(), email_otp: true }, owner);
+    const untrusted = await f.session();
+    const refused = await f.post('/v2/mfa/methods', { email_otp: true }, untrusted);
+    assert.equal(refused.status, 403);
+    assert.equal((await refused.json() as any).code, 'reauth_required', 'changes need a trusted session, not a code on the same page');
+    const owner = await f.session('user-1', 'password');
+    const enabled = await f.post('/v2/mfa/methods', { email_otp: true }, owner);
     assert.equal(enabled.status, 200);
-    assert.equal((await f.post('/v2/mfa/methods', { method: 'totp', code: await f.totp(), passkey: true }, owner)).status, 400, 'TOTP step replay refused');
 
     cookie = await f.challenge();
     const listed = await (await f.call('/v2/mfa/challenge', { headers: { cookie } })).json() as any;
@@ -120,11 +129,11 @@ test('Email OTP locks after repeated wrong guesses for one code', async () => {
 test('recovery codes regenerate with a fresh authenticator code and invalidate the previous set', async () => {
   const f = await fixture();
   try {
-    const owner = await f.session();
+    const owner = await f.session('user-1', 'totp');
     const status = await (await f.call('/v2/mfa/status', { headers: { cookie: owner } })).json() as any;
     assert.equal(status.recovery_remaining, 1);
     assert.equal(status.email_otp, false);
-    const regenerated = await f.post('/v2/mfa/recovery-codes/regenerate', { method: 'totp', code: await f.totp() }, owner);
+    const regenerated = await f.post('/v2/mfa/recovery-codes/regenerate', {}, owner);
     assert.equal(regenerated.status, 200);
     const { recovery_codes } = await regenerated.json() as any;
     assert.equal(recovery_codes.length, 10);
@@ -145,12 +154,128 @@ test('recovery codes regenerate with a fresh authenticator code and invalidate t
 test('Passkey second factor needs a registered passkey and a server-issued challenge', async () => {
   const f = await fixture();
   try {
-    const owner = await f.session();
-    assert.equal((await f.post('/v2/mfa/methods', { method: 'totp', code: await f.totp(), passkey: true }, owner)).status, 409);
+    const owner = await f.session('user-1', 'passkey');
+    assert.equal((await f.post('/v2/mfa/methods', { passkey: true }, owner)).status, 409);
     f.sqlite.prepare("INSERT INTO auth_mfa_methods VALUES ('user-1', 0, 1, 0)").run();
     const cookie = await f.challenge();
     assert.deepEqual((await (await f.call('/v2/mfa/challenge', { headers: { cookie } })).json() as any).methods, ['totp', 'recovery'],
       'passkey not offered without a registered credential');
     assert.equal((await f.post('/v2/mfa/challenge', { method: 'passkey', response: { id: 'unknown' } }, cookie)).status, 400);
   } finally { f.sqlite.close(); }
+});
+
+test('2-Step Verification turns on with any one configured method (a passkey alone is enough) and never loses its last method', async () => {
+  const f = await fixture();
+  try {
+    const other = await f.session('user-2', 'password');
+    const owner = await f.session('user-2', 'password');
+    let status = await (await f.call('/v2/mfa/status', { headers: { cookie: owner } })).json() as any;
+    assert.deepEqual([status.enabled, status.configured, status.authenticator], [false, 0, false]);
+    const none = await f.post('/v2/mfa/enable', {}, owner);
+    assert.equal(none.status, 409);
+    assert.equal((await none.json() as any).code, 'method_required');
+
+    f.sqlite.prepare("INSERT INTO passkeys (id, uuid, credential_id, public_key, counter) VALUES ('pk1', 'user-2', 'cred-1', 'key', 0)").run();
+    status = await (await f.call('/v2/mfa/status', { headers: { cookie: owner } })).json() as any;
+    assert.deepEqual([status.passkey, status.configured], [true, 1], 'a registered passkey counts as a second step');
+    const on = await f.post('/v2/mfa/enable', {}, owner);
+    assert.equal(on.status, 200);
+    const { recovery_codes } = await on.json() as any;
+    assert.equal(recovery_codes.length, 10, 'backup codes are created when 2SV is turned on');
+    const sessions = f.sqlite.prepare("SELECT id, revoked_at, mfa_verified FROM auth_sessions WHERE user_id = 'user-2'").all() as any[];
+    assert.ok(sessions.find(r => r.id === other.id).revoked_at, 'other sessions are signed out');
+    assert.equal(sessions.find(r => r.id === owner.id).revoked_at, null, 'the current session stays');
+
+    const cookie = await (async () => {
+      const token = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
+      f.sqlite.prepare('INSERT INTO auth_mfa_challenges VALUES (?, ?, ?, NULL, ?)').run(await digest(token), 'user-2', 'auth-center', Math.floor(Date.now() / 1000) + 300);
+      return '__Host-aryuki_mfa=' + token;
+    })();
+    assert.deepEqual((await (await f.call('/v2/mfa/challenge', { headers: { cookie } })).json() as any).methods, ['passkey', 'recovery'],
+      'no authenticator is offered when none is configured');
+
+    const last = await f.post('/v2/mfa/methods', { passkey: false }, owner);
+    assert.equal(last.status, 409);
+    assert.equal((await last.json() as any).code, 'last_method');
+    assert.throws(() => f.sqlite.prepare("INSERT INTO auth_sessions(id,user_id,refresh_token_hash,created_at,expires_at) VALUES ('x','user-2','r','a','b')").run(),
+      /second factor required/, 'the database still refuses sessions without a second step');
+
+    assert.equal((await f.post('/v2/mfa/disable', {}, owner)).status, 200);
+    status = await (await f.call('/v2/mfa/status', { headers: { cookie: owner } })).json() as any;
+    assert.deepEqual([status.enabled, status.passkey, status.recovery_remaining], [false, true, 0], 'methods stay configured; backup codes are removed');
+  } finally { f.sqlite.close(); }
+});
+
+test('Verify it’s you: fresh proofs make a session trusted; the window and required strength follow the risk level', async () => {
+  const f = await fixture();
+  try {
+    const s1 = await f.session('user-1');
+    let state = await (await f.call('/api/user/verify', { headers: { cookie: s1 } })).json() as any;
+    assert.equal(state.trusted, false);
+    assert.deepEqual(state.methods.sort(), ['email', 'password', 'totp']);
+    assert.equal(state.email_hint, 's*****@example.invalid');
+    assert.equal((await f.post('/api/user/verify/password', { password: 'wrong' }, s1)).status, 400);
+    const code = await f.totp();
+    const ok = await f.post('/api/user/verify/totp', { code }, s1);
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json() as any).trusted, true);
+    const s2 = await f.session('user-1');
+    assert.equal((await f.post('/api/user/verify/totp', { code }, s2)).status, 400, 'an authenticator code is accepted once');
+
+    const sendRes = await f.post('/api/user/verify/email/send', {}, s2);
+    assert.equal(sendRes.status, 200, await sendRes.clone().text());
+    await Promise.all(f.pending);
+    const emailed = /code is: (\d{6})/.exec(f.sent.at(-1)!.text)![1];
+    assert.equal((await f.post('/api/user/verify/email', { code: emailed }, s2)).status, 200);
+    assert.equal((f.sqlite.prepare('SELECT method FROM auth_session_verifications WHERE session_id = ?').get(s2.id) as any).method, 'email_code');
+
+    // Old proofs expire: a password check 11 minutes ago no longer counts.
+    const stale = await f.session('user-1', 'password', 660);
+    assert.equal((await (await f.call('/api/user/verify', { headers: { cookie: stale } })).json() as any).trusted, false);
+
+    // High risk: only a strong method counts, within two minutes, and weak methods are not offered.
+    f.sqlite.prepare("INSERT INTO risk_events (id, user_id, event, score, level, signals, context, created_at) VALUES ('r1','user-1','signin',80,'high','[]','{}',?)")
+      .run(Math.floor(Date.now() / 1000));
+    const weak = await f.session('user-1', 'email_code', 10);
+    state = await (await f.call('/api/user/verify', { headers: { cookie: weak } })).json() as any;
+    assert.deepEqual([state.trusted, state.strong_required, state.methods], [false, true, ['totp']]);
+    assert.ok(!('score' in state) && !('level' in state), 'the risk score is never shown to the user');
+    const strong = await f.session('user-1', 'passkey', 10);
+    assert.equal((await (await f.call('/api/user/verify', { headers: { cookie: strong } })).json() as any).trusted, true);
+  } finally { f.sqlite.close(); }
+});
+
+test('Risk: suspicious activity raises an orange alert and email; administrators see scores and can pause functions', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.session('user-1', 'password');
+    const ago = new Date(Date.now() - 60e3).toISOString();
+    for (let i = 0; i < 3; i++) f.sqlite.prepare("INSERT INTO auth_audit_logs (id, user_id, event_type, success, created_at) VALUES (?, 'user-1', 'reauth_failed', 0, ?)").run(crypto.randomUUID(), ago);
+    // Automated client (+30) after repeated failed identity checks (+20): elevated.
+    const changed = await f.post('/v2/mfa/methods', { email_otp: true }, owner, { 'user-agent': 'Mozilla/5.0 HeadlessChrome/140.0' });
+    assert.equal(changed.status, 200, 'elevated risk alone does not block a session that just proved who it is');
+    const event = f.sqlite.prepare("SELECT score, level FROM risk_events WHERE user_id = 'user-1'").get() as any;
+    assert.deepEqual([event.score, event.level], [50, 'elevated']);
+    const alert = f.sqlite.prepare("SELECT severity FROM account_security_alerts WHERE user_id = 'user-1'").get() as any;
+    assert.equal(alert.severity, 'warning');
+    await Promise.all(f.pending);
+    const mail = f.sent.find(m => m.to === 'sample@example.invalid' && /Security warning/.test(m.text));
+    assert.ok(mail, 'the user is emailed');
+    assert.doesNotMatch(mail!.text, /\b50\b|score/i, 'the email never shows the score');
+
+    const feed = await (await f.call('/api/account/notifications', { headers: { cookie: owner } })).json() as any;
+    assert.equal(feed.items[0].severity, 'warning');
+    assert.equal(feed.unread_count, 1);
+    assert.ok(!JSON.stringify(feed).includes('"score"'));
+
+    const overview = await (await f.call('/admin/risk/overview', { headers: f.admin })).json() as any;
+    assert.deepEqual([overview.users[0].user_id, overview.users[0].score, overview.users[0].level], ['user-1', 50, 'elevated']);
+
+    const pause = await f.call('/admin/risk/users/user-1/restriction', { method: 'POST', headers: { ...f.admin, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ restriction: 'sensitive', reason: 'Investigating automated access' }) });
+    assert.equal(pause.status, 200);
+    const blocked = await f.post('/v2/mfa/methods', { email_otp: false }, owner);
+    assert.equal(blocked.status, 423);
+    assert.equal((await blocked.json() as any).code, 'action_restricted');
+  } finally { await Promise.allSettled(f.pending); f.sqlite.close(); }
 });

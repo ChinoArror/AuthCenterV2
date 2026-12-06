@@ -3,6 +3,9 @@ import { generateJWT, verifyJWT } from './auth';
 import { requireSecondFactor, verifiedMfaMethod } from './v2/mfa';
 import { parseClientEnv } from './clientEnv';
 import { rememberSignedInAccount } from './multiAccount';
+import { HTTPException } from 'hono/http-exception';
+import { recordVerification, signInProof } from './trust';
+import { assessRisk, restrictionFor } from './risk';
 
 const ACCESS_MAX = 3600;
 const REFRESH_MAX = 30 * 86400;
@@ -75,6 +78,12 @@ export async function recordSessionApp(c: any, sessionId: string, userId: string
 export async function issueDurableSession(c: any, user: any, payload: any, appId = 'auth-center', callback?: string) {
   const userId = user.uuid || user.id;
   const admin = userId === 'admin';
+  // An administrator can pause sign-in (all) or App access (apps) for an account under review.
+  const restriction = admin ? 'none' : await restrictionFor(c.env.DB, userId);
+  if (restriction === 'all' || (restriction === 'apps' && appId !== 'auth-center')) {
+    throw new HTTPException(403, { res: c.json({ ok: false, code: 'account_restricted', error: 'Signing in is temporarily paused for this account. Contact support.',
+      message: 'Signing in is temporarily paused for this account. Contact support.' }, 403, { 'Cache-Control': 'no-store' }) });
+  }
   const mfaVerified = await requireSecondFactor(c, userId, appId, callback);
   const sessionId = crypto.randomUUID();
   const refresh = crypto.randomUUID() + crypto.randomUUID();
@@ -96,6 +105,10 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
       agent, parseClientEnv(agent).browser, parseClientEnv(agent).deviceType, appId, expiresAt).run();
   }
   await recordSessionApp(c, sessionId, userId, appId);
+  // A credential sign-in (or a completed second step) counts as a fresh "Verify it's you" for this session.
+  const proof = mfaVerified ? 'mfa' : signInProof(c);
+  if (proof) await recordVerification(c.env.DB, sessionId, userId, proof).catch(() => null);
+  if (!admin) await assessRisk(c, userId, sessionId, 'signin');
   // Must run before the new cookies replace the previous account's, so that account stays switchable.
   if (!admin) await rememberSignedInAccount(c, sessionId, userId).catch(() => null);
   const token = await signDurableSession(c, payload, userId, sessionId);

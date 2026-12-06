@@ -20,6 +20,8 @@ import DatePicker, { DateTimePicker } from './DatePicker';
 import { Avatar, enterToNext, FieldError, toast, askConfirm } from './ui';
 import { AdminUserSecurity, OwnSecurityPanels } from './AccountSecurityPanels';
 import { Drawer, Modal } from './ui';
+import { askHuman, goVerify, HumanCheckStep, isReauthRequired, useHumanCheckHost } from './SecurityVerify';
+export { TwoStepSettings as MfaSettings } from './TwoStepSettings';
 const API_BASE = '';
 
 type RegistrationDraft = { email: string; username: string; fullname: string; password: string; register_code: string; birthday: string; avatar_data: string; invite_token?: string };
@@ -48,6 +50,8 @@ function routeForToken(token: string, fallback = '/user') {
 
 function AuthFrame({ title, children, login = false }: { title: string; children: React.ReactNode; login?: boolean }) {
   const { theme, setTheme } = useThemeMode('dark');
+  // The conditional human check replaces the form as its own step; the form stays mounted so nothing typed is lost.
+  const human = useHumanCheckHost();
   return (
     <div data-theme={theme} className="dashboard-theme fixed inset-0 flex flex-col overflow-y-auto">
       <div className="ui-auth-shell ui-auth-shell-with-footer items-start pb-8 pt-20 md:items-center md:py-8" style={{ flex: '1 0 auto' }}>
@@ -66,9 +70,10 @@ function AuthFrame({ title, children, login = false }: { title: string; children
           </div>
           <div className="mb-6 text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Auth Center</p>
-            <h1 className="mt-3 text-[28px] font-bold leading-tight text-[var(--text-primary)]">{title}</h1>
+            <h1 className="mt-3 text-[28px] font-bold leading-tight text-[var(--text-primary)]">{human.request ? 'One more step' : title}</h1>
           </div>
-          {children}
+          {human.request && <HumanCheckStep request={human.request} onDone={human.finish} />}
+          <div hidden={!!human.request}>{children}</div>
         </motion.main>
       </div>
       <LegalFooter className="shrink-0" />
@@ -183,7 +188,7 @@ function TurnstileBox({ siteKey, onToken, resetSignal = 0 }: { siteKey?: string;
   return <div className="flex min-h-[70px] justify-center rounded-[12px]"><div ref={ref} /></div>;
 }
 
-async function apiPost(path: string, body: Record<string, unknown>) {
+async function apiPost(path: string, body: Record<string, unknown>, attempt = 0): Promise<any> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -196,6 +201,13 @@ async function apiPost(path: string, body: Record<string, unknown>) {
     window.location.assign(challenge);
     throw new Error('Continue to multi-factor authentication.');
   }
+  // Shown only when the server asks (many attempts, automation signals or high risk), then the request is repeated.
+  if (data?.code === 'human_verification_required' && attempt < 2) {
+    const token = await askHuman(String(data.site_key || ''), String(data.message || ''));
+    if (!token) throw new Error('Complete the human check to continue.');
+    return apiPost(path, { ...body, turnstile_token: token }, attempt + 1);
+  }
+  if (isReauthRequired(res.status, data) && goVerify()) throw new Error('Verify it’s you to continue.');
   if (!res.ok || data.ok === false) throw new Error(data.message || data.error || 'Request failed');
   return data;
 }
@@ -431,7 +443,6 @@ export function EmailLoginPage() {
               <motion.div key="password-fields" className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}>
                 <div className="space-y-4 pt-1">
                   <Field label="Password"><input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></Field>
-                  {message.includes('Turnstile') || /human verification/i.test(message) ? <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} /> : null}
                   <button className="ui-button-primary w-full" disabled={loading}>{loading ? 'Signing in...' : 'Sign in'}</button>
                   <button className="ac-login-switch" type="button" onClick={() => { setEmail(identifier.includes('@') ? identifier : ''); setTab('code'); }}>Use email code login</button>
                   <button className="ui-button-secondary flex w-full items-center justify-center gap-2" type="button" onClick={passkeyLogin} disabled={loading}>
@@ -445,18 +456,16 @@ export function EmailLoginPage() {
       ) : (
         <form onSubmit={verifyOtp} className="space-y-4">
           <Field label="Email"><input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" /></Field>
-          {!codeSent ? <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} /> : null}
           {!codeSent ? (
-            <button className="ui-button-primary w-full" type="button" onClick={sendOtp} disabled={loading || !email || !turnstile}>Send code by email</button>
+            <button className="ui-button-primary w-full" type="button" onClick={sendOtp} disabled={loading || !email}>Send code by email</button>
           ) : (
             <>
               <Field label="Six-digit code"><input inputMode="numeric" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} /></Field>
-              {resendCooldown === 0 ? <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} /> : null}
               <button
                 className="ui-button-secondary w-full"
                 type="button"
                 onClick={sendOtp}
-                disabled={loading || resendCooldown > 0 || !turnstile}
+                disabled={loading || resendCooldown > 0}
               >
                 {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
               </button>
@@ -607,7 +616,7 @@ export function WelcomeNewUserPage() {
 
   const submit = async () => {
     if (submitting) return;
-    if (emailMode && (!registrationDraft || !turnstile)) return;
+    if (emailMode && !registrationDraft) return;
     if (!emailMode && (!pending || (pending.require_turnstile && !turnstile))) return;
     setSubmitting(true);
     setMessage('');
@@ -646,7 +655,7 @@ export function WelcomeNewUserPage() {
 
   const label = emailMode ? 'Email' : pending?.provider === 'github' ? 'GitHub' : 'Google';
   const draftMissing = emailMode && !registrationDraft;
-  const canSubmit = emailMode ? !!registrationDraft && !!turnstile : pending?.decision === 'link_existing'
+  const canSubmit = emailMode ? !!registrationDraft : pending?.decision === 'link_existing'
     ? !!pending.can_bind : !!pending && pending.decision === 'new_account' && (!pending.require_turnstile || !!turnstile);
 
   return (
@@ -663,8 +672,8 @@ export function WelcomeNewUserPage() {
         {!emailMode && pending?.decision === 'verify_existing_first' ? <Notice tone="danger">Please verify your existing email account before linking {label}.</Notice> : null}
         {!emailMode && pending?.decision === 'closed' ? <Notice tone="danger">External registration is currently closed.</Notice> : null}
         {!emailMode && pending?.decision === 'unsupported_domain' ? <Notice tone="danger">This email domain is not supported for registration.</Notice> : null}
-        {!loading && (emailMode || pending?.decision === 'new_account') && (emailMode || pending?.require_turnstile)
-          ? <TurnstileBox siteKey={emailMode ? rules?.turnstile_site_key : pending?.site_key} onToken={setTurnstile} resetSignal={resetSignal} /> : null}
+        {!loading && !emailMode && pending?.decision === 'new_account' && pending?.require_turnstile
+          ? <TurnstileBox siteKey={pending?.site_key} onToken={setTurnstile} resetSignal={resetSignal} /> : null}
         {message ? <Notice tone="danger">{message}</Notice> : null}
         {pending?.decision === 'link_existing' && !pending.can_bind ? <Link className="ui-button-primary block text-center no-underline" to="/login?return=%2Fwelcomenewuser">Sign in to link</Link> : null}
         {!loading && canSubmit && (emailMode || pending?.decision === 'link_existing' || pending?.require_turnstile) ? <button className="ui-button-primary w-full" type="button" onClick={() => void submit()} disabled={submitting}>{pending?.decision === 'link_existing' ? 'Link account' : 'Create account'}</button> : null}
@@ -707,8 +716,7 @@ export function RegisterCodePage() {
         <Field label="Password"><input type="password" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /><PasswordStrength password={form.password} /></Field>
         <Field label="Confirm password"><input type="password" required value={form.confirm_password} onChange={(event) => setForm({ ...form, confirm_password: event.target.value })} /></Field>
         <Field label="Register code"><input required value={form.register_code} onChange={(event) => setForm({ ...form, register_code: event.target.value })} /></Field>
-        <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} />
-        <button className="ui-button-primary w-full" disabled={loading || !turnstile || rules?.invite_registration_allowed === false}>{loading ? 'Creating...' : 'Create account'}</button>
+        <button className="ui-button-primary w-full" disabled={loading || rules?.invite_registration_allowed === false}>{loading ? 'Creating...' : 'Create account'}</button>
       </form>
       {message ? <div className="mt-4"><Notice tone="danger">{message}</Notice></div> : null}
       <Link to="/login" className="mt-5 block text-center font-semibold text-[var(--primary)] no-underline">Back to sign in</Link>
@@ -755,8 +763,7 @@ export function VerifyEmailNoticePage() {
         <div className="space-y-4">
           <Notice tone="normal">{message}</Notice>
           <Field label="Email"><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
-          <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} />
-          <button className="ui-button-primary flex w-full items-center justify-center gap-2" onClick={resend} disabled={loading || !email || !turnstile}>
+          <button className="ui-button-primary flex w-full items-center justify-center gap-2" onClick={resend} disabled={loading || !email}>
             <RefreshCw className="h-4 w-4" /> Resend email
           </button>
           <Link to="/login" className="ui-button-secondary flex w-full items-center justify-center no-underline">Back to sign in</Link>
@@ -791,8 +798,7 @@ export function ForgotPasswordPage() {
     <AuthFrame title="Reset password">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Email"><input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
-        <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={setTurnstile} resetSignal={turnstileReset} />
-        <button className="ui-button-primary w-full" disabled={loading || !turnstile}>{loading ? 'Sending...' : 'Send reset email'}</button>
+        <button className="ui-button-primary w-full" disabled={loading}>{loading ? 'Sending...' : 'Send reset email'}</button>
       </form>
       {message ? <div className="mt-4"><Notice>{message}</Notice></div> : null}
     </AuthFrame>
@@ -853,7 +859,8 @@ export function MfaChallengePage() {
     setBusy(true);
     setMessage('');
     try {
-      const result = await task();
+      const result: any = await task();
+      if (result?.token && result.redirect_to === '/dash') localStorage.setItem('sso_admin_auth', `Bearer ${result.token}`);
       if (result) window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/user'));
     } catch (error) {
       setMessage((error as Error).name === 'NotAllowedError' ? 'Passkey verification was cancelled.' : (error as Error).message);
@@ -895,103 +902,9 @@ export function MfaChallengePage() {
   </AuthFrame>;
 }
 
-export function MfaSettings() {
-  const [status, setStatus] = React.useState<MfaStatusResult | null>(null);
-  const [enrollment, setEnrollment] = React.useState<MfaEnrollmentStartResult | null>(null);
-  const [codes, setCodes] = React.useState<string[]>([]);
-  const [code, setCode] = React.useState('');
-  const [disableMethod, setDisableMethod] = React.useState<MfaMethod>('totp');
-  const [manageCode, setManageCode] = React.useState('');
-  const [message, setMessage] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const enabled = status?.enabled ?? null;
-
-  const refresh = React.useCallback(() => fetchMfaStatus().then(setStatus).catch(() => {}), []);
-  React.useEffect(() => { void refresh(); }, [refresh]);
-
-  async function action(run: () => Promise<void>) {
-    setBusy(true);
-    setMessage('');
-    try { await run(); } catch (error) { setMessage((error as Error).message); }
-    finally { setBusy(false); }
-  }
-
-  if (enabled === null) return null;
-  return <section className="settings-card" aria-labelledby="mfa-title">
-    <div className="settings-card-head">
-      <div><h2 id="mfa-title">Two-step verification</h2><p>A second check after your password, using an authenticator app, a passkey or an email code.</p></div>
-      <span className="chip-soft" data-tone={enabled ? 'success' : undefined}>{enabled ? 'On' : 'Off'}</span>
-    </div>
-    <div className="settings-card-body">
-    {message && <p role="alert" className="field-error">{message}</p>}
-    {codes.length ? <div className="space-y-3">
-      <p>Save these one-time recovery codes somewhere safe. They appear only once, and any earlier codes no longer work.</p>
-      <ul className="grid gap-2 break-all font-mono sm:grid-cols-2" translate="no">{codes.map(value => <li key={value}>{value}</li>)}</ul>
-      {enabled && status?.recovery_remaining !== undefined
-        ? <button type="button" className="ui-button-primary" onClick={() => { setCodes([]); void refresh(); }}>I saved my codes</button>
-        : <Link className="ui-button-primary inline-flex" to="/login">Continue to sign in</Link>}
-    </div> : !enabled && !enrollment ? <button type="button" className="ui-button-primary" disabled={busy}
-      onClick={() => void action(async () => setEnrollment(await startMfaEnrollment()))}>Set up an authenticator</button> : <>
-      {enabled && <div className="space-y-3">
-        <p className="text-sm">Your authenticator app is your main verification method. You can also allow these methods when you sign in:</p>
-        <Field label="Current authenticator code (required to change settings)">
-          <input value={manageCode} onChange={event => setManageCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-        </Field>
-        <div className="grid gap-2">
-          <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
-            <span>Email codes {status?.email_available ? '' : '(verify your email first)'}<br /><small className="text-[var(--text-secondary)]">Convenient but less secure than a passkey.</small></span>
-            <input type="checkbox" role="switch" checked={Boolean(status?.email_otp)} disabled={busy || !status?.email_available || manageCode.length !== 6}
-              onChange={event => void action(async () => { await updateMfaMethods(manageCode, { email_otp: event.target.checked }); setManageCode(''); await refresh(); })} />
-          </label>
-          <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
-            <span>Passkeys {status?.passkeys_registered ? `(${status.passkeys_registered} registered)` : '(register a passkey first)'}<br /><small className="text-[var(--text-secondary)]">Phishing-resistant. Recommended.</small></span>
-            <input type="checkbox" role="switch" checked={Boolean(status?.passkey)} disabled={busy || !status?.passkeys_registered || manageCode.length !== 6}
-              onChange={event => void action(async () => { await updateMfaMethods(manageCode, { passkey: event.target.checked }); setManageCode(''); await refresh(); })} />
-          </label>
-        </div>
-        <p className="text-sm">Recovery codes left: <strong>{status?.recovery_remaining ?? 0}</strong></p>
-        <button type="button" className="ui-button-secondary" disabled={busy || manageCode.length !== 6}
-          onClick={() => void action(async () => {
-            if (!await askConfirm('Your current recovery codes stop working. Save the new codes somewhere safe.', { title: 'Create new recovery codes?', confirmLabel: 'Create new codes' })) return;
-            setCodes(await regenerateRecoveryCodes(manageCode)); setManageCode('');
-          })}>Create new recovery codes</button>
-      </div>}
-      <form className="space-y-4" onSubmit={event => {
-        event.preventDefault();
-        void action(async () => {
-          if (enabled) {
-            await disableMfa(disableMethod, code);
-            window.location.assign('/login');
-          } else {
-            const result = await confirmMfaEnrollment(code);
-            setEnrollment(null); setCode(''); setCodes(result.recovery_codes); setStatus({ enabled: true });
-          }
-        });
-      }}>
-        {enrollment && <div className="space-y-2">
-          <p>Enter this setup key in your authenticator app.</p>
-          <p className="break-all font-mono" translate="no">{formatTotpSecretForDisplay(enrollment.secret)}</p>
-          {isSafeOtpAuthUri(enrollment.otpauth_uri) && <a href={enrollment.otpauth_uri}>Open authenticator</a>}
-        </div>}
-        {enabled && <h3 className="text-base font-semibold">Turn off MFA</h3>}
-        {enabled && <Field label="Verification method"><select value={disableMethod} onChange={event => { setDisableMethod(event.target.value as MfaMethod); setCode(''); }}>
-          <option value="totp">Authenticator</option><option value="recovery">Recovery code</option>
-        </select></Field>}
-        <Field label={enabled && disableMethod === 'recovery' ? 'Recovery code' : 'Authenticator code'}><input value={code} required
-          autoComplete={disableMethod === 'totp' ? 'one-time-code' : 'off'} inputMode={disableMethod === 'totp' ? 'numeric' : 'text'}
-          onChange={event => setCode(event.target.value)} maxLength={disableMethod === 'totp' ? 6 : 22} /></Field>
-        <button className={enabled ? 'ui-button-danger' : 'ui-button-primary'} disabled={busy} aria-busy={busy}>{enabled ? 'Turn off two-step verification' : 'Confirm and turn on'}</button>
-      </form>
-    </>}
-    </div>
-  </section>;
-}
-
 /** Change the sign-in email: a confirmation link goes to the new address first. */
 export function EmailChangeCard() {
-  const rules = useRegistrationRules();
-  const [form, setForm] = React.useState({ new_email: '', password: '', turnstile: '' });
-  const [reset, setReset] = React.useState(0);
+  const [email, setEmail] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState('');
   const submit = async (event: React.FormEvent) => {
@@ -1000,27 +913,22 @@ export function EmailChangeCard() {
     setError('');
     setSaving(true);
     try {
-      const data = await apiPost('/api/account/email/change/request', { new_email: form.new_email, password: form.password, turnstile_token: form.turnstile });
+      // A recent sign-in or "Verify it's you" check is required; otherwise apiPost opens the verify step.
+      const data = await apiPost('/api/account/email/change/request', { new_email: email });
       toast(data.message || 'Check your new inbox to confirm the change.');
-      setForm({ new_email: '', password: '', turnstile: '' });
-      setReset((value) => value + 1);
+      setEmail('');
     } catch (e: any) {
       setError(e.message);
-      setForm((current) => ({ ...current, turnstile: '' }));
-      setReset((value) => value + 1);
     } finally { setSaving(false); }
   };
   return (
     <section className="settings-card" aria-labelledby="email-title">
-      <div className="settings-card-head"><div><h2 id="email-title">Change email</h2><p>We send a confirmation link to the new address before changing it.</p></div></div>
-      <form onSubmit={submit} onKeyDown={enterToNext} className="settings-card-body">
+      <div className="settings-card-head"><div><h2 id="email-title">Change email</h2><p>We send a confirmation link to the new address before changing it. You may be asked to verify it’s you first.</p></div></div>
+      <form onSubmit={submit} className="settings-card-body">
         <Field label="New email"><input type="email" required autoComplete="email" placeholder="name@example.com" aria-invalid={!!error} aria-describedby="email-error"
-          value={form.new_email} onChange={(event) => { setForm({ ...form, new_email: event.target.value }); setError(''); }} /></Field>
-        <Field label="Current password"><input type="password" required autoComplete="current-password" value={form.password}
-          onChange={(event) => setForm({ ...form, password: event.target.value })} /></Field>
-        <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setForm((current) => ({ ...current, turnstile: token }))} resetSignal={reset} />
+          value={email} onChange={(event) => { setEmail(event.target.value); setError(''); }} /></Field>
         <FieldError id="email-error">{error}</FieldError>
-        <button className="ui-button-primary" disabled={!form.turnstile || saving} aria-busy={saving}>{saving ? 'Sending…' : 'Send confirmation link'}</button>
+        <button className="ui-button-primary" disabled={!email || saving} aria-busy={saving}>{saving ? 'Sending…' : 'Send confirmation link'}</button>
       </form>
     </section>
   );

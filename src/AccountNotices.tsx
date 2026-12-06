@@ -1,8 +1,8 @@
 import React, {useEffect,useId,useState} from 'react';
-import { Bell, Check } from 'lucide-react';
+import { Bell, Check, ShieldAlert } from 'lucide-react';
 import { ThemeToggle, useThemeMode } from './theme';
 
-type Notice={id:string;title:string;body:string;created_at:string;category:string;important:boolean;read:boolean};
+type Notice={id:string;title:string;body:string;created_at:string;category:string;important:boolean;read:boolean;severity?:'warning'|'critical'};
 type Feed={unread_count:number;items:Notice[]};
 const endpoint='/api/account/notifications';
 
@@ -45,9 +45,10 @@ export function AccountNotices({page=false}:{page?:boolean}) {
     {error && <p className="notice-empty" role="status">{error}</p>}
     {!error && (!feed ? <p className="notice-empty" role="status">Loading…</p> : !feed.items.length ? <p className="notice-empty">No {page?'':'unread '}notifications.</p> : null)}
     {!!feed?.items.length && <ul className="notice-list">
-      {feed.items.map(item=><li key={item.id}>
+      {feed.items.map(item=><li key={item.id} data-severity={item.severity}>
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0"><p className="font-semibold">{item.title}</p><p className="notice-meta">
+          {item.severity && <ShieldAlert className="notice-severity-icon" size={20} aria-hidden="true"/>}
+          <div className="min-w-0 flex-1"><p className="font-semibold">{item.severity && <span className="sr-only">{item.severity==='critical'?'Critical security alert: ':'Security warning: '}</span>}{item.title}</p><p className="notice-meta">
             {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'})}</time>{item.important?' · Important':''}
           </p></div>
           {!item.read && <button type="button" className="ui-icon-button shrink-0" disabled={busy} aria-label={'Mark '+item.title+' as read'} onClick={()=>void mark(item.id)}><Check size={18} aria-hidden="true"/></button>}

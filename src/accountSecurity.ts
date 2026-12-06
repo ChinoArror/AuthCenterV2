@@ -165,11 +165,13 @@ async function securityEvents(c: any, userId: string, before: string | null, lim
 }
 
 async function mfaState(db: any, userId: string) {
+  const state = await db.prepare('SELECT 1 FROM auth_mfa_state WHERE user_id = ?').bind(userId).first();
   const totp = await db.prepare('SELECT 1 FROM auth_mfa_totp WHERE user_id = ?').bind(userId).first();
-  const methods: any = totp ? await db.prepare('SELECT email_otp, passkey FROM auth_mfa_methods WHERE user_id = ?').bind(userId).first() : null;
-  const recovery: any = totp ? await db.prepare('SELECT COUNT(*) AS n FROM auth_mfa_recovery WHERE user_id = ?').bind(userId).first() : null;
-  return { enabled: Boolean(totp), authenticator: Boolean(totp), email_otp: Boolean(methods?.email_otp), passkey: Boolean(methods?.passkey),
-    recovery_codes_left: Number(recovery?.n || 0) };
+  const methods: any = await db.prepare('SELECT email_otp, passkey FROM auth_mfa_methods WHERE user_id = ?').bind(userId).first();
+  const passkeys: any = await db.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE uuid = ?').bind(userId).first().catch(() => null);
+  const recovery: any = await db.prepare('SELECT COUNT(*) AS n FROM auth_mfa_recovery WHERE user_id = ?').bind(userId).first();
+  return { enabled: Boolean(state), authenticator: Boolean(totp), email_otp: Boolean(methods?.email_otp),
+    passkey: Number(passkeys?.n || 0) > 0 && (methods ? Boolean(methods.passkey) : true), recovery_codes_left: Number(recovery?.n || 0) };
 }
 
 const verificationMethods = ['government_id', 'video_call', 'verified_email_reply', 'in_person', 'support_ticket'] as const;
@@ -290,12 +292,14 @@ export function registerAccountSecurity(app: Hono<any>, deps: Deps) {
       return c.json({ error: 'Type the username exactly as shown to confirm.', code: 'confirmation_mismatch', field: 'confirm_username' }, 400, noStore);
     }
     const db = c.env.DB;
-    if (!await db.prepare('SELECT 1 FROM auth_mfa_totp WHERE user_id = ?').bind(user.uuid).first()) {
+    if (!await db.prepare('SELECT 1 FROM auth_mfa_state WHERE user_id = ?').bind(user.uuid).first()) {
       return c.json({ error: 'Two-step verification is not turned on for this account.', code: 'mfa_not_enabled' }, 409, noStore);
     }
     const sessions: any = await db.prepare('SELECT COUNT(*) AS n FROM user_sessions WHERE uuid = ? AND revoked_at IS NULL').bind(user.uuid).first();
-    // Remove every factor and pending MFA state, then end all sessions so the next sign-in starts clean.
+    // Turn 2-Step Verification off and remove its factors (passkeys stay: they are sign-in credentials), then end all
+    // sessions so the next sign-in starts clean.
     await db.batch([
+      db.prepare('DELETE FROM auth_mfa_state WHERE user_id = ?').bind(user.uuid),
       db.prepare('DELETE FROM auth_mfa_challenges WHERE user_id = ?').bind(user.uuid),
       db.prepare('DELETE FROM auth_mfa_recovery WHERE user_id = ?').bind(user.uuid),
       db.prepare('DELETE FROM auth_mfa_methods WHERE user_id = ?').bind(user.uuid),

@@ -2,7 +2,8 @@ import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { askConfirm, toast } from './ui';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash2, Shield, Settings, Activity, BarChart3, PieChart, Clock, ExternalLink, Github, Zap, Globe, Database, Code2, Box, Layers, Cpu, Rocket, Star, Sparkles, Bot, Wifi, Lock, Palette, Ticket, Mail, X } from 'lucide-react';
+import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash2, Shield, Settings, Activity, BarChart3, PieChart, Clock, ExternalLink, Github, Zap, Globe, Database, Code2, Box, Layers, Cpu, Rocket, Star, Sparkles, Bot, Wifi, Lock, Palette, Ticket, Mail, X, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AdminOwnSecurity, AdminRiskCenter } from './AdminSecurityCenter';
 import { Routes, Route, useNavigate, Link, useLocation, Navigate } from 'react-router-dom';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Legend } from 'recharts';
 import UserProfile from './UserProfile';
@@ -12,7 +13,6 @@ import AppDetails from './AppDetails';
 import { AppTopBar } from './AppTopBar';
 import { ImageFileInput } from './ImageFileInput';
 import AppVersionForm from './AppVersionForm';
-import AdminPasskeyManage from './AdminPasskeyManage';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { ThemeToggle, useThemeMode } from './theme';
 import UserLogin from './UserLogin';
@@ -320,7 +320,18 @@ function Dashboard() {
   const [adminName, setAdminName] = useState('');
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState('users');
+  const adminTabs = ['users', 'apps', 'permissions', 'register', 'test-access', 'statistics', 'risk', 'my-security'];
+  const [activeTab, setActiveTabState] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab') || '';
+    return adminTabs.includes(requested) ? requested : 'users';
+  });
+  // Keeps ?tab= in the address so a reload or a link (for example from a risk alert email) opens the same section.
+  const setActiveTab = (tab: string) => {
+    setActiveTabState(tab);
+    const url = new URL(window.location.href);
+    if (tab === 'users') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  };
   const [navOpen, setNavOpen] = useState(false);
   // Phone navigation drawer: Escape closes it from anywhere, and focus moves into it when it opens.
   useEffect(() => {
@@ -873,7 +884,9 @@ function Dashboard() {
             { id: 'permissions', icon: KeyRound, label: 'Permissions' },
             { id: 'register', icon: Ticket, label: 'Register' },
             { id: 'test-access', icon: Shield, label: 'Test Access' },
-            { id: 'statistics', icon: BarChart3, label: 'Statistics' }
+            { id: 'statistics', icon: BarChart3, label: 'Statistics' },
+            { id: 'risk', icon: ShieldAlert, label: 'Risk & alerts' },
+            { id: 'my-security', icon: ShieldCheck, label: 'My sign-in & security' }
           ].map(tab => (
             <motion.button
               key={tab.id}
@@ -897,7 +910,7 @@ function Dashboard() {
           account={{
             name: adminName || 'Admin', subtitle: 'Administrator', theme, onTheme: setTheme, onSignOut: handleLogout,
             links: [
-              { label: 'Passkeys', href: '/admin/passkey' },
+              { label: 'My sign-in & security', href: '/dash?tab=my-security' },
               { label: 'Account security', href: '/admin/security' },
               { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' },
               { label: 'User guide', href: '/user/docs' },
@@ -1074,6 +1087,9 @@ function Dashboard() {
             {activeTab === 'register' && (
               <RegisterCodeManager authFetch={authFetch} apps={apps} />
             )}
+
+            {activeTab === 'risk' && <AdminRiskCenter />}
+            {activeTab === 'my-security' && <AdminOwnSecurity />}
 
             {activeTab === 'test-access' && (
               <TestAccess authFetch={authFetch} apps={apps} />
@@ -1405,7 +1421,7 @@ export default function App() {
       <Route path="/dev/docs/ja/:docSlug" element={<SubappDocsPage />} />
       <Route path="/dev/:name" element={<TestIdentityDevPage />} />
       <Route path="/preview" element={<TestIdentityPreview />} />
-      <Route path="/admin/passkey" element={<AdminPasskeyManage />} />
+      <Route path="/admin/passkey" element={<Navigate to="/dash?tab=my-security" replace />} />
       <Route path="/admin/security" element={<AdminSecurityPage />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/login" element={<EmailLoginPage />} />

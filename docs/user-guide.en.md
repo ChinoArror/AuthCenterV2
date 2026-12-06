@@ -76,11 +76,28 @@ Apps that were signed in through a removed session lose access and must sign in 
 
 Use your normal account to sign in. Test Access is a separate access workflow. The V2 rollout adds independently managed billing and App entitlements after stage acceptance.
 
-## Optional two-step verification
+## 2-Step Verification
 
-When available, open your account security settings after signing in again. Add the setup key to an authenticator and enter its current code. Store the recovery codes offline when they are displayed. Changing the setting signs out existing sessions. You can use an unused recovery code if your authenticator is unavailable.
+Open **Security & sign-in → 2-Step Verification**. The page lists every second step and whether it is set up:
 
-If you lose both your authenticator and your recovery codes, contact the administrator. After verifying your identity (for example through a reply from your verified email address), the administrator can reset two-step verification. A reset removes the authenticator and recovery codes, signs out every session, sends you an email and appears in your security activity. Turn two-step verification on again afterwards.
+- **Passkeys and security keys**: a registered passkey counts as a second step. Phishing-resistant; recommended.
+- **Authenticator app**: set up, change or remove an app that shows 6-digit codes.
+- **Email codes**: a code sent to your verified email. Convenient, but less secure.
+- **Backup codes**: ten one-time codes, created when you turn 2-Step Verification on. Store them offline.
+
+You can turn 2-Step Verification on once at least one second step is set up. We recommend setting up all of them so you can still sign in if you lose one. Turning it on signs out your other devices. Your last second step cannot be removed while 2-Step Verification is on: add another one, or turn it off first. Turning it off keeps your second steps set up and deletes your backup codes.
+
+If you lose every second step and your backup codes, contact the administrator. After verifying your identity (for example through a reply from your verified email address), the administrator can reset 2-Step Verification. A reset turns it off, removes the authenticator and backup codes (passkeys stay), signs out every session, sends you an email and appears in your security activity.
+
+## Verify it’s you
+
+Some changes ask you to confirm it’s you first: adding or changing your email, adding a password, changing 2-Step Verification or your authenticator app, creating or deleting passkeys, and linking or unlinking Google or GitHub. If you signed in or verified recently, nothing extra is asked. Otherwise a **Verify it’s you** page offers the ways available for your account (passkey, authenticator app, password or an email code) and then returns you to the page you were on. When we notice unusual activity, the check is required sooner and may accept only a passkey or authenticator app.
+
+## Security alerts and human verification
+
+When we notice unusual activity, such as a sign-in from a new country together with an automated browser, you receive a notification and an email. Orange marks a warning; red marks a critical alert. Review your devices and change your password if it wasn’t you. To protect your account, an administrator can temporarily pause some functions (security changes, App sign-in, or the whole account); you are notified when that happens.
+
+Sign-in and registration pages no longer show a human check by default. After many attempts from the same network, or when a request looks automated, a separate **Confirm you’re human** step appears; complete it to continue.
 
 ## App versions and access
 

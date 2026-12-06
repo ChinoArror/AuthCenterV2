@@ -17,6 +17,7 @@ import {
   ACCOUNT_INVALID_EVENT, afterSignOut, currentAccountIndex, fetchAccounts, openAsAccount, parseAccountIndex, setAccountIndex, signOutAccount, type AccountList,
 } from './accountRouting';
 import { fetchMfaStatus, type MfaStatusResult } from './mfaClient';
+import { VerifyPanel, goVerify, isReauthRequired, safeContinue, userRequester } from './SecurityVerify';
 
 // The signed-in user area, Google Account style, addressed per account by a session-scoped index: /user/0, /user/1 ...
 // The index is a routing hint only (see accountRouting.ts); every request is authorised by the server.
@@ -53,17 +54,22 @@ export function UserIndexRedirect() {
   const [params] = useSearchParams();
   const raw = params.get('to') || '';
   const to = (SECTIONS as readonly string[]).includes(raw) ? raw : '';
+  // Linking Google or GitHub from an untrusted session comes back here: verify first, then return to Connections.
+  const link = to === 'connections' && ['google', 'github'].includes(params.get('link') || '') ? params.get('link') : null;
   React.useEffect(() => {
     let cancelled = false;
     setAccountIndex(null);
     fetchAccounts().then((list) => {
       if (cancelled) return;
-      if (list.active_index !== null) navigate(`/user/${list.active_index}${to ? '/' + to : ''}`, { replace: true });
+      if (list.active_index !== null && link) {
+        const base = `/user/${list.active_index}`;
+        navigate(`${base}/verify?` + new URLSearchParams({ continue: `${base}/connections?link=${link}` }), { replace: true });
+      } else if (list.active_index !== null) navigate(`/user/${list.active_index}${to ? '/' + to : ''}`, { replace: true });
       else if (list.accounts.length) navigate('/accounts/choose', { replace: true });
       else navigate('/login', { replace: true });
     }).catch(() => { if (!cancelled) navigate('/login', { replace: true }); });
     return () => { cancelled = true; };
-  }, [navigate, to]);
+  }, [navigate, to, link]);
   return <div className="dashboard-theme ac-route-loading" role="status">Opening your account…</div>;
 }
 
@@ -123,9 +129,9 @@ function AccountShell({ index }: { index: number }) {
   }, [index, state]);
 
   const sub = location.pathname.slice(base.length).replace(/^\/|\/$/g, '');
-  const isSubpage = sub.includes('/');
+  const isSubpage = sub.includes('/') || sub === 'verify';
   React.useEffect(() => {
-    const titles: Record<string, string> = { '': 'Home', 'personal-info': 'Personal info', security: 'Security & sign-in', connections: 'Connections', notifications: 'Notifications' };
+    const titles: Record<string, string> = { verify: 'Verify it’s you', '': 'Home', 'personal-info': 'Personal info', security: 'Security & sign-in', connections: 'Connections', notifications: 'Notifications' };
     document.title = `${titles[sub] ?? 'Aryuki Account'} · Aryuki Account`;
   }, [sub]);
 
@@ -165,9 +171,7 @@ function AccountShell({ index }: { index: number }) {
                   <section className="settings-card ua-card"><div className="ua-card-head"><h2>Your email</h2><p>Used to sign in, to recover your account and for important notices.</p></div>
                     <div className="ua-row ua-row--static"><span className="ua-row-icon" aria-hidden="true"><Mail size={20} /></span><span className="ua-row-label">{session.email || 'No email yet'}</span>
                       <span className="ua-row-value">{session.email ? (session.email_verified ? 'Verified' : 'Not verified') : 'Add an email so you can recover your account'}</span></div></section>
-                  {me?.has_password === false
-                    ? <section className="settings-card ua-card"><div className="ua-empty"><p>Add a password first: changing your email needs your current password.</p><Link className="ui-button-primary" to={`${base}/security/password`}>Add a password</Link></div></section>
-                    : <EmailChangeCard />}
+                  <EmailChangeCard />
                 </Subpage>} />
                 <Route path="security" element={<SecurityOverview base={base} me={me} />} />
                 <Route path="security/devices" element={<Subpage title="Your devices" back={`${base}/security`}><DevicesPage /></Subpage>} />
@@ -176,6 +180,7 @@ function AccountShell({ index }: { index: number }) {
                 <Route path="security/passkeys" element={<Subpage title="Passkeys" back={`${base}/security`}><PasskeySection session={session} /></Subpage>} />
                 <Route path="security/password" element={<Subpage title="Password" back={`${base}/security`}><PasswordCard hasPassword={me?.has_password !== false} onChanged={() => setMe((m) => m ? { ...m, has_password: true } : m)} /></Subpage>} />
                 <Route path="connections" element={<Connections session={session} setSession={setSession} index={index} base={base} />} />
+                <Route path="verify" element={<VerifyPage index={index} session={session} />} />
                 <Route path="notifications" element={<div className="ua-stack"><header className="ua-page-head"><h1>Notifications</h1><p>Messages about your account, billing and Apps.</p></header><AccountNotices page /></div>} />
                 <Route path="*" element={<Navigate to={base} replace />} />
               </Routes>
@@ -387,9 +392,16 @@ function SecurityOverview({ base, me }: { base: string; me: Me | null }) {
   const [mfa, setMfa] = React.useState<MfaStatusResult | null>(null);
   React.useEffect(() => { fetchMfaStatus().then(setMfa).catch(() => null); }, []);
   const activeDevices = overview?.devices.filter((d) => d.active_sessions > 0) || [];
+  const [restriction, setRestriction] = React.useState('none');
+  React.useEffect(() => {
+    userRequester('/api/user/verify').then((r) => r.ok ? r.json() : null).then((d) => { if (d?.restriction) setRestriction(d.restriction); }).catch(() => null);
+  }, []);
   return (
     <div className="ua-stack">
       <header className="ua-page-head"><h1>Security & sign-in</h1><p>Settings and recommendations to help you keep your account secure.</p></header>
+      {restriction !== 'none' && <p className="verify-alert" data-tone="danger" role="alert">
+        {restriction === 'sensitive' ? 'Security changes are temporarily paused to protect your account.'
+          : 'Some account functions are temporarily paused to protect your account.'} Contact support if you need help.</p>}
       {error && <section className="settings-card ua-card"><p className="ua-empty" role="alert">Your security settings could not be loaded. Refresh the page to try again.</p></section>}
 
       <section className="settings-card ua-card" aria-labelledby="sec-activity">
@@ -538,10 +550,12 @@ function PasskeySection({ session }: { session: ActiveUserSession }) {
     try {
       const optionsRes = await call('/api/passkey/generate-registration-options', { method: 'POST' });
       const options = await optionsRes.json();
+      if (isReauthRequired(optionsRes.status, options)) { goVerify(); return; }
       if (!optionsRes.ok) throw new Error(options.error || 'Unable to start registration');
       const attestation = await startRegistration({ optionsJSON: options });
       const verifyRes = await call('/api/passkey/verify-registration', { method: 'POST', body: JSON.stringify(attestation) });
       const verification = await verifyRes.json();
+      if (isReauthRequired(verifyRes.status, verification)) { goVerify(); return; }
       if (!verifyRes.ok || !verification.verified) throw new Error(verification.error || 'Passkey registration failed');
       toast('Passkey created');
       await load();
@@ -567,6 +581,7 @@ function PasskeySection({ session }: { session: ActiveUserSession }) {
     try {
       const res = await call(`/api/passkey/${uuid}/${item.id}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
+      if (isReauthRequired(res.status, data)) { goVerify(); return; }
       if (!res.ok) throw new Error(data.error || 'Unable to delete passkey');
       toast('Passkey deleted'); await load();
     } catch (e: any) { toast(e.message, 'error'); } finally { setBusy(false); }
@@ -602,4 +617,25 @@ function PasskeySection({ session }: { session: ActiveUserSession }) {
       </form>
     </Modal>
   </>;
+}
+
+/** "Verify it's you" before a sensitive change. Returns to the page that asked (same account only). */
+function VerifyPage({ index, session }: { index: number; session: ActiveUserSession }) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const next = safeContinue(params.get('continue'), index);
+  return (
+    <div className="ua-stack verify-page">
+      <section className="settings-card ua-card verify-card" aria-labelledby="verify-title">
+        <div className="verify-head">
+          <span className="ui-logo-badge h-11 w-11" aria-hidden="true"><ShieldCheck className="h-5 w-5" /></span>
+          <h1 id="verify-title">Verify it’s you</h1>
+          <p>To continue, first verify it’s you. This helps keep your account safe when security settings change.</p>
+          <span className="verify-account"><Avatar src={session.avatar_url} label={session.name || session.username} size={24} />{session.email || '@' + session.username}</span>
+        </div>
+        <VerifyPanel api="/api/user/verify" request={userRequester} onVerified={() => navigate(next, { replace: true })}
+          onCancel={() => navigate(next.split('?')[0], { replace: true })} />
+      </section>
+    </div>
+  );
 }

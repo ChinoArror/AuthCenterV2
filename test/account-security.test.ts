@@ -12,7 +12,7 @@ const safariIos = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleW
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0010_billing_admin_grants.sql', '0011_mfa_methods.sql', '0013_email_delivery.sql']) {
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0010_billing_admin_grants.sql', '0011_mfa_methods.sql', '0013_email_delivery.sql', '0015_trust_risk_mfa_methods.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   const db = {
@@ -112,7 +112,8 @@ test('Sign out everywhere keeps the current session unless asked, and notifies t
 test('Administrator MFA reset requires verification, reason and confirmation, then clears factors and sessions', async () => {
   const f = await fixture();
   const s = await f.session();
-  f.sqlite.prepare("INSERT INTO auth_mfa_totp VALUES ('user-1', 'sealed', 0)").run();
+  f.sqlite.prepare("INSERT INTO auth_mfa_totp VALUES ('user-1', 'sealed', 0, NULL)").run();
+  f.sqlite.prepare("INSERT INTO auth_mfa_state VALUES ('user-1', 1)").run();
   f.sqlite.prepare("INSERT INTO auth_mfa_recovery VALUES ('user-1', 'hash')").run();
   const path = '/admin/users/user-1/security/mfa-reset';
   assert.equal((await f.post(path, { reason: 'Lost phone, verified', confirm_username: 'sample' }, {})).status, 401, 'administrators only');
@@ -122,6 +123,7 @@ test('Administrator MFA reset requires verification, reason and confirmation, th
   const ok = await f.post(path, { verification_method: 'video_call', reason: 'Lost phone, verified on call', confirm_username: 'sample' }, f.admin);
   assert.equal(ok.status, 200);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_mfa_totp WHERE user_id='user-1'").get()!.n, 0);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_mfa_state WHERE user_id='user-1'").get()!.n, 0);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_mfa_recovery WHERE user_id='user-1'").get()!.n, 0);
   assert.ok(f.sqlite.prepare('SELECT revoked_at FROM user_sessions WHERE session_id = ?').get(s.id)!.revoked_at);
   assert.equal((await f.post(path, { verification_method: 'video_call', reason: 'Lost phone, verified on call', confirm_username: 'sample' }, f.admin)).status, 409);

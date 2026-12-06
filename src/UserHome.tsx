@@ -5,6 +5,7 @@ import { Cake, Camera, ChevronRight, Copy, Github, ImagePlus, Mail, Ticket, User
 import { Link } from 'react-router-dom';
 import { API_BASE, formatDateTime, type ActiveUserSession } from './userPortal';
 import { openAsAccount } from './accountRouting';
+import { goVerify, isReauthRequired, userRequester } from './SecurityVerify';
 import { askConfirm, toast } from './ui';
 import DatePicker from './DatePicker';
 
@@ -555,12 +556,21 @@ export function LinkedSignInSection({ session, accountIndex }: Props) {
     }
   }, []);
   React.useEffect(() => { void load(); }, [load]);
+  // Back from "Verify it's you" with ?link=google: offer to continue (never start a provider redirect unasked).
+  const [resume, setResume] = React.useState<'github' | 'google' | null>(() => {
+    const p = new URLSearchParams(window.location.search).get('link');
+    return p === 'google' || p === 'github' ? p : null;
+  });
 
   const link = async (provider: 'github' | 'google') => {
     if (busy) return;
     setBusy(provider);
-    try { await openAsAccount(accountIndex, `/api/${provider}/login?bind=1`); }
-    catch (error: any) { toast(error.message || 'This account is no longer signed in.', 'error'); setBusy(''); }
+    try {
+      // Linking a sign-in method is a sensitive change: verify first when this session isn't trusted right now.
+      const trust = await userRequester('/api/user/verify').then((r) => r.ok ? r.json() : null).catch(() => null);
+      if (trust && !trust.trusted && goVerify(`${window.location.pathname}?link=${provider}`)) return;
+      await openAsAccount(accountIndex, `/api/${provider}/login?bind=1`);
+    } catch (error: any) { toast(error.message || 'This account is no longer signed in.', 'error'); setBusy(''); }
   };
   const unlink = async (provider: 'github' | 'google') => {
     const label = provider === 'google' ? 'Google' : 'GitHub';
@@ -569,6 +579,7 @@ export function LinkedSignInSection({ session, accountIndex }: Props) {
     try {
       const response = await fetch(`${API_BASE}/api/account/oauth-bindings/${provider}`, { method: 'DELETE', credentials: 'include' });
       const data = await response.json().catch(() => ({}));
+      if (isReauthRequired(response.status, data)) { goVerify(); return; }
       if (!response.ok) throw new Error(data.error || 'Unable to unlink this account.');
       toast(`${label} unlinked`);
       await load();
@@ -579,6 +590,11 @@ export function LinkedSignInSection({ session, accountIndex }: Props) {
 
   return (
     <section className="settings-card ua-card" aria-labelledby="linked-title">
+      {resume && !state.bindings.some((b) => b.provider === resume) && <div className="verify-alert" data-tone="success" role="status">
+        <span>You verified it’s you. Continue linking {resume === 'google' ? 'Google' : 'GitHub'}?</span>
+        <span className="verify-alert-actions"><button type="button" className="ui-button-secondary" onClick={() => setResume(null)}>Not now</button>
+          <button type="button" className="ui-button-primary" disabled={!!busy} onClick={() => { const p = resume; setResume(null); void link(p); }}>Continue</button></span>
+      </div>}
       <div className="ua-card-head"><h2 id="linked-title">Linked sign-in methods</h2><p>Use another account to sign in to {session.name || session.username}.</p></div>
       {state.loading ? <div className="ua-skeleton-rows" role="status" aria-label="Loading linked accounts"><span /><span /></div>
         : state.error ? <div className="ua-row ua-row--static"><span className="ua-row-label">Linked accounts could not be loaded.</span><button type="button" className="ui-button-secondary" onClick={() => void load()}>Retry</button></div>

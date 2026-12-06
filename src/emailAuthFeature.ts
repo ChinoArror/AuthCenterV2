@@ -7,6 +7,9 @@ import { passwordProblem } from './passwordPolicy';
 import { openEmailJob, sealEmailJob } from './emailJobPayload';
 import { emailAdapter, isSuppressed, maxEmailAttempts, nextAttemptAt, permanentErrors, suppressRecipient, suppressingErrors, transientErrors } from './emailDelivery';
 import { createVersionedPasswordHash, verifyVersionedPassword } from './passwordKdf';
+import { humanCheck, recordFailure } from './humanCheck';
+import { identityFromSession, markSignInProof, requireTrust } from './trust';
+import { assessRisk } from './risk';
 import { deliverSignupGift, mayReserveSignupGift, reserveSignupGift, signupGiftCode } from './v2/signupGifts';
 
 type Ctx = any;
@@ -154,21 +157,6 @@ function assertEmailDomain(c: Ctx, email: string) {
   if (blocked.includes(domain)) return 'Disposable email addresses are not accepted. Use a personal or work address.';
   if (allowed.length && !allowed.includes(domain)) return `Addresses at ${domain || 'this domain'} are not accepted. Use an address at ${allowed.join(', ')}.`;
   return '';
-}
-
-async function verifyTurnstile(c: Ctx, token: unknown) {
-  const secret = envString(c, 'TURNSTILE_SECRET_KEY');
-  if (!secret) return { ok: false, message: 'Turnstile secret is not configured.' };
-  const body = new FormData();
-  body.set('secret', secret);
-  body.set('response', String(token || ''));
-  body.set('remoteip', getClientIp(c));
-  const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body,
-  });
-  const data: any = await response.json().catch(() => ({}));
-  return { ok: !!data.success, message: data.success ? '' : 'Turnstile verification failed.' };
 }
 
 async function incrementCounter(c: Ctx, type: string, key: string, windowMs: number, max: number) {
@@ -582,6 +570,28 @@ function renderEmail(templateName: string, payload: any) {
     return { subject: title, html, text: `Your verification code is: ${code}
 
 It expires in ${expire} minutes and can be used once. Never share it.${security}` };
+  }
+
+  if (templateName === 'verify_code') {
+    const code = String(payload.code || '');
+    const title = 'Your verification code - Auth Center';
+    const intro = `Use this code to confirm it's you before changing your security settings. It expires in ${expire} minutes and can be used once.`;
+    const html = buildEmailLayout(title, 'Confirm it’s you', intro, `<div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;text-align:center;margin:20px 0;">${escapeHtml(code)}</div>`, '', '');
+    return { subject: title, html, text: `Your verification code is: ${code}\n\nUse it to confirm it's you before changing your security settings. It expires in ${expire} minutes and can be used once. Never share it.${security}` };
+  }
+
+  if (templateName === 'security_alert' || templateName === 'admin_risk_alert') {
+    // Red for critical, orange for warnings. The risk score itself is never included.
+    const critical = templateName === 'admin_risk_alert' || payload.severity === 'critical';
+    const tone = critical ? { bar: '#dc2626', bg: '#fef2f2', text: '#991b1b', label: 'Critical security alert' } : { bar: '#ea580c', bg: '#fff7ed', text: '#9a3412', label: 'Security warning' };
+    const title = templateName === 'admin_risk_alert' ? `High-risk activity: ${String(payload.username || 'an account')}` : String(payload.title || 'Security alert').slice(0, 120);
+    const body = templateName === 'admin_risk_alert'
+      ? `The account ${String(payload.username || '')} had ${String(payload.event || 'activity')} assessed as high risk. Review it in the administrator console and decide whether to pause account functions.`
+      : `Hello ${username}, ${String(payload.body || '')}`;
+    const banner = `<div style="margin:0 0 20px;padding:12px 14px;border-left:4px solid ${tone.bar};background:${tone.bg};border-radius:8px;color:${tone.text};font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;">${tone.label}</div>`;
+    const action = templateName === 'admin_risk_alert' ? 'Review in the console' : 'Review your account';
+    const html = buildEmailLayout(`${title} - Auth Center`, title, body, '', appUrl, action).replace('<h1 ', banner + '<h1 ');
+    return { subject: `${critical ? '[Critical] ' : '[Warning] '}${title} - Auth Center`, html, text: `${tone.label}\n\n${body}\n\n${appUrl ? `${action}: ${appUrl}` : ''}${security}` };
   }
 
   if (templateName === 'login_otp') {
@@ -1028,8 +1038,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (domainError) return c.json({ ok: false, message: domainError }, 400);
     const passError = passwordProblem(password);
     if (passError) return c.json({ ok: false, message: passError }, 400);
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Turnstile verification failed.' }, 400);
+    const human = await humanCheck(c, 'register', { token: body.turnstile_token });
+    if (human) return human;
 
     const ipKey = await ipHash(c);
     const okGlobal = await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
@@ -1184,8 +1194,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (domainError) return c.json({ ok: false, message: domainError }, 400);
     const passError = passwordProblem(password);
     if (passError) return c.json({ ok: false, message: passError }, 400);
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    const human = await humanCheck(c, 'register_email', { token: body.turnstile_token });
+    if (human) return human;
     const ipKey = await ipHash(c);
     const okGlobal = await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
     const okIpHour = await incrementCounter(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
@@ -1231,8 +1241,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (!username || !password || password !== confirm || !registerCode) return c.json({ ok: false, message: 'Complete all registration fields.' }, 400);
     const passError = passwordProblem(password);
     if (passError) return c.json({ ok: false, message: passError }, 400);
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    const human = await humanCheck(c, 'register_code', { token: body.turnstile_token });
+    if (human) return human;
     const existing: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE username = ?').bind(username).first();
     if (existing) return c.json({ ok: false, message: 'That username is unavailable.' }, 409);
     const record: any = await findRegisterCode(c, registerCode);
@@ -1290,8 +1300,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
     const message = 'If this address needs verification, we will send an email.';
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    const human = await humanCheck(c, 'verify_resend', { token: body.turnstile_token });
+    if (human) return human;
     if (email) {
       const ok = await incrementCounter(c, 'verify_email_day', email, 86400000, envInt(c, 'MAX_VERIFY_EMAILS_PER_EMAIL_PER_DAY', 3));
       if (!ok) return c.json({ ok: true, message });
@@ -1321,34 +1331,37 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const isAdminIdentifier =
       identifier.toLowerCase() === String(c.env.ADMIN_USERNAME || 'admin').toLowerCase()
       || (!!adminEmail && email === adminEmail);
+    const user: any = isAdminIdentifier ? null : email
+      ? await findUserByEmail(c, email)
+      : await c.env.DB.prepare('SELECT * FROM users WHERE lower(username) = ? OR lower(name) = ? LIMIT 1').bind(identifier.toLowerCase(), identifier.toLowerCase()).first();
+    const credential: any = user ? await getUserCredential(c, user.uuid || user.id) : null;
+    // Human verification only when this network or account has failed too often, or the request looks automated.
+    const human = await humanCheck(c, 'login', { token: body.turnstile_token, accountFailures: Number(credential?.failed_login_count || 0), userId: user?.uuid || null });
+    if (human) return human;
     if (isAdminIdentifier && typeof password === 'string' && password.length > 0 && password === adminPassword(c)) {
       const admin = { uuid: 'admin', user_id: '0', username: c.env.ADMIN_USERNAME || 'admin', name: 'Admin', email: c.env.ADMIN_EMAIL || null,
         email_verified: !!c.env.ADMIN_EMAIL, role: 'admin', status: 'active', auth_provider: 'sso', cookie_expiry_days: Number(c.env.ADMIN_COOKIE_EXPIRY_DAYS || 7) };
+      markSignInProof(c, 'password');
       const { token } = await issueDurableSession(c, admin, admin, body.app_id || 'auth-center');
       await logAudit(c, 'login_success', true, { method: 'admin_password' }, 'admin');
       return redirectOrJson(c, body.redirect_uri, token, '/dash', body.app_id);
     }
-    const user: any = email
-      ? await findUserByEmail(c, email)
-      : await c.env.DB.prepare('SELECT * FROM users WHERE lower(username) = ? OR lower(name) = ? LIMIT 1').bind(identifier.toLowerCase(), identifier.toLowerCase()).first();
     const userId = user?.uuid || user?.id || null;
     if (!user) {
+      await recordFailure(c, 'login');
       await logAudit(c, 'login_failed', false, { method: 'email' }, userId);
       return c.json({ ok: false, message: generic }, 401);
     }
-    const credential: any = await getUserCredential(c, user.uuid || user.id);
     if (credential?.locked_until && Date.parse(credential.locked_until) > Date.now()) return c.json({ ok: false, message: 'Too many failed sign-in attempts. Try again later.' }, 423);
-    if (Number(credential?.failed_login_count || 0) >= 5) {
-      const turnstile = await verifyTurnstile(c, body.turnstile_token);
-      if (!turnstile.ok) return c.json({ ok: false, message: 'Complete human verification before continuing.', require_turnstile: true }, 400);
-    }
     const valid = await verifyPasswordV2(c, password, credential?.password_hash, user.password_salt, user.password_hash);
     if (!valid) {
       const failedCount = Number(credential?.failed_login_count || 0) + 1;
       const lockedUntil = failedCount >= 10 ? addMinutes(60) : failedCount >= 5 ? addMinutes(15) : null;
       await c.env.DB.prepare('UPDATE user_credentials SET failed_login_count = ?, locked_until = ? WHERE user_id = ?').bind(failedCount, lockedUntil, user.uuid || user.id).run();
       await logAudit(c, failedCount >= 5 ? 'account_locked' : 'login_failed', false, { method: 'email', failed_count: failedCount }, user.uuid || user.id);
-      return c.json({ ok: false, message: generic, require_turnstile: failedCount >= 5 }, 401);
+      await recordFailure(c, 'login');
+      if (failedCount >= 5) await assessRisk(c, user.uuid || user.id, null, 'signin_failed');
+      return c.json({ ok: false, message: generic }, 401);
     }
     if (user.status !== 'active') {
       const message = user.status === 'paused' || user.status === 'disabled' ? 'This account is paused or disabled.' : user.status === 'pending' ? 'Please verify your email before signing in.' : 'This account is unavailable.';
@@ -1361,6 +1374,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       if (!permission) return c.json({ ok: false, message: 'You do not have permission to access this application.' }, 403);
     }
     await c.env.DB.prepare('UPDATE user_credentials SET failed_login_count = 0, locked_until = NULL WHERE user_id = ?').bind(user.uuid || user.id).run();
+    markSignInProof(c, 'password');
     const { token } = await createSessionAndJwt(c, user, body.app_id || 'auth-center', body.redirect_uri);
     if (user.email) {
       await enqueueEmail(c, user.email, 'new_device_login', { username: user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
@@ -1373,8 +1387,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
     const message = 'If this address can be used to sign in, we will send a code.';
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    const human = await humanCheck(c, 'login_otp_send', { token: body.turnstile_token });
+    if (human) return human;
     if (email) {
       const allowed = await incrementCounter(c, 'login_otp_email_minute', email, 60000, 1);
       if (!allowed) return c.json({ ok: true, message });
@@ -1405,6 +1419,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       const permission = await c.env.DB.prepare('SELECT 1 FROM user_apps WHERE uuid = ? AND app_id = ? AND COALESCE(enabled, 1) = 1').bind(user.uuid || user.id, body.app_id).first();
       if (!permission) return c.json({ ok: false, message: 'You do not have permission to access this application.' }, 403);
     }
+    markSignInProof(c, 'email_code');
     const session = await createSessionAndJwt(c, user, body.app_id || 'auth-center', body.redirect_uri);
     await logAudit(c, 'login_otp_success', true, {}, user.uuid || user.id);
     return redirectOrJson(c, body.redirect_uri, session.token, user.role === 'admin' ? '/dash' : '/user', body.app_id);
@@ -1414,8 +1429,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const email = normalizeEmail(body.email);
     const message = 'If an account uses this address, we will send a password reset email.';
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
+    const human = await humanCheck(c, 'password_forgot', { token: body.turnstile_token });
+    if (human) return human;
     await logAudit(c, 'password_reset_requested', true, { email_domain: email ? emailDomain(email) : null });
     if (email) {
       const user: any = await findUserByEmail(c, email);
@@ -1486,6 +1501,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (!['github', 'google'].includes(active.user.auth_provider) || await getUserCredential(c, userId)) {
       return c.json({ ok: false, message: 'Use change password for this account.' }, 409);
     }
+    const gate = await requireTrust(c, identityFromSession(active)!, 'password_add');
+    if (gate) return gate;
     const body: any = await c.req.json().catch(() => ({}));
     const password = String(body.new_password || '');
     const problem = passwordProblem(password);
@@ -1538,14 +1555,12 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (!active) return c.json({ error: 'Authentication required' }, 401);
     const body: any = await c.req.json().catch(() => ({}));
     const newEmail = normalizeEmail(body.new_email);
-    const turnstile = await verifyTurnstile(c, body.turnstile_token);
-    if (!turnstile.ok) return c.json({ ok: false, message: 'Human verification failed. Refresh the page and try again.' }, 400);
     if (!newEmail) return c.json({ ok: false, message: 'Enter a valid email address.' }, 400);
     const domainError = assertEmailDomain(c, newEmail);
     if (domainError) return c.json({ ok: false, message: domainError }, 400);
-    const credential: any = await getUserCredential(c, active.user.uuid || active.user.id);
-    const valid = await verifyPasswordV2(c, String(body.password || ''), credential?.password_hash, active.user.password_salt, active.user.password_hash);
-    if (!valid) return c.json({ ok: false, message: 'The password is incorrect.' }, 403);
+    // A trusted session ("Verify it's you") replaces the password field and the Turnstile widget on this form.
+    const gate = await requireTrust(c, identityFromSession(active)!, 'email_change');
+    if (gate) return gate;
     const taken = await findUserByEmail(c, newEmail);
     if (taken) return c.json({ ok: false, message: 'That email address is unavailable.' }, 409);
     const token = crypto.randomUUID() + crypto.randomUUID();

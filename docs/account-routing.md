@@ -116,6 +116,8 @@ A then receives a new index.
 | Cookie theft | `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`; only a hash is stored; the cookie alone grants nothing without the live central sessions |
 | Over-retention | Browser sessions expire after 30 days and end when the last account signs out |
 
+Re-verification, 2-Step Verification, risk scoring and human checks are described in `docs/security-trust-risk.md`.
+
 Unchanged: CSRF origin guard for non-GET requests, MFA step-up, session revocation, audit events, admin console
 isolation (administrators are never part of the account list).
 

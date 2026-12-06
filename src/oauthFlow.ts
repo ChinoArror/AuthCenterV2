@@ -10,6 +10,8 @@ type Ctx = any;
 type Target = { app_id?: string; app_redirect?: string };
 type Dependencies = {
   currentSession: (c: Ctx) => Promise<any>;
+  /** Linking a provider to the signed-in account needs a trusted session ("Verify it's you"). */
+  bindAllowed?: (c: Ctx, session: any) => Promise<boolean>;
   finishLogin: (c: Ctx, user: any, target: Target, provider: OAuthProvider, asJson?: boolean) => Promise<Response>;
 };
 
@@ -220,6 +222,9 @@ export function registerOAuthFlow(app: Hono<any>, deps: Dependencies) {
     }
     if (c.req.query('bind') === '1') {
       if (!currentBind) return c.redirect('/login');
+      if (currentBind.payload.uuid !== 'admin' && deps.bindAllowed && !await deps.bindAllowed(c, currentBind)) {
+        return c.redirect('/user?' + new URLSearchParams({ to: 'connections', link: provider }));
+      }
       bindUuid = currentBind.payload.uuid;
     }
     const sid = randomSecret();

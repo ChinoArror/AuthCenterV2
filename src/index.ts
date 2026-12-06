@@ -1,8 +1,11 @@
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { identityAvailable } from './v2/identityAuthority';
-import { registerMfa } from './v2/mfa';
-import { registerAccountSecurity } from './accountSecurity';
+import { markPasskeySignIn, registerMfa, wouldRemoveLastMethod } from './v2/mfa';
+import { identityFromSession, markSignInProof, registerTrust, requireTrust, trustFor } from './trust';
+import { markSecurityAlertsRead, registerRisk, securityAlertFeed } from './risk';
+import { registerAccountSecurity, revokeStatements, securityAudit } from './accountSecurity';
+import { deviceLabel, parseClientEnv } from './clientEnv';
 import { accountIndexGuard, forgetSignedOutAccounts, registerMultiAccount } from './multiAccount';
 import { drainSignupGifts } from './v2/signupGifts';
 import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
@@ -73,6 +76,8 @@ type Bindings = {
   JWT_ISSUER?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  AUTH_MFA_ENABLED?: string;
+  AUTH_MFA_SECRET?: string;
   PASSWORD_PEPPER?: string;
   EMAIL_FROM?: string;
   EMAIL_JOB_KEY?: string;
@@ -1024,6 +1029,7 @@ app.post('/login', async (c) => {
     const permission = await c.env.DB.prepare('SELECT 1 FROM user_apps WHERE uuid = ? AND app_id = ? AND COALESCE(enabled, 1) = 1').bind(userToAuth.uuid, app_id).first();
     if (!permission) return c.json({ error: 'You do not have permission to access this application' }, 403);
   }
+  markSignInProof(c, 'password');
   const { token } = await issueDurableSession(c, userToAuth, buildTokenPayload(c, userToAuth), app_id || 'auth-center');
 
   return c.json({
@@ -1062,6 +1068,7 @@ app.post('/api/users/login', async (c) => {
   if (!isValid) return c.json({ error: 'Invalid credentials' }, 401);
   if (user.status !== 'active') return c.json({ error: user.status === 'paused' || user.status === 'disabled' ? 'Account is paused or disabled' : 'Account is not active' }, 403);
 
+  markSignInProof(c, 'password');
   await issueDurableSession(c, user, buildTokenPayload(c, user), 'auth-center');
 
   return c.json({
@@ -1243,25 +1250,48 @@ app.get('/api/session', async (c) => {
   return c.json({ active: true, user: activeSession.payload, token: activeSession.token });
 });
 
+// Notifications: Billing's feed merged with AuthCenter security alerts (ids prefixed sec_, orange or red).
 app.on(['GET','POST'],'/api/account/notifications',async c=>{
   const identity=await authenticateCookieSession(c,true);
   if (!identity) return c.json({code:'authentication_required'},401,{'Cache-Control':'no-store'});
   if (c.req.method==='POST' && c.req.header('Origin')!==getRequestOrigin(c)) {
     return c.json({code:'invalid_origin'},403,{'Cache-Control':'no-store'});
   }
+  const uuid=String(identity.payload.uuid);
+  const own=uuid!=='admin';
   const token=c.env.AUTH_REGISTRY_SYNC_TOKEN;
-  if (!c.env.BILLING_SERVICE || typeof token!=='string' || token.length<32) {
-    return c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'});
-  }
-  const target=new URL('https://billing-registry.internal/v1/internal/account-notifications');
-  if (c.req.query('summary')==='1') target.searchParams.set('summary','1');
+  const billing=c.env.BILLING_SERVICE && typeof token==='string' && token.length>=32;
   const post=c.req.method==='POST';
-  if (post && Number(c.req.header('Content-Length'))>1024) return c.json({code:'invalid_notification_selection'},400);
-  return c.env.BILLING_SERVICE.fetch(new Request(target,{
-    method:c.req.method,headers:{authorization:'Bearer '+token,
-      'x-aryuki-account-subject':identity.payload.uuid,...(post?{'content-type':'application/json'}:{})},
-    body:post ? c.req.raw.body : undefined,redirect:'manual',signal:AbortSignal.timeout(5000),
-  })).catch(()=>c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'}));
+  const call=(target:URL,body?:string)=>c.env.BILLING_SERVICE!.fetch(new Request(target,{
+    method:c.req.method,headers:{authorization:'Bearer '+token,'x-aryuki-account-subject':uuid,...(body!==undefined?{'content-type':'application/json'}:{})},
+    body,redirect:'manual',signal:AbortSignal.timeout(5000),
+  }));
+  const target=new URL('https://billing-registry.internal/v1/internal/account-notifications');
+  if (post) {
+    if (Number(c.req.header('Content-Length'))>1024) return c.json({code:'invalid_notification_selection'},400);
+    const raw=await c.req.text();
+    let selection:any={};
+    try { selection=JSON.parse(raw||'{}'); } catch { return c.json({code:'invalid_notification_selection'},400); }
+    const id=typeof selection.id==='string'?selection.id:null;
+    if (id?.startsWith('sec_')) {
+      if (own) await markSecurityAlertsRead(c.env.DB,uuid,id.slice(4));
+      return c.json({ok:true},200,{'Cache-Control':'no-store'});
+    }
+    if (selection.all===true && own) await markSecurityAlertsRead(c.env.DB,uuid,null);
+    if (!billing) return id ? c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'}) : c.json({ok:true},200,{'Cache-Control':'no-store'});
+    return call(target,raw).catch(()=>c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'}));
+  }
+  const summary=c.req.query('summary')==='1';
+  if (summary) target.searchParams.set('summary','1');
+  const security=own ? await securityAlertFeed(c.env.DB,uuid,summary).catch(()=>[]) : [];
+  let feed:any=null;
+  if (billing) {
+    const res=await call(target).catch(()=>null);
+    if (res?.ok) feed=await res.json().catch(()=>null);
+  }
+  if (!feed && !security.length) return c.json({code:'notifications_unavailable'},503,{'Cache-Control':'no-store'});
+  const items=[...security,...(feed?.items||[])].sort((a:any,b:any)=>String(b.created_at).localeCompare(String(a.created_at)));
+  return c.json({unread_count:Number(feed?.unread_count||0)+security.filter((x:any)=>!x.read).length,items},200,{'Cache-Control':'no-store'});
 });
 
 app.post('/api/auth/session/continue', async (c) => {
@@ -1734,7 +1764,7 @@ app.post('/api/user/bind-token', async (c) => {
   const activeSession = await authenticateCookieSession(c);
   if (!activeSession) return c.json({ error: 'Authentication required' }, 401);
 
-  const bindToken = await generateJWT({ action: 'bind', uuid: activeSession.user.uuid }, c.env.JWT_SECRET, 1 / 24);
+  const bindToken = await generateJWT({ action: 'bind', uuid: activeSession.user.uuid, sid: activeSession.payload.session_id }, c.env.JWT_SECRET, 1 / 24);
   return c.json({ success: true, bind_token: bindToken, uuid: activeSession.user.uuid });
 });
 
@@ -1762,6 +1792,8 @@ app.delete('/api/account/oauth-bindings/:provider', async (c) => {
   if (!oauthProvider(provider)) return c.json({ error: 'Unsupported provider' }, 400);
   const origin = c.req.header('Origin');
   if (origin && origin !== await verifiedAccountsOrigin(c)) return c.json({ error: 'Invalid origin' }, 403);
+  const gate = await requireTrust(c, identityFromSession(active)!, 'oauth_unlink');
+  if (gate) return gate;
   const result = await c.env.DB.prepare('DELETE FROM oauth_identities WHERE user_uuid = ? AND provider = ?').bind(active.user.uuid, provider).run();
   if (!result.meta?.changes) return c.json({ error: 'Binding not found' }, 404);
   if (provider === 'github') await c.env.DB.prepare('UPDATE users SET github_id = NULL WHERE uuid = ?').bind(active.user.uuid).run();
@@ -2223,6 +2255,10 @@ app.post('/api/users/:uuid/verify-password', async (c) => {
 
 registerOAuthFlow(app, {
   currentSession: (c) => authenticateCookieSession(c, true),
+  bindAllowed: async (c, session) => {
+    const id = identityFromSession(session);
+    return !!id && !await requireTrust(c, id, 'oauth_link');
+  },
   finishLogin: async (c, user, target, provider, asJson = false) => {
     const appId = target.app_id || 'auth-center';
     if (target.app_id && user.uuid !== 'admin') {
@@ -2237,6 +2273,7 @@ registerOAuthFlow(app, {
       await c.env.DB.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE uuid = ?')
         .bind(new Date().toISOString(), new Date().toISOString(), user.uuid).run();
     }
+    markSignInProof(c, 'oauth');
     const { token } = await issueDurableSession(c, user, buildTokenPayload(c, { ...user, auth_provider: provider }), appId, target.app_redirect);
     if (target.app_redirect) {
       const callback = new URL(target.app_redirect);
@@ -2257,6 +2294,26 @@ registerOAuthFlow(app, {
 
 const rpName = 'Auth Center SSO';
 
+/**
+ * Passkey changes for an end user need a trusted session ("Verify it's you"). Bind tokens from the account pages carry
+ * the session (sid); tokens minted right after a password check (legacy pages) and administrator tokens are proofs.
+ */
+async function passkeyChangeGate(c: any, payload: any, action: string): Promise<Response | null> {
+  if (payload.uuid === 'admin') {
+    // Tokens issued to Basic-auth API calls carry no session: the administrator password is checked on every call.
+    if (!payload.sid) return null;
+    const live: any = await c.env.DB.prepare('SELECT 1 FROM admin_auth_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?')
+      .bind(payload.sid, new Date().toISOString()).first();
+    if (!live) return c.json({ error: 'Sign in again to manage passkeys.', code: 'authentication_required' }, 401);
+    return requireTrust(c, { userId: 'admin', sessionId: payload.sid, email: c.env.ADMIN_EMAIL || null, emailVerified: !!c.env.ADMIN_EMAIL, name: 'Administrator' }, action);
+  }
+  if (!payload.sid) return null;
+  const row: any = await c.env.DB.prepare(`SELECT u.uuid, u.email, u.email_verified, u.name, u.username FROM auth_sessions s JOIN users u ON u.uuid = s.user_id
+    WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.status = 'active'`).bind(payload.sid, payload.uuid, new Date().toISOString()).first();
+  if (!row) return c.json({ error: 'Sign in again to manage passkeys.', code: 'authentication_required' }, 401);
+  return requireTrust(c, { userId: row.uuid, sessionId: payload.sid, email: row.email, emailVerified: !!row.email_verified, name: row.name || row.username }, action);
+}
+
 app.post('/api/passkey/generate-registration-options', async (c) => {
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) return c.json({ error: 'Missing token' }, 401);
@@ -2266,6 +2323,8 @@ app.post('/api/passkey/generate-registration-options', async (c) => {
     const payload = await verifyJWT(token, c.env.JWT_SECRET);
     if (payload.action !== 'bind') return c.json({ error: 'Invalid token action' }, 403);
     const uuid = payload.uuid;
+    const gate = await passkeyChangeGate(c, payload, 'passkey_add');
+    if (gate) return gate;
 
     const { results } = await c.env.DB.prepare('SELECT credential_id FROM passkeys WHERE uuid = ?').bind(uuid).all();
     const existingCredentials = results.map((row: any) => ({
@@ -2319,6 +2378,8 @@ app.post('/api/passkey/verify-registration', async (c) => {
 
     const challengePayload = await verifyJWT(challengeToken, c.env.JWT_SECRET);
     if (challengePayload.uuid !== uuid) return c.json({ error: 'Challenge mismatch' }, 400);
+    const gate = await passkeyChangeGate(c, payload, 'passkey_add');
+    if (gate) return gate;
 
     const body = await c.req.json();
     const origin = await verifiedAccountsOrigin(c);
@@ -2389,6 +2450,11 @@ app.delete('/api/passkey/:uuid/:id', async (c) => {
   try {
     const payload = await verifyJWT(token, c.env.JWT_SECRET);
     if (payload.action !== 'bind' || payload.uuid !== uuid) return c.json({ error: 'Unauthorized' }, 403);
+    const gate = await passkeyChangeGate(c, payload, 'passkey_delete');
+    if (gate) return gate;
+    if (await wouldRemoveLastMethod(c.env.DB, uuid, 'passkey_one')) {
+      return c.json({ error: 'This passkey is your only second step. Add another one, or turn off 2-Step Verification, before deleting it.', code: 'last_method' }, 409);
+    }
     await c.env.DB.prepare('DELETE FROM passkeys WHERE id = ? AND uuid = ?').bind(pid, uuid).run();
     return c.json({ success: true });
   } catch (e) { return c.json({ error: 'Unauthorized' }, 401); }
@@ -2510,6 +2576,8 @@ app.post('/api/passkey/verify-authentication', async (c) => {
       }
 
       setCookie(c, 'passkey_login_challenge', '', { maxAge: 0, path: '/' });
+      markSignInProof(c, 'passkey');
+      markPasskeySignIn(c, uuid);
       const { token: jwtToken } = await issueDurableSession(c, userToAuth, buildTokenPayload(c, userToAuth), appId || 'auth-center', appRedirect);
 
       if (appId && appRedirect) {
@@ -2534,7 +2602,46 @@ registerMfa(app, {
   clear: clearSessionCookies,
   sendEmail: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
   rpOrigin: (c) => verifiedAccountsOrigin(c),
+  adminUser: (c) => adminPrincipal(c),
+  adminSession: async (c) => {
+    const admin: any = await authenticateAdministrator(c);
+    return admin?.session_id ? { session_id: String(admin.session_id) } : null;
+  },
+  audit: (c, actor, event, detail) => securityAudit(c, actor, event, detail),
 });
+
+function adminPrincipal(c: any) {
+  return { uuid: 'admin', user_id: '0', name: 'Admin', username: c.env.ADMIN_USERNAME, role: 'admin', email: c.env.ADMIN_EMAIL || null,
+    email_verified: !!c.env.ADMIN_EMAIL, auth_provider: 'sso', status: 'active', cookie_expiry_days: getAdminCookieExpiryDays(c) };
+}
+
+async function adminIdentity(c: any) {
+  const admin: any = await authenticateAdministrator(c);
+  if (!admin?.session_id) return null;
+  return { userId: 'admin', sessionId: String(admin.session_id), email: c.env.ADMIN_EMAIL || null, emailVerified: !!c.env.ADMIN_EMAIL, name: 'Administrator' };
+}
+
+async function accountHasPassword(c: any, userId: string) {
+  if (userId === 'admin') return !!getAdminPassword(c);
+  if (await c.env.DB.prepare('SELECT 1 FROM user_credentials WHERE user_id = ?').bind(userId).first()) return true;
+  const user: any = await c.env.DB.prepare('SELECT auth_provider, password_hash FROM users WHERE uuid = ?').bind(userId).first();
+  return !!user?.password_hash && !['github', 'google'].includes(user.auth_provider);
+}
+
+async function checkAccountPassword(c: any, userId: string, password: string) {
+  if (!password) return false;
+  if (userId === 'admin') {
+    const expected = getAdminPassword(c);
+    if (!expected || password.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ password.charCodeAt(i);
+    return diff === 0;
+  }
+  const credential: any = await c.env.DB.prepare('SELECT password_hash FROM user_credentials WHERE user_id = ?').bind(userId).first();
+  const user: any = await c.env.DB.prepare('SELECT password_hash, password_salt FROM users WHERE uuid = ?').bind(userId).first();
+  if (!user) return false;
+  return verifyVersionedPassword(password, c.env.PASSWORD_PEPPER || '', credential?.password_hash || null, user.password_salt, user.password_hash);
+}
 
 // --- Admin Routes ---
 
@@ -2559,6 +2666,77 @@ registerAccountSecurity(app, {
   notify: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
   clearCookies: clearSessionCookies,
 });
+registerTrust(app, {
+  userIdentity: async (c) => identityFromSession(await authenticateCookieSession(c)),
+  adminIdentity,
+  verifyPassword: checkAccountPassword,
+  hasPassword: accountHasPassword,
+  sendEmail: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
+  rpOrigin: (c) => verifiedAccountsOrigin(c),
+  audit: (c, actor, event, detail, success) => securityAudit(c, actor, event, detail, success),
+});
+registerRisk(app, {
+  sendEmail: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
+  adminEmail: (c) => c.env.ADMIN_EMAIL || null,
+  aiReview: async (c, input, model, operationId) => {
+    const token = c.env.AUTH_REGISTRY_SYNC_TOKEN;
+    if (!c.env.BILLING_SERVICE || typeof token !== 'string' || token.length < 32) return { error: 'ai_unavailable' };
+    const res = await c.env.BILLING_SERVICE.fetch(new Request('https://billing-registry.internal/v1/internal/ai/risk-review', {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ model_code: model, operation_id: operationId, input }), signal: AbortSignal.timeout(35000),
+    }));
+    const data: any = await res.json().catch(() => ({}));
+    return res.ok && typeof data.text === 'string' ? { text: data.text } : { error: String(data?.error?.code || data?.code || 'ai_unavailable').slice(0, 40) };
+  },
+  revokeAll: async (c, userId) => {
+    const before: any = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM user_sessions WHERE uuid = ? AND revoked_at IS NULL').bind(userId).first();
+    await c.env.DB.batch(revokeStatements(c.env.DB, userId, 'all'));
+    return Number(before?.n || 0);
+  },
+  audit: (c, event, detail) => securityAudit(c, 'admin', event, detail),
+});
+
+// The administrator's own sign-in settings (dashboard → My sign-in & security). '/admin/*' is behind the guard.
+app.get('/admin/me/security', async (c) => {
+  const id = await adminIdentity(c);
+  if (!id) return c.json({ error: 'Sign in with an administrator session to manage your sign-in methods.', code: 'session_required' }, 401);
+  const db = c.env.DB;
+  const totp: any = await db.prepare("SELECT created_at FROM admin_mfa_totp WHERE id = 'admin'").first();
+  const { results: passkeys } = await db.prepare("SELECT id, name, created_at FROM passkeys WHERE uuid = 'admin' ORDER BY created_at").all();
+  const { results: sessions } = await db.prepare(`SELECT id, user_agent, created_at, expires_at FROM admin_auth_sessions
+    WHERE revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 50`).bind(new Date().toISOString()).all();
+  const { results: activity } = await db.prepare(`SELECT event_type, success, user_agent, created_at, detail FROM auth_audit_logs
+    WHERE user_id = 'admin' AND (event_type LIKE 'login%' OR event_type LIKE 'reauth%' OR event_type LIKE 'admin_mfa%' OR event_type LIKE 'admin_passkey%')
+    ORDER BY created_at DESC LIMIT 15`).all();
+  return c.json({
+    trust: await trustFor(c, id),
+    mfa_available: c.env.AUTH_MFA_ENABLED === 'true' && String(c.env.AUTH_MFA_SECRET || '').length >= 32,
+    authenticator: { configured: !!totp, added_at: totp ? Number(totp.created_at) : null },
+    passkeys: passkeys || [],
+    email: c.env.ADMIN_EMAIL ? String(c.env.ADMIN_EMAIL).replace(/^(.).*(@.*)$/, '$1***$2') : null,
+    sessions: (sessions || []).map((r: any) => ({ id: r.id, device: deviceLabel(parseClientEnv(r.user_agent)), created_at: r.created_at, expires_at: r.expires_at, current: r.id === id.sessionId })),
+    activity: (activity || []).map((r: any) => ({ event: r.event_type, success: !!r.success, device: r.user_agent ? deviceLabel(parseClientEnv(r.user_agent)) : null, at: r.created_at })),
+  }, 200, { 'Cache-Control': 'no-store' });
+});
+
+app.post('/admin/me/sessions/:id/revoke', async (c) => {
+  const id = await adminIdentity(c);
+  if (!id) return c.json({ error: 'Sign in with an administrator session.', code: 'session_required' }, 401);
+  const target = c.req.param('id');
+  if (target === id.sessionId) return c.json({ error: 'Use Sign out for this session.', code: 'current_session' }, 409);
+  await c.env.DB.prepare('UPDATE admin_auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').bind(new Date().toISOString(), target).run();
+  await securityAudit(c, 'admin', 'admin_session_signed_out', { session_count: 1 });
+  return c.json({ ok: true });
+});
+
+app.post('/admin/me/sessions/revoke-others', async (c) => {
+  const id = await adminIdentity(c);
+  if (!id) return c.json({ error: 'Sign in with an administrator session.', code: 'session_required' }, 401);
+  const result = await c.env.DB.prepare('UPDATE admin_auth_sessions SET revoked_at = ? WHERE id <> ? AND revoked_at IS NULL').bind(new Date().toISOString(), id.sessionId).run();
+  await securityAudit(c, 'admin', 'admin_sessions_signed_out', { session_count: Number(result.meta?.changes || 0) });
+  return c.json({ ok: true, revoked: Number(result.meta?.changes || 0) });
+});
+
 registerMultiAccount(app, {
   tokenPayload: (c, user) => buildTokenPayload(c, user),
   hasAvatar: (user) => Boolean(user.avatar_key || user.avatar_data),
@@ -2604,7 +2782,9 @@ app.get('/admin/stats/external-registrations', async (c) => {
 });
 
 app.post('/admin/bind-token', async (c) => {
-  const bindToken = await generateJWT({ action: 'bind', uuid: 'admin' }, c.env.JWT_SECRET, 1 / 24);
+  // Bound to the administrator session so passkey changes can require a recent "Verify it's you" check.
+  const id = await adminIdentity(c);
+  const bindToken = await generateJWT({ action: 'bind', uuid: 'admin', ...(id ? { sid: id.sessionId } : {}) }, c.env.JWT_SECRET, 1 / 24);
   return c.json({ success: true, bind_token: bindToken });
 });
 
