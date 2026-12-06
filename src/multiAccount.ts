@@ -29,7 +29,9 @@ type Live = { slot: Slot; row: any };
 
 type Deps = {
   tokenPayload(c: any, user: any): any;
-  avatarUrl(c: any, user: any): string | null;
+  hasAvatar(user: any): boolean;
+  /** Serves the avatar of an account already resolved inside this browser session. */
+  serveAvatar(c: any, uuid: string): Promise<Response>;
   revoke(c: any, sessionId: string): Promise<void>;
   appOrigins(c: any): Promise<string[]>;
 };
@@ -384,7 +386,9 @@ export function registerMultiAccount(app: Hono<any>, deps: Deps) {
       name: item.row.name || item.row.username,
       username: item.row.username,
       email: item.row.email || null,
-      avatar_url: deps.avatarUrl(c, item.row),
+      // Opaque, browser-session-scoped address: never carries the user UUID.
+      avatar_url: deps.hasAvatar(item.row)
+        ? `${c.get?.('ingressPublicOrigin') || c.env.PUBLIC_BASE_URL || new URL(c.req.url).origin}/api/accounts/avatar/${handle}?v=${(await sha256Hex(String(item.row.avatar_key || 'legacy'))).slice(0, 12)}` : null,
       active: item.slot.s === activeId,
       switch_token: await switchToken(c, handle),
       sign_out_token: await signOutToken(c, handle),
@@ -408,6 +412,18 @@ export function registerMultiAccount(app: Hono<any>, deps: Deps) {
     return c.json({ accounts: list, active_account_id: active?.account_id || null, active_index: active ? active.index : null, max_accounts: MAX_ACCOUNTS,
       sign_out_all_token: list.length ? await signOutAllToken(c, allHandles) : null },
       200, { ...noStore, ...(cross ? corsHeaders(origin!) : {}) });
+  });
+
+  // Avatar of one of this browser's accounts, addressed by its opaque handle. 404 for anything else.
+  app.get('/api/accounts/avatar/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return c.json({ code: 'not_found' }, 404, noStore);
+    const { target } = await findTarget(c, { account_id: id });
+    if (!target) return c.json({ code: 'not_found' }, 404, noStore);
+    const res = await deps.serveAvatar(c, target.row.uuid);
+    const out = new Response(res.body, res);
+    out.headers.set('Vary', 'Cookie');
+    return out;
   });
 
   // Same-origin only: what /user/N shows. 404 when N is not a live account of this browser session.

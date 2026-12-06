@@ -57,7 +57,8 @@ function fixture() {
   });
   registerMultiAccount(app, {
     tokenPayload: (_c, user) => ({ role: 'user', username: user.username }),
-    avatarUrl: () => null,
+    hasAvatar: (user) => Boolean(user.avatar_key || user.avatar_data),
+    serveAvatar: async (_c, uuid) => new Response('img:' + uuid, { headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=300' } }),
     revoke: (c, id) => revokeDurableSession(c, id),
     appOrigins: async () => ['https://notes.example.invalid'],
   });
@@ -265,4 +266,24 @@ test('At most five accounts: the least recently used one is signed out to make r
   assert.ok(!accounts.accounts.some((a: any) => a.username === 'alice'));
   assert.equal(live(f, 'user-a'), 0);
   assert.equal(accounts.accounts.at(-1).index, 5);
+});
+
+test('Avatars in the account list use an opaque, browser-session-scoped address', async () => {
+  const f = fixture();
+  f.sqlite.prepare("UPDATE users SET avatar_key = 'avatars/user-a/1.webp' WHERE uuid = 'user-a'").run();
+  await f.post('/test/sign-in/user-a');
+  await f.post('/test/sign-in/user-b');
+  const accounts = await f.list();
+  const alice = accounts.accounts.find((a: any) => a.username === 'alice');
+  assert.equal(accounts.accounts.find((a: any) => a.username === 'bob').avatar_url, null);
+  assert.ok(!JSON.stringify(accounts).includes('user-a'), 'no user ID in avatar addresses');
+  const path = new URL(alice.avatar_url).pathname + new URL(alice.avatar_url).search;
+  assert.match(path, /^\/api\/accounts\/avatar\/[A-Za-z0-9_-]+\?v=[0-9a-f]{12}$/);
+  const ok = await f.call(path);
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), 'img:user-a');
+  assert.match(ok.headers.get('cache-control') || '', /^private/);
+  assert.equal((await f.call('/api/accounts/avatar/not-a-real-handle')).status, 404);
+  f.jar.clear();
+  assert.equal((await f.call(path)).status, 404, 'another browser cannot use the address');
 });

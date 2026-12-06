@@ -211,8 +211,11 @@ button[aria-busy='true'] { cursor: progress; }
 
 /* ---------- Motion ---------- */
 @media (prefers-reduced-motion: no-preference) {
-  .menu-popover, .ui-calendar { transition: opacity var(--motion-normal) ease, translate var(--motion-normal) var(--motion-ease), display var(--motion-normal) allow-discrete, overlay var(--motion-normal) allow-discrete; }
-  .menu-popover:popover-open, .ui-calendar:popover-open { opacity: 1; translate: 0 0; }
+  /* Closed state is the exit target: it fades out quickly instead of staying fully visible until display flips. */
+  .menu-popover, .ui-calendar { opacity: 0; translate: 0 -4px;
+    transition: opacity var(--motion-fast) ease, translate var(--motion-fast) ease, display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete; }
+  .menu-popover:popover-open, .ui-calendar:popover-open { opacity: 1; translate: 0 0;
+    transition-duration: var(--motion-normal); transition-timing-function: ease, var(--motion-ease), linear, linear; }
   @starting-style { .menu-popover:popover-open, .ui-calendar:popover-open { opacity: 0; translate: 0 -6px; } }
   dialog.ui-drawer[open] { animation: drawer-in var(--motion-slow) var(--motion-ease); }
   @keyframes drawer-in { from { transform: translateX(32px); opacity: 0; } }

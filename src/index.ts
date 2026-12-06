@@ -1696,8 +1696,10 @@ app.get('/api/avatar/:uuid/original', async (c) => {
   return c.json({ error: 'Avatar not found' }, 404);
 });
 
-app.get('/api/avatar/:uuid', async (c) => {
-  const uuid = c.req.param('uuid');
+app.get('/api/avatar/:uuid', (c) => serveAvatar(c, c.req.param('uuid'), 'public, max-age=86400'));
+
+// Serves a user's current avatar. cacheControl overrides the stored metadata (private for session-scoped addresses).
+async function serveAvatar(c: any, uuid: string, cacheControl: string) {
   const user: any = await c.env.DB.prepare(
     'SELECT avatar_key, avatar_data FROM users WHERE uuid = ?'
   ).bind(uuid).first();
@@ -1711,7 +1713,7 @@ app.get('/api/avatar/:uuid', async (c) => {
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
-    headers.set('cache-control', headers.get('cache-control') || 'public, max-age=86400');
+    headers.set('cache-control', cacheControl.startsWith('private') ? cacheControl : headers.get('cache-control') || cacheControl);
     return new Response(object.body, { headers });
   }
 
@@ -1720,13 +1722,13 @@ app.get('/api/avatar/:uuid', async (c) => {
     return new Response(parsed.body, {
       headers: {
         'content-type': parsed.contentType,
-        'cache-control': 'public, max-age=86400',
+        'cache-control': cacheControl,
       }
     });
   }
 
   return c.json({ error: 'Avatar not found' }, 404);
-});
+}
 
 app.post('/api/user/bind-token', async (c) => {
   const activeSession = await authenticateCookieSession(c);
@@ -2559,7 +2561,8 @@ registerAccountSecurity(app, {
 });
 registerMultiAccount(app, {
   tokenPayload: (c, user) => buildTokenPayload(c, user),
-  avatarUrl: (c, user) => buildAvatarUrl(c, user.uuid, user.avatar_key, user.avatar_data),
+  hasAvatar: (user) => Boolean(user.avatar_key || user.avatar_data),
+  serveAvatar: (c, uuid) => serveAvatar(c, uuid, 'private, max-age=300'),
   revoke: (c, id) => revokeSession(c, id),
   appOrigins: async (c) => {
     const { results } = await c.env.DB.prepare(`SELECT callback_url AS url FROM apps WHERE status = 'active'
