@@ -169,7 +169,7 @@ export default function UserPasskeyManage() {
     <UserPortalScaffold
       title="Passkeys"
       description="Manage passkeys with your current login session. No extra password prompt is required."
-      actions={<UserLogoutButton />}
+      session={session}
     >
       {loading || !session ? (
         <UserPortalLoading label="Loading passkeys..." />

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash2, Shield, Settings, Activity, BarChart3, PieChart, Clock, ExternalLink, Github, Zap, Globe, Database, Code2, Box, Layers, Cpu, Rocket, Star, Sparkles, Bot, Wifi, Lock, Palette, Ticket, Mail } from 'lucide-react';
+import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash2, Shield, Settings, Activity, BarChart3, PieChart, Clock, ExternalLink, Github, Zap, Globe, Database, Code2, Box, Layers, Cpu, Rocket, Star, Sparkles, Bot, Wifi, Lock, Palette, Ticket, Mail, X } from 'lucide-react';
 import { Routes, Route, useNavigate, Link, useLocation, Navigate } from 'react-router-dom';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Legend } from 'recharts';
 import UserProfile from './UserProfile';
@@ -9,7 +9,9 @@ import ChangePassword from './ChangePassword';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
 import AppDetails from './AppDetails';
-import { AccountNotices, AccountNoticesPage } from './AccountNotices';
+import { AccountNoticesPage } from './AccountNotices';
+import { AppTopBar } from './AppTopBar';
+import { ImageFileInput } from './ImageFileInput';
 import AppVersionForm from './AppVersionForm';
 import AdminPasskeyManage from './AdminPasskeyManage';
 import UserPasskeyManage from './UserPasskeyManage';
@@ -64,7 +66,7 @@ function roundToTwo(value: number) {
 
 function formatCompactNumber(value: number | string | null | undefined) {
   const numericValue = typeof value === 'string' ? Number(value) : value ?? 0;
-  if (!Number.isFinite(numericValue)) return '0.00';
+  if (!Number.isFinite(numericValue)) return '0';
 
   let scaledValue = numericValue;
   let unitIndex = 0;
@@ -80,7 +82,8 @@ function formatCompactNumber(value: number | string | null | undefined) {
     roundedValue = roundToTwo(scaledValue);
   }
 
-  return `${roundedValue.toFixed(2)}${NUMBER_UNITS[unitIndex]}`;
+  const text = unitIndex === 0 && Number.isInteger(roundedValue) ? String(roundedValue) : roundedValue.toFixed(2).replace(/\.?0+$/, '');
+  return `${text}${NUMBER_UNITS[unitIndex]}`;
 }
 
 function formatPercent(value: number) {
@@ -322,6 +325,15 @@ function Dashboard() {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState('users');
+  const [navOpen, setNavOpen] = useState(false);
+  // Phone navigation drawer: Escape closes it from anywhere, and focus moves into it when it opens.
+  useEffect(() => {
+    if (!navOpen) return;
+    document.querySelector<HTMLElement>('#admin-sidebar nav button')?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
   const [users, setUsers] = useState<any[]>([]);
   const [apps, setApps] = useState<any[]>([]);
   const [appVersionFilter,setAppVersionFilter]=useState("all");
@@ -336,6 +348,7 @@ function Dashboard() {
 
   // Stats state
   const [statsData, setStatsData] = useState<any>(null);
+  const [statsProblem, setStatsProblem] = useState<'' | 'not_configured' | 'unavailable'>('');
   const [loadingStats, setLoadingStats] = useState(false);
 
   // SSO Session Flow State
@@ -579,6 +592,10 @@ function Dashboard() {
       if (res.ok) {
         const data = normalizeAnalyticsPayload(await res.json());
         setStatsData(data);
+        setStatsProblem('');
+      } else {
+        const body = await res.json().catch(() => ({}));
+        setStatsProblem(body.error === 'analytics_not_configured' ? 'not_configured' : 'unavailable');
       }
     } catch (e) {
       console.error(e);
@@ -824,12 +841,14 @@ function Dashboard() {
 
   return (
     <div data-theme={theme} className="dashboard-theme fixed inset-0 overflow-hidden flex flex-col md:flex-row">
+      {navOpen && <button type="button" className="fixed inset-0 z-30 md:hidden" style={{ background: 'rgb(0 0 0 / 0.4)', border: 0 }} aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
       <motion.aside
+        id="admin-sidebar"
         initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-        className="ui-shell-sidebar w-full md:w-[280px] border-b md:border-b-0 md:border-r flex flex-col z-10 relative flex-shrink-0"
+        className={`ui-shell-sidebar ac-drawer fixed inset-y-0 left-0 z-40 w-[min(320px,86vw)] border-r md:static md:z-10 md:w-[280px] flex flex-col flex-shrink-0 ${navOpen ? 'is-open' : ''}`}
       >
         <div className="p-4 md:p-6">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="ui-logo-badge">
                 <Activity className="w-5 h-5" />
@@ -839,26 +858,13 @@ function Dashboard() {
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">Unified identity workspace</p>
               </div>
             </div>
-            <motion.button onClick={handleLogout} className="ui-icon-button md:hidden" title="Sign Out">
-              <LogOut className="w-4 h-4" />
-            </motion.button>
+            <button type="button" onClick={() => setNavOpen(false)} className="ui-icon-button md:hidden" aria-label="Close navigation">
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          {adminName && (
-            <motion.div
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="ui-card-subtle mt-5 flex items-center justify-between gap-3 p-4 md:block"
-            >
-              <p className="mb-0 text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)] md:mb-2">Signed in</p>
-              <p className="truncate bg-gradient-to-r from-purple-300 to-blue-300 bg-clip-text text-sm font-bold text-transparent md:text-lg">
-                Hi, {adminName} 👋
-              </p>
-            </motion.div>
-          )}
         </div>
 
-        <nav className="ui-modal-scroll flex md:flex-col overflow-x-auto md:overflow-y-auto px-4 pb-2 md:pb-3 md:space-y-1 w-full no-scrollbar">
+        <nav aria-label="Admin sections" className="ui-modal-scroll flex flex-col overflow-y-auto px-4 pb-3 space-y-1 w-full">
           {[
             { id: 'users', icon: Users, label: 'Users' },
             { id: 'apps', icon: LayoutGrid, label: 'Applications' },
@@ -871,7 +877,8 @@ function Dashboard() {
               key={tab.id}
               data-active={activeTab === tab.id}
               whileTap={{ scale: 0.98 }}
-              onClick={() => setActiveTab(tab.id)}
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+              onClick={() => { setActiveTab(tab.id); setNavOpen(false); }}
               className="ui-nav-pill flex-shrink-0 flex items-center gap-2 md:gap-3 px-4 py-2.5 md:py-2.5 font-medium transition-all duration-300"
             >
               <tab.icon className="w-5 h-5" />
@@ -880,39 +887,22 @@ function Dashboard() {
           ))}
         </nav>
 
-        <div className="hidden md:block p-3 mt-auto mb-3">
-          <motion.button
-            whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }}
-            onClick={handleLogout}
-            className="ui-button-secondary w-full flex items-center gap-3 justify-start"
-          >
-            <LogOut className="w-5 h-5 text-[var(--danger)]" />
-            Sign Out
-          </motion.button>
-        </div>
       </motion.aside>
 
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden z-10 relative bg-[var(--bg)]">
+        <AppTopBar
+          menu={{ open: navOpen, onToggle: () => setNavOpen(open => !open), controls: 'admin-sidebar' }}
+          account={{
+            name: adminName || 'Admin', subtitle: 'Administrator', theme, onTheme: setTheme, onSignOut: handleLogout,
+            links: [
+              { label: 'Passkeys', href: '/admin/passkey' },
+              { label: 'Account security', href: '/admin/security' },
+              { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' },
+              { label: 'User guide', href: '/user/docs' },
+            ],
+          }}
+        />
         <div className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-8 lg:p-10">
-          <div className="ui-page-header mb-8 p-5 md:p-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)] mb-2">Admin Workspace</p>
-              <h1 className="text-2xl md:text-3xl font-bold text-[var(--text-primary)]">Manage authentication, apps, and usage</h1>
-              <p className="text-sm md:text-base text-[var(--text-secondary)] mt-2">A cleaner, token-driven dashboard with consistent cards, light and dark modes, and the same underlying product logic.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <AccountNotices />
-              <ThemeToggle theme={theme} onChange={setTheme} />
-              <Link
-                to={`/admin/passkey`}
-                className="ui-button-secondary inline-flex items-center gap-2 no-underline"
-                title="Manage Passkeys for Admin"
-              >
-                <KeyRound className="w-4 h-4 text-[var(--primary)]" />
-                Passkeys
-              </Link>
-            </div>
-          </div>
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -931,7 +921,7 @@ function Dashboard() {
 
                 <div className="grid lg:grid-cols-3 gap-8">
                   {/* Create form */}
-                  <div className="lg:col-span-1">
+                  <div className="min-w-0 lg:col-span-1">
                     <div className="bg-white/5 backdrop-blur-lg border border-white/10 p-6 rounded-3xl shadow-xl hover:shadow-purple-500/10 transition-shadow">
                       <h3 className="text-xl font-semibold mb-6 flex items-center gap-2">
                         <Plus className="text-purple-400 w-5 h-5" /> New User
@@ -943,10 +933,11 @@ function Dashboard() {
                         <PasswordStrength password={createPasswordInput} />
                         <DatePicker name="birthday" placeholder="Birthday" />
                         <label className="block rounded-xl border border-dashed border-white/10 bg-black/20 px-4 py-3 text-sm text-white/60">
-                          Avatar (Optional)
-                          <input name="avatar" type="file" accept="image/*" className="mt-2 block w-full text-xs text-white/50 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-white" />
+                          Avatar (optional)
+                          <ImageFileInput name="avatar" />
                         </label>
-                        <input name="cookie_expiry_days" type="number" placeholder="Session Expiry (Days)" defaultValue={7} className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-purple-500 outline-none transition-all placeholder-white/30 text-white" />
+                        <label htmlFor="create-user-session-days" className="block text-sm text-[var(--text-secondary)]">Session length (days)</label>
+                        <input id="create-user-session-days" name="cookie_expiry_days" type="number" min="1" placeholder="Session length (days)" defaultValue={7} className="w-full bg-black/30 border border-white/5 rounded-xl px-4 py-3 focus:ring-2 focus:ring-purple-500 outline-none transition-all placeholder-white/30 text-white" />
                         <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-medium py-3 rounded-xl shadow-lg transition-colors mt-2">
                           Create User
                         </motion.button>
@@ -955,7 +946,7 @@ function Dashboard() {
                   </div>
 
                   {/* Users list */}
-                  <div className="lg:col-span-2 space-y-4">
+                  <div className="min-w-0 lg:col-span-2 space-y-4">
                     {loading ? <div className="text-center py-10 text-white/50 animate-pulse">Loading users...</div> :
                       users.map((u: any) => (
                         <motion.div
@@ -964,7 +955,7 @@ function Dashboard() {
                           className="bg-white/5 hover:bg-white/10 backdrop-blur-md border border-white/10 p-5 rounded-2xl flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-all group"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                               <Link to={`/@${u.username}`} className="font-semibold text-lg hover:underline text-purple-300 transition-colors flex items-center gap-1">
                                 {u.name} <ExternalLink className="w-4 h-4 opacity-50" />
                               </Link>
@@ -1021,11 +1012,11 @@ function Dashboard() {
                 </header>
 
                 <div className="grid lg:grid-cols-3 gap-8">
-                  <div className="lg:col-span-1">
+                  <div className="min-w-0 lg:col-span-1">
                     <AppVersionForm onChanged={()=>void fetchApps()} />
                   </div>
 
-                  <div className="lg:col-span-2 grid gap-4 grid-cols-1 md:grid-cols-2">
+                  <div className="min-w-0 lg:col-span-2 grid gap-4 grid-cols-1 md:grid-cols-2">
                     <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
                       <p>{apps.filter(a=>a.app_version==="legacy").length} Legacy · {apps.filter(a=>a.app_version==="v2" && a.status!=="pending").length} V2</p>
                       <label>Version <select className="ui-input" value={appVersionFilter} onChange={event=>setAppVersionFilter(event.target.value)}><option value="all">All</option><option value="legacy">Legacy</option><option value="v2">V2</option></select></label>
@@ -1140,7 +1131,6 @@ function Dashboard() {
 
               const browsersData = getBreakdown('browser');
               const countriesData = getBreakdown('country', 10);
-              const eventTypeData = getBreakdown('event_type', 3);
               const appsData = getBreakdown('app_id').map(item => ({
                 ...item,
                 name: apps.find(a => a.app_id === item.name)?.display_name || item.name
@@ -1159,28 +1149,27 @@ function Dashboard() {
                         System Analytics
                       </h1>
                       <p className="text-white/50 text-lg">Access analytics for the last 7 days across your Auth ecosystem.</p>
-                      <p className="text-white/30 text-sm mt-3">
-                        Metrics below cover only the last 7 days and are aggregated from access events only: <span className="text-white/55">page_view</span>, <span className="text-white/55">login_success</span>, and <span className="text-white/55">sso_auto_login</span>. Quota writes are excluded.
-                      </p>
-                      <div className="flex flex-wrap gap-2 mt-4">
-                        {eventTypeData.map((event: any) => (
-                          <span key={event.name} className="px-3 py-1.5 rounded-full border border-white/10 bg-black/20 text-xs text-white/60">
-                            {event.name}: {formatCompactNumber(event.value)}
-                          </span>
-                        ))}
-                      </div>
+                      <p className="text-white/30 text-sm mt-3">Counts page visits and sign-ins only.</p>
                     </div>
                     <div className="flex items-center gap-3 relative">
-                      <button onClick={fetchStats} className={`p-4 rounded-2xl border border-white/10 bg-white/5 text-white/70 hover:bg-white/10 transition-all hover:scale-105 active:scale-95 ${loadingStats ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                      <button type="button" onClick={fetchStats} aria-label="Refresh statistics" className={`p-4 rounded-2xl border border-white/10 bg-white/5 text-white/70 hover:bg-white/10 transition-all hover:scale-105 active:scale-95 ${loadingStats ? 'opacity-50 cursor-not-allowed' : ''}`}>
                         <Activity className={`w-6 h-6 ${loadingStats ? 'animate-spin' : ''}`} />
                       </button>
                     </div>
                   </header>
 
+                  {statsProblem && (
+                    <div role="status" className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">
+                      {statsProblem === 'not_configured'
+                        ? 'Visitor analytics are not set up for this deployment yet, so the figures below are empty. Registration statistics above are recorded separately.'
+                        : 'Visitor analytics are temporarily unavailable. Try refreshing in a few minutes.'}
+                    </div>
+                  )}
+
                   {/* KPI Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                     {[
-                      { label: 'Total Visits', value: totalVisitsDisplay, sub: 'Access events counted, compacted to K/M/G', icon: Activity, color: 'blue' },
+                      { label: 'Total Visits', value: totalVisitsDisplay, sub: 'Page visits and sign-ins', icon: Activity, color: 'blue' },
                       { label: 'Unique Visitors', value: uniqueUsers, sub: 'Distinct user IDs', icon: Users, color: 'purple' },
                       { label: 'Top Browser', value: topBrowser, sub: 'Preferred environment', icon: Globe, color: 'emerald' },
                       { label: 'Hot Application', value: topApp, sub: 'Most active access source', icon: Zap, color: 'amber' },
@@ -1312,13 +1301,6 @@ function Dashboard() {
 
                   <CountrySharePanel countries={countriesData} topCountry={topCountry} totalEvents={totalEvents} />
 
-                  {/* JSON Footer for debugging */}
-                  <details className="mt-12 text-white/10 text-xs">
-                    <summary className="cursor-pointer hover:text-white/30 transition-colors">Raw Analytics Payload (last 7 days, access events only)</summary>
-                    <pre className="p-4 bg-black/40 rounded-3xl border border-white/5 mt-4 overflow-auto max-h-64">
-                      {JSON.stringify(rawData, null, 2)}
-                    </pre>
-                  </details>
                 </div>
               )
             })()}

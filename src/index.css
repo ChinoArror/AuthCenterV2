@@ -11,6 +11,24 @@
   color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-overlay);
 }
 
+.ac-topbar {
+  position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:.75rem; min-height:64px;
+  padding:.6rem clamp(1rem,3vw,2.5rem); background:color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:blur(10px); border-bottom:1px solid var(--border);
+}
+.ac-topbar-brand { display:inline-flex; align-items:center; gap:.6rem; min-width:0; font-weight:700; color:var(--text-primary); text-decoration:none; }
+.ac-topbar-actions { margin-inline-start:auto; display:flex; align-items:center; gap:.6rem; }
+@media (min-width: 768px) { .ac-mobile-only { display:none; } }
+.ac-avatar { border-radius:50%; overflow:hidden; font-weight:750; background:var(--surface-alt); color:var(--text-primary); }
+.ac-avatar img { width:100%; height:100%; object-fit:cover; }
+.ac-account-popup:popover-open { display:grid; gap:.75rem; }
+.ac-account-link { display:flex; align-items:center; min-height:44px; font-weight:550; }
+/* Phones: the admin sidebar becomes a drawer opened from the top bar, so no navigation item is cut off. */
+@media (max-width: 767px) {
+  .ac-drawer { background:var(--surface); transform:translateX(-105%); visibility:hidden; transition:transform .2s ease, visibility 0s linear .2s; }
+  .ac-drawer.is-open { transform:none; visibility:visible; transition:transform .2s ease; }
+}
+
 :root {
   --bg: #f5f5f5;
   --surface: #ffffff;

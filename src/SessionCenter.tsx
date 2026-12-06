@@ -82,7 +82,7 @@ export default function SessionCenter() {
     <UserPortalScaffold
       title="Login Sessions"
       description="Review where your account is signed in and close any session you no longer trust."
-      actions={<UserLogoutButton />}
+      session={session}
     >
       {loading || !session ? (
         <UserPortalLoading label="Loading session inventory..." />

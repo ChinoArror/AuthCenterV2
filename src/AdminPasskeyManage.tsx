@@ -1,9 +1,10 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Edit2, Key, LogOut, Shield, Trash2 } from 'lucide-react';
+import { ArrowLeft, Edit2, Key, Trash2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { startRegistration } from '@simplewebauthn/browser';
-import { ThemeToggle, useThemeMode } from './theme';
+import { useThemeMode } from './theme';
+import { AppTopBar } from './AppTopBar';
 import { adminRequest } from './adminSessionClient';
 
 const API_BASE = '';
@@ -190,34 +191,27 @@ export default function AdminPasskeyManage() {
 
   return (
     <div data-theme={theme} className="dashboard-theme min-h-screen bg-[var(--bg)] text-[var(--text-primary)]">
+      <AppTopBar account={{
+        name: localStorage.getItem('sso_admin_name') || 'Admin', subtitle: 'Administrator', theme, onTheme: setTheme,
+        onSignOut: () => void logoutAdmin(),
+        links: [
+          { label: 'Admin workspace', href: '/dash' },
+          { label: 'Account security', href: '/admin/security' },
+          { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' },
+        ],
+      }} />
       <div className="mx-auto max-w-5xl p-4 md:p-8">
         <div className="ui-page-header mb-6 flex flex-col gap-4 p-5 md:p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="ui-logo-badge">
-              <Shield className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1 text-[12px] font-semibold text-[var(--text-secondary)]">
-                <Key className="h-3.5 w-3.5 text-[var(--primary)]" />
-                Admin security
-              </div>
-              <h1 className="mt-3 text-2xl font-bold text-[var(--text-primary)] md:text-3xl">Admin Passkeys</h1>
-              <p className="mt-2 max-w-2xl text-sm text-[var(--text-secondary)] md:text-base">
-                This page uses your existing admin login state and manages only the administrator&apos;s passkeys.
-              </p>
-            </div>
+          <div>
+            <h1 className="text-2xl font-bold text-[var(--text-primary)] md:text-3xl">Admin passkeys</h1>
+            <p className="mt-2 max-w-2xl text-sm text-[var(--text-secondary)] md:text-base">
+              Sign in to the admin workspace with a passkey instead of a password.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <ThemeToggle theme={theme} onChange={setTheme} />
-            <Link to="/dash" className="ui-button-secondary inline-flex items-center gap-2 no-underline">
-              <ArrowLeft className="h-4 w-4" />
-              Back
-            </Link>
-            <button type="button" className="ui-button-secondary inline-flex items-center gap-2" onClick={logoutAdmin}>
-              <LogOut className="h-4 w-4" />
-              Sign Out
-            </button>
-          </div>
+          <Link to="/dash" className="ui-button-secondary inline-flex items-center gap-2 no-underline">
+            <ArrowLeft className="h-4 w-4" />
+            Back to admin workspace
+          </Link>
         </div>
 
         <div className="mx-auto max-w-3xl space-y-4">

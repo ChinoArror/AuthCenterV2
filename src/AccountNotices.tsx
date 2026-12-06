@@ -71,10 +71,13 @@ export function AccountNotices({page=false}:{page?:boolean}) {
 
 export function AccountNoticesPage() {
   const {theme,setTheme}=useThemeMode();
-  return <main className="dashboard-theme min-h-dvh p-4 md:p-8" data-theme={theme}>
-    <div className="mx-auto grid max-w-3xl gap-4">
-      <div className="flex items-center justify-between"><a href="/">Aryuki AuthCenter</a><ThemeToggle theme={theme} onChange={setTheme}/></div>
-      <AccountNotices page />
+  return <div className="dashboard-theme min-h-dvh" data-theme={theme}>
+    <div className="ac-topbar">
+      <a href="/" className="ac-topbar-brand">Auth Center</a>
+      <div className="ac-topbar-actions"><ThemeToggle theme={theme} onChange={setTheme}/></div>
     </div>
-  </main>;
+    <main className="mx-auto grid max-w-3xl gap-4 p-4 md:p-8">
+      <AccountNotices page />
+    </main>
+  </div>;
 }

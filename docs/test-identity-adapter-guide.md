@@ -1,10 +1,6 @@
-# 测试身份适配指南
+# Test identity adapter guide
 
-主文档位置：
-
-[developer-guides/en/test-identity-integration.md](../developer-guides/en/test-identity-integration.md)
-
-该文档说明 Test Identity 的 JWT 字段、`data_scope` 权限模型、旧 subapp 兼容策略、新 subapp 中间件适配方式，以及 API 使用量上报方法。
+See the [Test Identity integration guide](../developer-guides/en/test-identity-integration.md) for JWT fields, the `data_scope` permission model, legacy SubApp compatibility, middleware, and usage reporting.
 
 ## V2.4 compatibility note
 

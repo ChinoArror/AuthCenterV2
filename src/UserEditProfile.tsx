@@ -103,7 +103,7 @@ export default function UserEditProfile() {
     <UserPortalScaffold
       title="Edit Profile"
       description="Update your full name, birthday, and avatar from a dedicated profile settings page."
-      actions={<UserLogoutButton />}
+      session={session}
     >
       {loading || !session ? (
         <UserPortalLoading label="Loading your profile settings..." />

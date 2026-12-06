@@ -1,7 +1,8 @@
 import React from 'react';
 import { Activity, LogOut, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ThemeToggle, useThemeMode } from './theme';
+import { useThemeMode } from './theme';
+import { AppTopBar } from './AppTopBar';
 
 export const API_BASE = '';
 
@@ -114,36 +115,41 @@ export function UserPortalScaffold({
   title,
   description,
   actions,
+  session,
   children,
 }: {
   title: string;
   description: string;
   actions?: React.ReactNode;
+  session?: ActiveUserSession | null;
   children: React.ReactNode;
 }) {
   const { theme, setTheme } = useThemeMode('dark');
+  const navigate = useNavigate();
+  const signOut = async () => {
+    await logoutUser();
+    navigate('/users', { replace: true });
+  };
 
   return (
     <div data-theme={theme} className="dashboard-theme min-h-screen bg-[var(--bg)] text-[var(--text-primary)]">
+      <AppTopBar account={{
+        name: session?.name || session?.username || '', subtitle: session?.username ? '@' + session.username : 'Personal account',
+        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(),
+        links: [
+          ...(session?.uuid ? [{ label: 'Your account', href: '/user/' + encodeURIComponent(session.uuid) }] : []),
+          { label: 'Billing', href: 'https://billing.aryuki.com/user' },
+          { label: 'Account security', href: '/account/security' },
+          { label: 'User guide', href: '/user/docs' },
+        ],
+      }} />
       <div className="mx-auto max-w-5xl p-4 md:p-8">
         <div className="ui-page-header mb-6 flex flex-col gap-4 p-5 md:p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="ui-logo-badge">
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1 text-[12px] font-semibold text-[var(--text-secondary)]">
-                <Activity className="w-3.5 h-3.5 text-[var(--primary)]" />
-                User workspace
-              </div>
-              <h1 className="mt-3 text-2xl font-bold text-[var(--text-primary)] md:text-3xl">{title}</h1>
-              <p className="mt-2 max-w-2xl text-sm text-[var(--text-secondary)] md:text-base">{description}</p>
-            </div>
+          <div>
+            <h1 className="text-2xl font-bold text-[var(--text-primary)] md:text-3xl">{title}</h1>
+            <p className="mt-2 max-w-2xl text-sm text-[var(--text-secondary)] md:text-base">{description}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <ThemeToggle theme={theme} onChange={setTheme} />
-            {actions}
-          </div>
+          {actions && <div className="flex flex-wrap items-center gap-3">{actions}</div>}
         </div>
         {children}
       </div>

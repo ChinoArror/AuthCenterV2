@@ -62,7 +62,7 @@ export default function ChangePassword() {
     <UserPortalScaffold
       title="Change Password"
       description="You are already verified through your current session, so you only need to enter the new password."
-      actions={<UserLogoutButton />}
+      session={session}
     >
       {loading || !session ? (
         <UserPortalLoading label="Checking your session..." />

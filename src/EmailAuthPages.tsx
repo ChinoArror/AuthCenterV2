@@ -5,6 +5,8 @@ import { CheckCircle2, Fingerprint, Github, KeyRound, LogOut, Mail, Moon, Refres
 import { AnimatePresence, motion } from 'motion/react';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { ThemeToggle, useThemeMode } from './theme';
+import { AppTopBar } from './AppTopBar';
+import { ImageFileInput } from './ImageFileInput';
 import LegalFooter from './LegalFooter';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
@@ -70,27 +72,37 @@ function AuthFrame({ title, children, login = false }: { title: string; children
   );
 }
 
-function WideFrame({ title, children }: { title: string; children: React.ReactNode }) {
+/** Signed-in page frame with the shared global header (notifications and account avatar in the top-right). */
+function WideFrame({ title, admin = false, user, children }: { title: string; admin?: boolean; user?: any; children: React.ReactNode }) {
   const { theme, setTheme } = useThemeMode('dark');
+  const signOut = async () => {
+    await fetch(`${API_BASE}/api/logout`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    if (admin) { localStorage.removeItem('sso_admin_auth'); localStorage.removeItem('sso_admin_name'); }
+    window.location.href = '/login';
+  };
+  const links = admin
+    ? [{ label: 'Admin workspace', href: '/dash' }, { label: 'Passkeys', href: '/admin/passkey' }, { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' }]
+    : [...(user?.uuid ? [{ label: 'Your account', href: '/user/' + encodeURIComponent(user.uuid) }] : []),
+      { label: 'Billing', href: 'https://billing.aryuki.com/user' }, { label: 'User guide', href: '/user/docs' }];
   return (
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)]">
+      <AppTopBar account={{
+        name: admin ? (localStorage.getItem('sso_admin_name') || 'Admin') : (user?.name || user?.username || ''),
+        subtitle: admin ? 'Administrator' : user?.username ? '@' + user.username : 'Personal account',
+        avatarUrl: admin ? null : user?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), links,
+      }} />
       <main className="mx-auto w-full max-w-6xl px-4 py-5 md:px-8 md:py-8">
-        <div className="mb-6 flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="ui-logo-badge h-11 w-11">
-              <Shield className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Auth Center</p>
-              <h1 className="truncate text-2xl font-bold text-[var(--text-primary)]">{title}</h1>
-            </div>
-          </div>
-          <ThemeToggle theme={theme} onChange={setTheme} />
-        </div>
+        <h1 className="mb-6 text-2xl font-bold text-[var(--text-primary)] md:text-3xl">{title}</h1>
         {children}
       </main>
     </div>
   );
+}
+
+// Session timestamps arrive as epoch seconds or ISO strings; show them as readable local times.
+function formatSessionTime(value: unknown) {
+  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(String(value ?? ''));
+  return Number.isNaN(date.getTime()) ? 'at an unknown time' : date.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -518,7 +530,7 @@ export function RegisterEmailPage() {
         <Field label="Register code"><input readOnly={!!invitation} value={form.register_code} onChange={(event) => setForm({ ...form, register_code: event.target.value })} /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Birthday"><input type="date" value={form.birthday} onChange={(event) => setForm({ ...form, birthday: event.target.value })} /></Field>
-          <Field label="Avatar"><input type="file" accept="image/*" onChange={(event) => readAvatar(event.target.files?.[0])} /></Field>
+          <Field label="Avatar"><ImageFileInput onFile={(file) => readAvatar(file)} /></Field>
         </div>
         <button className="ui-button-primary w-full" disabled={loading || inviteLoading || (!!inviteToken && !invitation) || (!invitation && (!rules?.email_registration_allowed || rules.external_registration_enabled === false))}>{loading ? 'Creating...' : 'Continue'}</button>
       </form>
@@ -1019,9 +1031,9 @@ export function AccountSecurityPage() {
   };
 
   return (
-    <WideFrame title="Account Security">
+    <WideFrame title="Account security" user={user}>
       {!user ? <Notice>Loading...</Notice> : (
-        <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="ui-card p-5 md:p-6">
             <div className="mb-5 grid gap-3 sm:grid-cols-2">
               <div className="ui-card-subtle p-4">
@@ -1071,7 +1083,7 @@ export function AccountSecurityPage() {
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 font-medium"><Smartphone className="h-4 w-4" />{session.id === currentSessionId ? 'Current device' : 'Signed-in device'}</p>
                     <p className="mt-1 truncate text-xs text-[var(--text-secondary)]">{session.user_agent || 'Unknown user agent'}</p>
-                    <p className="mt-1 text-xs text-[var(--text-tertiary)]">IP hash: {session.ip_hash || 'N/A'} · {session.created_at}</p>
+                    <p className="mt-1 text-xs text-[var(--text-tertiary)]">Signed in {formatSessionTime(session.created_at)}{session.revoked_at ? ' · Signed out' : ''}</p>
                   </div>
                   <button className="ui-button-secondary" onClick={() => revoke(session.id)} disabled={!!session.revoked_at}>Sign out</button>
                 </div>
@@ -1081,6 +1093,117 @@ export function AccountSecurityPage() {
         </div>
       )}
     </WideFrame>
+  );
+}
+
+// Readable admin views for registration rules, audit events and email delivery (no raw API payloads in the UI).
+const humanize = (value: unknown) => {
+  const text = String(value ?? '').replace(/[_-]+/g, ' ').trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : 'Unknown';
+};
+const yesNo = (value: unknown) => value ? 'Allowed' : 'Not allowed';
+
+function SettingRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 border-t border-[var(--border)] py-3 first:border-t-0 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+      <dt className="text-sm text-[var(--text-secondary)]">{label}</dt>
+      <dd className="min-w-0 break-words text-sm font-medium sm:text-right">{value}</dd>
+    </div>
+  );
+}
+
+function RegistrationRulesView({ data }: { data: any }) {
+  const rules = data?.rules ?? {};
+  const limits = rules.limits ?? {};
+  const defaults = data?.default_registration_config ?? {};
+  if (!data?.rules) return <p className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">Loading registration rules…</p>;
+  const period = rules.start_at || rules.end_at
+    ? `${rules.start_at ? formatSessionTime(rules.start_at) : 'Now'} to ${rules.end_at ? formatSessionTime(rules.end_at) : 'no end date'}`
+    : 'No time window';
+  return (
+    <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="ui-card min-w-0 p-5">
+        <h2 className="text-lg font-semibold">Who can register</h2>
+        <dl className="mt-3">
+          <SettingRow label="Registration mode" value={humanize(rules.mode)} />
+          <SettingRow label="Registration window" value={period} />
+          <SettingRow label="Email sign-up" value={yesNo(rules.email_registration_allowed)} />
+          <SettingRow label="Sign-up with an invite code" value={yesNo(rules.invite_registration_allowed)} />
+          <SettingRow label="Google and GitHub sign-up" value={yesNo(rules.external_registration_enabled)} />
+          <SettingRow label="Allowed email domains" value={rules.allowed_email_domains_hint || 'Any domain'} />
+          <SettingRow label="Blocked email domains" value={rules.blocked_email_domains_configured ? 'Configured' : 'None'} />
+        </dl>
+      </div>
+      <div className="ui-card min-w-0 p-5">
+        <h2 className="text-lg font-semibold">Limits and defaults</h2>
+        <dl className="mt-3">
+          <SettingRow label="New accounts per day (all visitors)" value={limits.max_global_registrations_per_day ?? '—'} />
+          <SettingRow label="New accounts per network, per hour" value={limits.max_registrations_per_ip_per_hour ?? '—'} />
+          <SettingRow label="New accounts per network, per day" value={limits.max_registrations_per_ip_per_day ?? '—'} />
+          <SettingRow label="Verification emails per address, per day" value={limits.max_verify_emails_per_email_per_day ?? '—'} />
+          <SettingRow label="Default session length" value={defaults.cookie_expiry_days ? `${defaults.cookie_expiry_days} days` : '—'} />
+        </dl>
+      </div>
+      <p className="text-sm text-[var(--text-secondary)] lg:col-span-2">
+        These rules come from the deployment configuration and are read-only here. Google and GitHub sign-up and default session length can be changed from the admin workspace.
+      </p>
+    </section>
+  );
+}
+
+function AuditLogList({ logs }: { logs: any[] }) {
+  if (!logs.length) return <p className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">No security events recorded yet.</p>;
+  return (
+    <ul className="grid gap-2" aria-label="Security events">
+      {logs.map((log: any) => (
+        <li key={log.id} className="ui-card-subtle flex min-w-0 flex-col gap-1 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="min-w-0">
+            <p className="font-medium">{humanize(log.event_type)}</p>
+            <p className="text-xs text-[var(--text-secondary)]">{formatSessionTime(log.created_at)}{log.user_id ? ' · account event' : ' · system event'}</p>
+          </div>
+          <span className={`shrink-0 self-start rounded-full border border-[var(--border)] px-2.5 py-0.5 text-xs font-semibold sm:self-center ${log.success ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{log.success ? 'Succeeded' : 'Failed'}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const emailErrorText: Record<string, string> = {
+  EMAIL_JOB_FAILED: 'Delivery failed',
+  E_VALIDATION_ERROR: 'Message was rejected as invalid',
+  E_SENDER_NOT_VERIFIED: 'Sender address is not verified',
+  E_RECIPIENT_NOT_ALLOWED: 'Recipient is not allowed',
+  E_RECIPIENT_PLAN_RESTRICTED: 'Recipient is not allowed on the current email plan',
+  E_RECIPIENT_SUPPRESSED: 'Recipient address is suppressed',
+  E_RATE_LIMIT_EXCEEDED: 'Sending rate limit reached',
+  E_DAILY_LIMIT_EXCEEDED: 'Daily sending limit reached',
+  E_CONTENT_TOO_LARGE: 'Message is too large',
+  EMAIL_BINDING_UNAVAILABLE: 'Email sending is not configured',
+  EMAIL_DELIVERY_UNKNOWN: 'Delivery status unknown',
+  EMAIL_JOB_EXPIRED: 'Expired before it could be sent',
+  EMAIL_JOB_PAYLOAD_UNAVAILABLE: 'Message content is no longer available',
+};
+
+function EmailJobList({ jobs, onRetry }: { jobs: any[]; onRetry: (id: string) => void }) {
+  if (!jobs.length) return <p className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">No emails have been queued yet.</p>;
+  return (
+    <ul className="grid gap-2" aria-label="Email jobs">
+      {jobs.map((job: any) => (
+        <li key={job.id} className="ui-card-subtle flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="truncate font-medium">{job.subject || humanize(job.template_name)}</p>
+            <p className="truncate text-xs text-[var(--text-secondary)]">{job.to_email || 'Unknown recipient'}</p>
+            <p className="text-xs text-[var(--text-tertiary)]">
+              {humanize(job.status)} · queued {formatSessionTime(job.created_at)}
+              {job.sent_at ? ` · sent ${formatSessionTime(job.sent_at)}` : ''}
+              {job.attempts ? ` · ${job.attempts} attempt${job.attempts === 1 ? '' : 's'}` : ''}
+              {job.last_error ? ` · ${emailErrorText[job.last_error] ?? humanize(String(job.last_error).replace(/^E_/, '').toLowerCase())}` : ''}
+            </p>
+          </div>
+          {job.status === 'failed' ? <button type="button" className="ui-button-secondary shrink-0" onClick={() => onRetry(job.id)}>Retry</button> : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1132,7 +1255,7 @@ export function AdminSecurityPage() {
   };
 
   return (
-    <WideFrame title="Security Admin">
+    <WideFrame title="Security administration" admin>
       <div className="mb-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
         {[
           ['users', 'Users'],
@@ -1185,7 +1308,7 @@ export function AdminSecurityPage() {
         <section className="space-y-5">
           <form onSubmit={createCode} className="ui-card grid gap-3 p-4 md:grid-cols-5">
             <input name="label" placeholder="Label" />
-            <select name="role" defaultValue="user"><option value="user">user</option><option value="moderator">moderator</option><option value="admin">admin</option></select>
+            <select name="role" defaultValue="user"><option value="user">User</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select>
             <input name="max_uses" type="number" min="1" placeholder="Max uses" />
             <input name="expires_at" type="datetime-local" />
             <button className="ui-button-primary">Create</button>
@@ -1194,7 +1317,7 @@ export function AdminSecurityPage() {
             <div key={code.id || code.code} className="ui-card-subtle flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0">
                 <p className="truncate font-semibold">{code.label || code.template_name || 'Untitled code'}</p>
-                <p className="text-xs text-[var(--text-secondary)]">role {code.role} · used {code.used_count || 0}/{code.max_uses || '∞'} · expires {code.expires_at || 'never'}</p>
+                <p className="text-xs text-[var(--text-secondary)]">{humanize(code.role)} · used {code.used_count || 0} of {code.max_uses || 'unlimited'} · {code.expires_at ? `expires ${formatSessionTime(code.expires_at)}` : 'never expires'}</p>
               </div>
               <button className="ui-button-secondary" onClick={() => adminFetch(`/admin/auth/register-codes/${code.id || code.code}/disable`, { method: 'POST' }).then(load)} disabled={!!code.disabled_at}>Disable</button>
             </div>
@@ -1202,9 +1325,9 @@ export function AdminSecurityPage() {
         </section>
       ) : null}
 
-      {section === 'rules' ? <pre className="ui-card-subtle overflow-auto p-4 text-xs">{JSON.stringify(data, null, 2)}</pre> : null}
-      {section === 'logs' ? <pre className="ui-card-subtle max-h-[560px] overflow-auto p-4 text-xs">{JSON.stringify(data.logs || [], null, 2)}</pre> : null}
-      {section === 'emails' ? <pre className="ui-card-subtle max-h-[560px] overflow-auto p-4 text-xs">{JSON.stringify(data.jobs || [], null, 2)}</pre> : null}
+      {section === 'rules' ? <RegistrationRulesView data={data} /> : null}
+      {section === 'logs' ? <AuditLogList logs={data.logs || []} /> : null}
+      {section === 'emails' ? <EmailJobList jobs={data.jobs || []} onRetry={id => void adminFetch(`/admin/auth/email-jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }).then(load).catch((error: any) => setMessage(error.message))} /> : null}
     </WideFrame>
   );
 }

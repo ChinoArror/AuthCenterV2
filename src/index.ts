@@ -3673,8 +3673,9 @@ app.get('/admin/stats/quota', async (c) => {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    return c.json({ error: 'Analytics SQL Error', details: text }, response.status as any);
+    // Upstream details stay server-side; the console only needs to know the data is unavailable.
+    console.error('analytics query failed', response.status);
+    return c.json({ error: 'analytics_unavailable' }, 502);
   }
 
   const data: any = await response.json();
@@ -3683,6 +3684,8 @@ app.get('/admin/stats/quota', async (c) => {
 
 // Analytics Engine SQL API proxy — used to query generic system tracking (App.tsx stats)
 app.get('/admin/stats/usage', async (c) => {
+  // Visitor analytics read Workers Analytics Engine through the Cloudflare API and need an account ID and API token.
+  if (!c.env.CF_ACCOUNT_ID || !c.env.CF_API_TOKEN) return c.json({ error: 'analytics_not_configured' }, 503);
   const sql = `
     SELECT
       toDate(timestamp) AS day,

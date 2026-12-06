@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ThemeToggle, useThemeMode } from './theme';
-import { AccountNotices } from './AccountNotices';
+import { AppTopBar } from './AppTopBar';
 import { API_BASE, formatDateTime, useRequiredUserSession } from './userPortal';
 import DatePicker from './DatePicker';
 
@@ -591,26 +591,20 @@ export default function UserHome() {
 
   return (
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)] text-[var(--text-primary)]">
+      <AppTopBar account={{
+        name: session?.name || session?.username || '', subtitle: session?.username ? '@' + session.username : 'Personal account',
+        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(),
+        links: [
+          { label: 'Billing', href: 'https://billing.aryuki.com/user' },
+          { label: 'Account security', href: '/account/security' },
+          { label: 'Notifications', href: '/account/notifications' },
+          { label: 'User guide', href: '/user/docs' },
+        ],
+      }} />
       <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 md:py-8">
-        <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="ui-logo-badge h-11 w-11 shrink-0">
-              <Shield className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Account Center</p>
-              <h1 className="truncate text-2xl font-bold text-[var(--text-primary)] sm:text-3xl">User Details</h1>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link to="/user/docs" className="ui-button-secondary inline-flex items-center justify-center gap-2" aria-label="User guide"><BookOpen className="h-4 w-4" /><span className="hidden sm:inline">Guide</span></Link>
-            <AccountNotices />
-            <a className="ui-button-secondary" href="https://billing.aryuki.com/user">View Billing</a>
-            <ThemeToggle theme={theme} onChange={setTheme} />
-            <button type="button" onClick={signOut} className="ui-button-secondary inline-flex items-center justify-center gap-2">
-              <LogOut className="h-4 w-4" /> Sign out
-            </button>
-          </div>
+        <header className="mb-6">
+          <h1 className="text-2xl font-bold text-[var(--text-primary)] sm:text-3xl">Your account</h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Your profile, sign-in methods and security settings.</p>
         </header>
 
         {loading || !session ? (
