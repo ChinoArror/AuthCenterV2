@@ -19,6 +19,7 @@ import { startAuthentication } from '@simplewebauthn/browser';
 import { ThemeToggle, useThemeMode } from './theme';
 import UserLogin from './UserLogin';
 import UserHome from './UserHome';
+import { fetchCurrentUserSession } from './userSession';
 import UserEditProfile from './UserEditProfile';
 import SessionCenter from './SessionCenter';
 import RegisterCodeManager from './RegisterCodeManager';
@@ -380,6 +381,7 @@ function Dashboard() {
     }
 
     {
+      let redirected = false;
       fetch(`${API_BASE}/api/auth/session/continue`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         .then((res) => res.ok ? res.json() : null)
         .then((data) => {
@@ -393,11 +395,16 @@ function Dashboard() {
           } else {
             localStorage.removeItem('sso_admin_auth');
             localStorage.removeItem('sso_admin_name');
-            navigate('/login', { replace: true });
+            // A signed-in ordinary user belongs on their own account home, not on the sign-in page.
+            return fetchCurrentUserSession().catch(() => null).then((user) => {
+              // Leave the loading state on: rendering the signed-out branch here would redirect to /login again.
+              redirected = true;
+              navigate(user?.uuid ? `/user/${encodeURIComponent(user.uuid)}` : '/login', { replace: true });
+            });
           }
         })
         .catch(() => null)
-        .finally(() => setCheckingAdminSession(false));
+        .finally(() => { if (!redirected) setCheckingAdminSession(false); });
     }
 
     // Check for github errors

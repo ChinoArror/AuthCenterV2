@@ -212,6 +212,7 @@ function TurnstileBox({ siteKey, onToken, resetSignal = 0 }: { siteKey?: string;
       ref.current.dataset.rendered = '1';
       widgetId.current = turnstile.render(ref.current, {
         sitekey: siteKey,
+        language: 'en',
         callback: (token: string) => onTokenRef.current(token),
         'expired-callback': () => onTokenRef.current(''),
       });
