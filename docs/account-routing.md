@@ -70,7 +70,7 @@ The index is a routing mechanism only. It never establishes identity on its own:
    in** with the remaining accounts, instead of falling back to another account.
 
 `GET /api/accounts` lists the browser's accounts with `index`, opaque `account_id`, name, email and avatar (never user
-UUIDs). `GET /api/accounts/resolve?index=N` (same origin only) returns one account or 404.
+UUIDs). Avatars use `/api/accounts/avatar/<account_id>`, which resolves only inside the caller's browser session. `GET /api/accounts/resolve?index=N` (same origin only) returns one account or 404.
 
 **Per-tab vs browser-wide account.** Visiting `/user/2` only changes what that tab shows. The browser-wide account
 (used by other Apps and labelled **Default**) changes only through an explicit choice: the avatar menu, the account
