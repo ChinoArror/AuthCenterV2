@@ -52,6 +52,8 @@ export function googleAuthorizeUrl(clientId: string, redirectUri: string, state:
   url.searchParams.set('code_challenge', challenge);
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('access_type', 'online');
+  // Always show Google's account chooser: an existing Google session must never silently sign an account back in.
+  url.searchParams.set('prompt', 'select_account');
   return url.toString();
 }
 

@@ -242,6 +242,8 @@ export function registerOAuthFlow(app: Hono<any>, deps: Dependencies) {
     url.searchParams.set('redirect_uri', redirect);
     url.searchParams.set('scope', 'read:user user:email');
     url.searchParams.set('state', state);
+    // GitHub's account picker: a signed-in GitHub session is not accepted without an explicit choice.
+    url.searchParams.set('prompt', 'select_account');
     return c.redirect(url.toString());
   }
 
@@ -293,7 +295,7 @@ export function registerOAuthFlow(app: Hono<any>, deps: Dependencies) {
       if (payload.bind_proof) {
         return c.redirect(payload.bind_uuid === 'admin' ? '/dash' : `/@${encodeURIComponent(bindTarget.username)}?oauth_linked=${provider}`);
       }
-      return c.redirect(payload.bind_uuid === 'admin' ? '/dash' : `/user/${encodeURIComponent(payload.bind_uuid)}`);
+      return c.redirect(payload.bind_uuid === 'admin' ? '/dash' : '/user');
     }
     const user = await linkedUser(c, profile);
     if (user) {

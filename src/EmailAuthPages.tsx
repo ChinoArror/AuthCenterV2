@@ -1,6 +1,6 @@
 import React from 'react';
 import { adminRequest } from './adminSessionClient';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Fingerprint, Github, KeyRound, LogOut, Mail, Moon, RefreshCw, Shield, ShieldCheck, Smartphone, Sun, UserCog, ArrowRight, LoaderCircle } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { startAuthentication } from '@simplewebauthn/browser';
@@ -36,11 +36,11 @@ type Rules = {
   external_registration_enabled?: boolean;
 };
 
-function routeForToken(token: string, fallback = '/account/security') {
+function routeForToken(token: string, fallback = '/user') {
   try {
     const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     if (payload.role === 'admin' || payload.uuid === 'admin') return '/dash';
-    return `/user/${payload.uuid || payload.sub}`;
+    return '/user';
   } catch {
     return fallback;
   }
@@ -86,7 +86,7 @@ function WideFrame({ title, admin = false, user, children }: { title: string; ad
   };
   const links = admin
     ? [{ label: 'Admin workspace', href: '/dash' }, { label: 'Passkeys', href: '/admin/passkey' }, { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' }]
-    : [...(user?.uuid ? [{ label: 'Your account', href: '/user/' + encodeURIComponent(user.uuid) }] : []),
+    : [{ label: 'Your account', href: '/user' },
       { label: 'Billing', href: 'https://billing.aryuki.com/user' }, { label: 'User guide', href: '/user/docs' }];
   return (
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)]">
@@ -217,8 +217,7 @@ export function LandingPage() {
       .then((data) => {
         if (!data?.ok) return;
         const role = data.user?.role || data.role;
-        const uuid = data.user?.uuid || data.user?.id || data.uuid;
-        navigate(role === 'admin' ? '/dash' : `/user/${uuid}`, { replace: true });
+        navigate(role === 'admin' ? '/dash' : '/user', { replace: true });
       })
       .catch(() => null);
   }, [navigate]);
@@ -290,8 +289,10 @@ export function EmailLoginPage() {
   })();
   const returnTo = searchParams.get('return') === '/welcomenewuser' ? '/welcomenewuser' : addReturn;
 
+  // Continues an App sign-in with the browser's active account only. Never on "add account", and never after an
+  // explicit sign-out (the signed-out account's cookies are gone, so there is nothing to continue with).
   React.useEffect(() => {
-    if (!redirectUri || !appId || returnTo) return;
+    if (!redirectUri || !appId || returnTo || addAccount || searchParams.get('prompt') === 'login') return;
     const controller = new AbortController();
     fetch(`${API_BASE}/api/auth/session/continue`, {
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
@@ -302,7 +303,7 @@ export function EmailLoginPage() {
       else if (!ok && typeof data?.error === 'string' && data.error.toLowerCase().includes('permission')) setMessage(data.error);
     }).catch(() => null);
     return () => controller.abort();
-  }, [redirectUri, appId, returnTo]);
+  }, [redirectUri, appId, returnTo, addAccount, searchParams]);
 
   React.useEffect(() => {
     const error = searchParams.get('error');
@@ -323,7 +324,7 @@ export function EmailLoginPage() {
     setMessage('');
     try {
       const data = await apiPost('/api/auth/login/email', { identifier, email: identifier, password, turnstile_token: turnstile, redirect_uri: redirectUri, app_id: appId });
-      const target = data.token ? routeForToken(data.token) : '/account/security';
+      const target = data.token ? routeForToken(data.token) : '/user';
       if (data.token && target === '/dash') localStorage.setItem('sso_admin_auth', `Bearer ${data.token}`);
       else localStorage.removeItem('sso_admin_auth');
       window.location.href = returnTo || data.redirect_to || target;
@@ -363,7 +364,7 @@ export function EmailLoginPage() {
     setMessage('');
     try {
       const data = await apiPost('/api/auth/login/otp/verify', { email, code, redirect_uri: redirectUri, app_id: appId });
-      const target = data.token ? routeForToken(data.token) : '/account/security';
+      const target = data.token ? routeForToken(data.token) : '/user';
       if (data.token && target === '/dash') localStorage.setItem('sso_admin_auth', `Bearer ${data.token}`);
       else localStorage.removeItem('sso_admin_auth');
       window.location.href = returnTo || data.redirect_to || target;
@@ -689,7 +690,7 @@ export function RegisterCodePage() {
     setMessage('');
     try {
       await apiPost('/api/auth/register/code', { ...form, turnstile_token: turnstile });
-      window.location.href = '/account/security';
+      window.location.href = '/user';
     } catch (error: any) {
       setMessage(error.message);
       setTurnstile('');
@@ -853,7 +854,7 @@ export function MfaChallengePage() {
     setMessage('');
     try {
       const result = await task();
-      if (result) window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/account/security'));
+      if (result) window.location.assign(resolveSafeMfaDestination(result.redirect_to, '/user'));
     } catch (error) {
       setMessage((error as Error).name === 'NotAllowedError' ? 'Passkey verification was cancelled.' : (error as Error).message);
       setCode('');
@@ -894,7 +895,7 @@ export function MfaChallengePage() {
   </AuthFrame>;
 }
 
-function MfaSettings() {
+export function MfaSettings() {
   const [status, setStatus] = React.useState<MfaStatusResult | null>(null);
   const [enrollment, setEnrollment] = React.useState<MfaEnrollmentStartResult | null>(null);
   const [codes, setCodes] = React.useState<string[]>([]);
@@ -986,137 +987,84 @@ function MfaSettings() {
   </section>;
 }
 
-export function AccountSecurityPage() {
+/** Change the sign-in email: a confirmation link goes to the new address first. */
+export function EmailChangeCard() {
   const rules = useRegistrationRules();
-  const [user, setUser] = React.useState<any>(null);
-  const [sessions, setSessions] = React.useState<any[]>([]);
-  const [currentSessionId, setCurrentSessionId] = React.useState('');
-  const [message, setMessage] = React.useState('');
-  const [emailForm, setEmailForm] = React.useState({ new_email: '', password: '', turnstile: '' });
-  const [emailTurnstileReset, setEmailTurnstileReset] = React.useState(0);
-  const [passwordForm, setPasswordForm] = React.useState({ old_password: '', new_password: '', confirm_password: '' });
-
-  const load = React.useCallback(async () => {
-    const me = await fetch(`${API_BASE}/api/account/me`, { credentials: 'include' });
-    if (!me.ok) {
-      window.location.href = '/login';
-      return;
-    }
-    const meData = await me.json();
-    setUser(meData.user);
-    const sessionRes = await fetch(`${API_BASE}/api/account/sessions`, { credentials: 'include' });
-    const sessionData = await sessionRes.json();
-    setSessions(sessionData.sessions || []);
-    setCurrentSessionId(sessionData.current_session_id || '');
-  }, []);
-
-  React.useEffect(() => {
-    void load();
-  }, [load]);
-
-  const [saving, setSaving] = React.useState<'' | 'email' | 'password'>('');
-  const [emailError, setEmailError] = React.useState('');
-  const [passwordError, setPasswordError] = React.useState('');
-  const changePassword = async (event: React.FormEvent) => {
+  const [form, setForm] = React.useState({ new_email: '', password: '', turnstile: '' });
+  const [reset, setReset] = React.useState(0);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
-    setPasswordError('');
-    const problem = passwordProblem(passwordForm.new_password);
-    if (problem) { setPasswordError(problem); return; }
-    if (passwordForm.new_password !== passwordForm.confirm_password) { setPasswordError('The two new passwords do not match. Type the same password in both fields.'); return; }
-    setSaving('password');
+    setError('');
+    setSaving(true);
     try {
-      const data = await apiPost(user?.has_password === false ? '/api/account/password/set' : '/api/account/password/change', passwordForm);
-      toast(data.message || 'Password updated.');
-      setPasswordForm({ old_password: '', new_password: '', confirm_password: '' });
-      await load();
-    } catch (error: any) {
-      setPasswordError(error.message);
-    } finally { setSaving(''); }
-  };
-
-  const changeEmail = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (saving) return;
-    setEmailError('');
-    setSaving('email');
-    try {
-      const data = await apiPost('/api/account/email/change/request', { new_email: emailForm.new_email, password: emailForm.password, turnstile_token: emailForm.turnstile });
+      const data = await apiPost('/api/account/email/change/request', { new_email: form.new_email, password: form.password, turnstile_token: form.turnstile });
       toast(data.message || 'Check your new inbox to confirm the change.');
-      setEmailForm({ new_email: '', password: '', turnstile: '' });
-    } catch (error: any) {
-      setEmailError(error.message);
-      setEmailForm((current) => ({ ...current, turnstile: '' }));
-      setEmailTurnstileReset((value) => value + 1);
-    } finally { setSaving(''); }
+      setForm({ new_email: '', password: '', turnstile: '' });
+      setReset((value) => value + 1);
+    } catch (e: any) {
+      setError(e.message);
+      setForm((current) => ({ ...current, turnstile: '' }));
+      setReset((value) => value + 1);
+    } finally { setSaving(false); }
   };
-
-  const revoke = async (session_id: string) => {
-    await apiPost('/api/account/sessions/revoke', { session_id });
-    await load();
-  };
-
-  const revokeAll = async () => {
-    await apiPost('/api/account/sessions/revoke-all', {});
-    window.location.href = '/login';
-  };
-
   return (
-    <WideFrame title="Account security" user={user}>
-      {!user ? <section className="settings-card"><p className="notice-empty" role="status">Loading your account…</p></section> : (
-        <div className="page-stack">
-          <section className="settings-card">
-            <div className="identity-hero">
-              <Avatar src={user.avatar_url} label={user.name || user.username} size={56} />
-              <div className="min-w-0">
-                <h2>{user.name || user.username}</h2>
-                <p>@{user.username}{user.email ? ` · ${user.email}` : ''}</p>
-              </div>
-              <span className="chip-soft" data-tone={user.email_verified ? 'success' : undefined} style={{ marginInlineStart: 'auto' }}>{user.email ? (user.email_verified ? 'Email verified' : 'Email not verified') : 'No email'}</span>
-            </div>
-            {!user.email && <div className="settings-card-foot">Add an email address so you can recover your account.</div>}
-            {message && <div className="settings-card-foot" role="status">{message}</div>}
-          </section>
-
-          <div className="page-grid-2">
-            <section className="settings-card" aria-labelledby="email-title">
-              <div className="settings-card-head"><div><h2 id="email-title">Email address</h2><p>We send a confirmation link to the new address before changing it.</p></div></div>
-              <form onSubmit={changeEmail} onKeyDown={enterToNext} className="settings-card-body" noValidate={false}>
-                <Field label="New email"><input type="email" required autoComplete="email" placeholder="name@example.com" aria-invalid={!!emailError} aria-describedby="email-error"
-                  value={emailForm.new_email} onChange={(event) => { setEmailForm({ ...emailForm, new_email: event.target.value }); setEmailError(''); }} /></Field>
-                <Field label="Current password"><input type="password" required autoComplete="current-password" value={emailForm.password}
-                  onChange={(event) => setEmailForm({ ...emailForm, password: event.target.value })} /></Field>
-                <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setEmailForm((current) => ({ ...current, turnstile: token }))} resetSignal={emailTurnstileReset} />
-                <FieldError id="email-error">{emailError}</FieldError>
-                <button className="ui-button-primary" disabled={!emailForm.turnstile || saving === 'email'} aria-busy={saving === 'email'}>{saving === 'email' ? 'Sending…' : 'Send confirmation link'}</button>
-              </form>
-            </section>
-
-            <section className="settings-card" aria-labelledby="password-title">
-              <div className="settings-card-head"><div><h2 id="password-title">Password</h2><p>Use at least 8 characters that you do not use anywhere else.</p></div></div>
-              <form onSubmit={changePassword} onKeyDown={enterToNext} className="settings-card-body">
-                {user.has_password !== false ? <Field label="Current password"><input type="password" required autoComplete="current-password" value={passwordForm.old_password} onChange={(event) => setPasswordForm({ ...passwordForm, old_password: event.target.value })} /></Field> : null}
-                <Field label="New password"><input type="password" required autoComplete="new-password" aria-invalid={!!passwordError} aria-describedby="password-error" value={passwordForm.new_password} onChange={(event) => { setPasswordForm({ ...passwordForm, new_password: event.target.value }); setPasswordError(''); }} /><PasswordStrength password={passwordForm.new_password} /></Field>
-                <Field label="Confirm new password"><input type="password" required autoComplete="new-password" value={passwordForm.confirm_password} onChange={(event) => { setPasswordForm({ ...passwordForm, confirm_password: event.target.value }); setPasswordError(''); }} /></Field>
-                <FieldError id="password-error">{passwordError}</FieldError>
-                <button className="ui-button-primary" disabled={saving === 'password'} aria-busy={saving === 'password'}>{saving === 'password' ? 'Saving…' : user.has_password === false ? 'Add password' : 'Update password'}</button>
-              </form>
-            </section>
-          </div>
-
-          <MfaSettings />
-          <section className="settings-card">
-            <Link className="settings-row" to={`/user/${encodeURIComponent(user.uuid)}?panel=oauth`} style={{ textDecoration: 'none', color: 'inherit' }}>
-              <span className="settings-row-copy"><span className="settings-row-title"><Github className="mr-2 inline h-4 w-4" aria-hidden="true" />Linked sign-in methods</span>
-                <span className="settings-row-hint">Sign in with GitHub, Google and other providers.</span></span>
-              <span aria-hidden="true">›</span>
-            </Link>
-          </section>
-          <OwnSecurityPanels />
-        </div>
-      )}
-    </WideFrame>
+    <section className="settings-card" aria-labelledby="email-title">
+      <div className="settings-card-head"><div><h2 id="email-title">Change email</h2><p>We send a confirmation link to the new address before changing it.</p></div></div>
+      <form onSubmit={submit} onKeyDown={enterToNext} className="settings-card-body">
+        <Field label="New email"><input type="email" required autoComplete="email" placeholder="name@example.com" aria-invalid={!!error} aria-describedby="email-error"
+          value={form.new_email} onChange={(event) => { setForm({ ...form, new_email: event.target.value }); setError(''); }} /></Field>
+        <Field label="Current password"><input type="password" required autoComplete="current-password" value={form.password}
+          onChange={(event) => setForm({ ...form, password: event.target.value })} /></Field>
+        <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setForm((current) => ({ ...current, turnstile: token }))} resetSignal={reset} />
+        <FieldError id="email-error">{error}</FieldError>
+        <button className="ui-button-primary" disabled={!form.turnstile || saving} aria-busy={saving}>{saving ? 'Sending…' : 'Send confirmation link'}</button>
+      </form>
+    </section>
   );
+}
+
+/** Change (or, for Google/GitHub-only accounts, add) the account password. */
+export function PasswordCard({ hasPassword, onChanged }: { hasPassword: boolean; onChanged?: () => void }) {
+  const [form, setForm] = React.useState({ old_password: '', new_password: '', confirm_password: '' });
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setError('');
+    const problem = passwordProblem(form.new_password);
+    if (problem) { setError(problem); return; }
+    if (form.new_password !== form.confirm_password) { setError('The two new passwords do not match. Type the same password in both fields.'); return; }
+    setSaving(true);
+    try {
+      const data = await apiPost(hasPassword ? '/api/account/password/change' : '/api/account/password/set', form);
+      toast(data.message || 'Password updated.');
+      setForm({ old_password: '', new_password: '', confirm_password: '' });
+      onChanged?.();
+    } catch (e: any) {
+      setError(e.message);
+    } finally { setSaving(false); }
+  };
+  return (
+    <section className="settings-card" aria-labelledby="password-title">
+      <div className="settings-card-head"><div><h2 id="password-title">{hasPassword ? 'Change password' : 'Add a password'}</h2><p>Use at least 8 characters that you do not use anywhere else.</p></div></div>
+      <form onSubmit={submit} onKeyDown={enterToNext} className="settings-card-body">
+        {hasPassword ? <Field label="Current password"><input type="password" required autoComplete="current-password" value={form.old_password} onChange={(event) => setForm({ ...form, old_password: event.target.value })} /></Field> : null}
+        <Field label="New password"><input type="password" required autoComplete="new-password" aria-invalid={!!error} aria-describedby="password-error" value={form.new_password} onChange={(event) => { setForm({ ...form, new_password: event.target.value }); setError(''); }} /><PasswordStrength password={form.new_password} /></Field>
+        <Field label="Confirm new password"><input type="password" required autoComplete="new-password" value={form.confirm_password} onChange={(event) => { setForm({ ...form, confirm_password: event.target.value }); setError(''); }} /></Field>
+        <FieldError id="password-error">{error}</FieldError>
+        <button className="ui-button-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : hasPassword ? 'Update password' : 'Add password'}</button>
+      </form>
+    </section>
+  );
+}
+
+/** Legacy address: the account page now lives at /user/N/security. */
+export function AccountSecurityPage() {
+  return <Navigate to="/user?to=security" replace />;
 }
 
 // Suppressed recipients: delivery stops after a bounce, complaint or reserved address; release needs a reason.

@@ -3,7 +3,7 @@ import { ChevronRight, LogOut, Shield, UserPlus } from 'lucide-react';
 import { useThemeMode } from './theme';
 import { Avatar, toast } from './ui';
 
-type Account = { account_id: string; name: string; username: string; email: string | null; avatar_url: string | null; active: boolean };
+type Account = { account_id: string; index: number; name: string; username: string; email: string | null; avatar_url: string | null; active: boolean };
 
 const errors: Record<string, string> = {
   account_not_available: 'That account is no longer signed in on this device. Choose another account or sign in again.',
@@ -14,6 +14,8 @@ const errors: Record<string, string> = {
 function continueTarget(raw: string | null) {
   return raw && raw.startsWith('/v2/auth/authorize?') && !raw.includes('prompt=') ? raw : null;
 }
+
+/** Picking an account always takes an explicit click; signed-out accounts are not listed and nothing is pre-selected. */
 
 /** "Choose an account" page used by prompt=select_account and the avatar menu. */
 export default function AccountChooser() {
@@ -32,10 +34,10 @@ export default function AccountChooser() {
     if (busy) return;
     setBusy(account.account_id);
     try {
-      const res = await fetch('/api/accounts/switch', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_id: account.account_id }) });
+      const res = await fetch('/api/accounts/switch', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ index: account.index }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'This account could not be selected.');
-      location.assign(next || '/account/security');
+      location.assign(next || `/user/${account.index}`);
     } catch (error: any) {
       toast(error.message, 'error');
       setBusy('');
@@ -60,7 +62,7 @@ export default function AccountChooser() {
               onClick={() => void choose(account)}>
               <Avatar src={account.avatar_url} label={account.name} size={40} />
               <span className="account-row-copy"><strong>{account.name}</strong><span>{account.email || '@' + account.username}</span></span>
-              {account.active ? <span className="active-badge">Active</span> : <ChevronRight size={18} aria-hidden="true" style={{ marginInlineStart: 'auto' }} />}
+              {account.active ? <span className="active-badge">Default</span> : <ChevronRight size={18} aria-hidden="true" style={{ marginInlineStart: 'auto' }} />}
             </button>
           ))}
           <a className="menu-item" href={addHref} style={{ minHeight: 56 }}><UserPlus size={20} aria-hidden="true" /> Use another account</a>

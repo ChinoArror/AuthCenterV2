@@ -1124,7 +1124,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
         await logAudit(c, 'email_verify_success', true, { method: 'register_invite' }, uuid);
         await logAudit(c, 'register_email_success', true, { email_domain: emailDomain(email), has_register_code: true, invited: true }, uuid);
         await recordExternalRegistration(c, uuid);
-        return redirectOrJson(c, body.redirect_uri, session.token, role === 'admin' ? '/dash' : `/user/${uuid}`, body.app_id);
+        return redirectOrJson(c, body.redirect_uri, session.token, role === 'admin' ? '/dash' : '/user', body.app_id);
       }
 
       const token = crypto.randomUUID() + crypto.randomUUID();
@@ -1366,7 +1366,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       await enqueueEmail(c, user.email, 'new_device_login', { username: user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     }
     await logAudit(c, 'login_success', true, { method: 'email' }, user.uuid || user.id);
-    return redirectOrJson(c, body.redirect_uri, token, user.role === 'admin' ? '/dash' : `/user/${user.uuid || user.id}`, body.app_id);
+    return redirectOrJson(c, body.redirect_uri, token, user.role === 'admin' ? '/dash' : '/user', body.app_id);
   });
 
   app.post('/api/auth/login/otp/send', async (c) => {
@@ -1407,7 +1407,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     }
     const session = await createSessionAndJwt(c, user, body.app_id || 'auth-center', body.redirect_uri);
     await logAudit(c, 'login_otp_success', true, {}, user.uuid || user.id);
-    return redirectOrJson(c, body.redirect_uri, session.token, user.role === 'admin' ? '/dash' : `/user/${user.uuid || user.id}`, body.app_id);
+    return redirectOrJson(c, body.redirect_uri, session.token, user.role === 'admin' ? '/dash' : '/user', body.app_id);
   });
 
   app.post('/api/auth/password/forgot', async (c) => {

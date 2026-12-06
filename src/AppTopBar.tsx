@@ -3,66 +3,61 @@ import { Check, LogOut, Menu, Plus, Shield, UserRound, Users, X } from 'lucide-r
 import { AccountNotices } from './AccountNotices';
 import { ThemeToggle, type ThemeMode } from './theme';
 import { Avatar, initialsOf, toast } from './ui';
+import { activateAccount, afterSignOut, fetchAccounts, signOutAccount, signOutAllAccounts, type SignedInAccount } from './accountRouting';
 
 export type AccountLink = { label: string; href: string };
-type SignedInAccount = { account_id: string; name: string; username: string; email: string | null; avatar_url: string | null; active: boolean };
 
-async function postJson(path: string, body: unknown = {}) {
-  const res = await fetch(path, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'The request could not be completed.');
-  return data;
-}
-
-// After the active account changes, a page addressed to the previous account (/user/<uuid>) must not keep showing it.
-function reloadForAccount(uuid?: string) {
-  if (uuid && /^\/(user\/|[0-9a-f-]{36})/i.test(location.pathname)) location.assign('/user/' + encodeURIComponent(uuid));
-  else location.reload();
+// Keeps the section when moving between accounts (/user/0/security -> /user/2/security), like Google's /u/N/.
+function accountPath(index: number) {
+  const rest = location.pathname.match(/^\/user\/\d+(\/.*)?$/)?.[1] || '';
+  return `/user/${index}${rest}`;
 }
 
 /**
- * Avatar button with the account popover. For end users it lists every account signed in on this device
+ * Avatar button with the account popover. For end users it lists every account signed in on this browser
  * (validated by the server), lets them switch without a password, add another account, or sign out of one or all.
+ * With accountIndex (pages under /user/N) the menu describes that tab's account and signs out that account only.
  */
-export function AccountMenu({ name, subtitle, avatarUrl, links, theme, onTheme, onSignOut, email, multiAccount = false }: {
+export function AccountMenu({ name, subtitle, avatarUrl, links, theme, onTheme, onSignOut, email, multiAccount = false, accountIndex }: {
   name: string; subtitle: string; avatarUrl?: string | null; links: AccountLink[]; email?: string | null;
-  theme: ThemeMode; onTheme: (theme: ThemeMode) => void; onSignOut: () => void; multiAccount?: boolean;
+  theme: ThemeMode; onTheme: (theme: ThemeMode) => void; onSignOut: () => void; multiAccount?: boolean; accountIndex?: number;
 }) {
   const id = useId();
   const [imageFailed, setImageFailed] = useState(false);
   const [accounts, setAccounts] = useState<SignedInAccount[]>([]);
   const [busy, setBusy] = useState(false);
   const initials = initialsOf(name);
-  const others = accounts.filter((a) => !a.active);
-  const active = accounts.find((a) => a.active);
+  const self = accountIndex !== undefined ? accounts.find((a) => a.index === accountIndex) : accounts.find((a) => a.active);
+  const others = accounts.filter((a) => a !== self);
 
   const load = React.useCallback(async () => {
     if (!multiAccount) return;
-    const res = await fetch('/api/accounts', { credentials: 'include' }).catch(() => null);
-    const data = res?.ok ? await res.json().catch(() => null) : null;
-    if (Array.isArray(data?.accounts)) setAccounts(data.accounts);
+    const list = await fetchAccounts().catch(() => null);
+    if (list) setAccounts(list.accounts);
   }, [multiAccount]);
   React.useEffect(() => { void load(); }, [load]);
 
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
-    try { await work(); } catch (error: any) { toast(error.message || 'Something went wrong. Try again.', 'error'); setBusy(false); }
+    try { await work(); } catch (error: any) { toast(error.message || 'Something went wrong. Try again.', 'error'); setBusy(false); void load(); }
   };
   const switchTo = (account: SignedInAccount) => run(async () => {
-    const data = await postJson('/api/accounts/switch', { account_id: account.account_id });
+    await activateAccount(account.index);
     toast(`Switched to ${account.name}`);
-    reloadForAccount(data.uuid);
+    if (accountIndex !== undefined || location.pathname.startsWith('/user')) location.assign(accountPath(account.index));
+    else location.reload();
   });
   const signOutThis = () => run(async () => {
-    if (!multiAccount || !active) { onSignOut(); return; }
-    const data = await postJson('/api/accounts/sign-out');
-    if (data.active_account_id) location.assign('/account/security'); else location.assign('/login');
+    if (!multiAccount || !self) { onSignOut(); return; }
+    const data = await signOutAccount(self.index);
+    afterSignOut(data.remaining);
   });
   const signOutAll = () => run(async () => {
-    await postJson('/api/accounts/sign-out-all');
+    await signOutAllAccounts();
     location.assign('/login');
   });
+  const manageHref = self ? `/user/${self.index}` : '/user';
 
   return <>
     <button type="button" className="ui-icon-button ac-avatar" popoverTarget={id} aria-label={name ? `Account menu, ${name}` : 'Account menu'} onClick={() => void load()}>
@@ -72,31 +67,33 @@ export function AccountMenu({ name, subtitle, avatarUrl, links, theme, onTheme, 
     </button>
     <section popover="auto" id={id} className="menu-popover ac-account-popup" aria-label="Aryuki accounts">
       <div className="account-hero">
-        <Avatar src={avatarUrl || active?.avatar_url} label={name} size={64} />
+        <Avatar src={avatarUrl || self?.avatar_url} label={name} size={64} />
         <h2>{name || 'Aryuki account'}</h2>
-        {(email || active?.email) && <p>{email || active?.email}</p>}
+        {(email || self?.email) && <p>{email || self?.email}</p>}
         <p>{subtitle}</p>
-        {multiAccount && <a className="ui-button-secondary account-manage" href="/account/security">Manage your Aryuki account</a>}
+        {multiAccount && <a className="ui-button-secondary account-manage" href={manageHref}>Manage your Aryuki account</a>}
       </div>
 
       {multiAccount && (
         <div className="menu-section" aria-label="Accounts on this device">
           <p className="menu-label">Accounts</p>
-          {active && (
+          {self && (
             <div className="menu-item account-row" aria-current="true" style={{ cursor: 'default' }}>
-              <Avatar src={active.avatar_url || avatarUrl} label={active.name} />
-              <span className="account-row-copy"><strong>{active.name}</strong><span>{active.email || active.username}</span></span>
-              <span className="active-badge"><Check size={12} aria-hidden="true" /> Active</span>
+              <Avatar src={self.avatar_url || avatarUrl} label={self.name} />
+              <span className="account-row-copy"><strong>{self.name}</strong><span>{self.email || self.username}</span></span>
+              <span className="active-badge"><Check size={12} aria-hidden="true" /> {accountIndex !== undefined ? 'Current' : 'Active'}</span>
             </div>
           )}
           {others.map((account) => (
             <button key={account.account_id} type="button" className="menu-item account-row" disabled={busy} onClick={() => void switchTo(account)}>
               <Avatar src={account.avatar_url} label={account.name} />
-              <span className="account-row-copy"><strong>{account.name}</strong><span>{account.email || account.username}</span></span>
-              <span className="visually-hidden">Switch to this account</span>
+              <span className="account-row-copy"><strong>{account.name}</strong><span>{account.email || account.username}{account.active ? ' · Default' : ''}</span></span>
+              <span className="sr-only">Switch to this account</span>
             </button>
           ))}
-          <a className="menu-item" href="/accounts/add"><Plus size={18} aria-hidden="true" /> Add another account</a>
+          {accounts.length < 5
+            ? <a className="menu-item" href={'/accounts/add?' + new URLSearchParams({ continue: '/user' })}><Plus size={18} aria-hidden="true" /> Add another account</a>
+            : <p className="menu-label">Up to 5 accounts can be signed in at once.</p>}
           {accounts.length > 1 && <a className="menu-item" href="/accounts/choose"><Users size={18} aria-hidden="true" /> Choose an account</a>}
         </div>
       )}

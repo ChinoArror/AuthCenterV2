@@ -1,32 +1,14 @@
 import React from 'react';
-import PasswordStrength from './PasswordStrength';
-import { passwordProblem } from './passwordPolicy';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import {
-  Github,
-  BookOpen,
-  Link2,
-  ImagePlus,
-  KeyRound,
-  LockKeyhole,
-  LogOut,
-  Mail,
-  MonitorSmartphone,
-  RefreshCw,
-  Settings2,
-  Shield,
-  Ticket,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ThemeToggle, useThemeMode } from './theme';
-import { AppTopBar } from './AppTopBar';
-import { API_BASE, formatDateTime, useRequiredUserSession } from './userPortal';
+import { Cake, Camera, ChevronRight, Copy, Github, ImagePlus, Mail, Ticket, UserRound, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { API_BASE, formatDateTime, type ActiveUserSession } from './userPortal';
+import { openAsAccount } from './accountRouting';
+import { askConfirm, toast } from './ui';
 import DatePicker from './DatePicker';
 
-type ModalKind = 'profile' | 'avatarCrop' | 'email' | 'password' | 'code' | 'sessions' | 'oauth' | null;
+type ModalKind = 'profile' | 'avatarCrop' | 'code' | null;
 type OAuthBinding = { provider: 'github' | 'google'; provider_subject: string; provider_email?: string | null; provider_username?: string | null; linked_at: string };
 
 type AvatarEditorState = {
@@ -195,65 +177,34 @@ function clampAvatarEditor(editor: AvatarEditorState): AvatarEditorState {
   };
 }
 
-function TurnstileBox({ siteKey, onToken, resetSignal = 0 }: { siteKey?: string; onToken: (token: string) => void; resetSignal?: number }) {
-  const ref = React.useRef<HTMLDivElement | null>(null);
-  const widgetId = React.useRef<string | null>(null);
-  const onTokenRef = React.useRef(onToken);
+type Props = {
+  session: ActiveUserSession;
+  setSession: React.Dispatch<React.SetStateAction<ActiveUserSession | null>>;
+  accountIndex: number;
+  base: string;
+};
 
-  React.useEffect(() => {
-    onTokenRef.current = onToken;
-  }, [onToken]);
+const providers = [
+  { id: 'google' as const, label: 'Google', hint: 'Sign in with your Google account. Google always asks which account to use.' },
+  { id: 'github' as const, label: 'GitHub', hint: 'Sign in with your GitHub account. GitHub always asks which account to use.' },
+];
 
-  React.useEffect(() => {
-    if (!siteKey || !ref.current) return;
-    const render = () => {
-      const turnstile = (window as any).turnstile;
-      if (!turnstile || !ref.current || ref.current.dataset.rendered) return;
-      ref.current.dataset.rendered = '1';
-      widgetId.current = turnstile.render(ref.current, {
-        sitekey: siteKey,
-        language: 'en',
-        callback: (token: string) => onTokenRef.current(token),
-        'expired-callback': () => onTokenRef.current(''),
-      });
-    };
-    const existing = document.querySelector('script[data-turnstile-script="1"]') as HTMLScriptElement | null;
-    if (existing) {
-      render();
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
-    script.async = true;
-    script.defer = true;
-    script.dataset.turnstileScript = '1';
-    script.onload = render;
-    document.head.appendChild(script);
-  }, [siteKey]);
-
-  React.useEffect(() => {
-    if (!resetSignal || !widgetId.current) return;
-    const turnstile = (window as any).turnstile;
-    if (turnstile?.reset) {
-      turnstile.reset(widgetId.current);
-      onTokenRef.current('');
-    }
-  }, [resetSignal]);
-
-  if (!siteKey) return <Notice tone="danger">Turnstile is not configured.</Notice>;
-  return <div className="flex min-h-[70px] justify-center rounded-[12px]"><div ref={ref} /></div>;
+function Row({ icon, label, value, onClick, to, trailing }: { icon?: React.ReactNode; label: string; value?: React.ReactNode; onClick?: () => void; to?: string; trailing?: React.ReactNode }) {
+  const inner = <>
+    <span className="ua-row-icon" aria-hidden="true">{icon}</span>
+    <span className="ua-row-label">{label}</span>
+    <span className="ua-row-value">{value}</span>
+    {trailing ?? ((onClick || to) && <ChevronRight className="ua-row-chevron" size={18} aria-hidden="true" />)}
+  </>;
+  if (to) return <Link className="ua-row" to={to}>{inner}</Link>;
+  if (onClick) return <button type="button" className="ua-row" onClick={onClick}>{inner}</button>;
+  return <div className="ua-row ua-row--static">{inner}</div>;
 }
 
-export default function UserHome() {
-  const { uuid } = useParams();
-  const navigate = useNavigate();
-  const { theme, setTheme } = useThemeMode('light');
-  const { session, loading, setSession } = useRequiredUserSession(uuid);
-  const [modal, setModal] = React.useState<ModalKind>(new URLSearchParams(window.location.search).get('panel') === 'oauth' ? 'oauth' : null);
+/** Personal info: picture, name, birthday, contact email, register code and account details. */
+export function PersonalInfoSection({ session, setSession, base }: Props) {
+  const [modal, setModal] = React.useState<ModalKind>(null);
   const [message, setMessage] = React.useState('');
-  const [rules, setRules] = React.useState<any>(null);
-  const [sessions, setSessions] = React.useState<any[]>([]);
-  const [currentSessionId, setCurrentSessionId] = React.useState('');
   const [profileForm, setProfileForm] = React.useState({
     name: '',
     birthday: '',
@@ -265,25 +216,10 @@ export default function UserHome() {
   const [avatarEditor, setAvatarEditor] = React.useState<AvatarEditorState | null>(null);
   const [avatarPreview, setAvatarPreview] = React.useState('');
   const [avatarRestore, setAvatarRestore] = React.useState<{ token: string; deadline: string } | null>(null);
-  const [emailForm, setEmailForm] = React.useState({ new_email: '', password: '', turnstile: '' });
-  const [emailTurnstileReset, setEmailTurnstileReset] = React.useState(0);
-  const [passwordForm, setPasswordForm] = React.useState({ newPassword: '', confirm: '' });
   const [registerCode, setRegisterCode] = React.useState('');
   const [saving, setSaving] = React.useState(false);
-  const [oauthBindings, setOauthBindings] = React.useState<OAuthBinding[]>([]);
-  const [oauthLoading, setOauthLoading] = React.useState(true);
-  const [oauthError, setOauthError] = React.useState(false);
-  const [unlinkProvider, setUnlinkProvider] = React.useState<'github' | 'google' | null>(null);
 
   React.useEffect(() => {
-    fetch(`${API_BASE}/api/auth/registration/rules`)
-      .then((res) => res.json())
-      .then((data) => setRules(data.rules))
-      .catch(() => null);
-  }, []);
-
-  React.useEffect(() => {
-    if (!session) return;
     setProfileForm({
       name: session.name || session.username,
       birthday: session.birthday || '',
@@ -296,46 +232,11 @@ export default function UserHome() {
     setAvatarRestore(session.avatar_restore_token && session.avatar_delete_deadline ? { token: session.avatar_restore_token, deadline: session.avatar_delete_deadline } : null);
   }, [session]);
 
-  const loadSessions = React.useCallback(async () => {
-    const res = await fetch(`${API_BASE}/api/account/sessions`, { credentials: 'include' });
-    if (!res.ok) return;
-    const data = await res.json();
-    setSessions(data.sessions || []);
-    setCurrentSessionId(data.current_session_id || '');
-  }, []);
-
   React.useEffect(() => {
-    if (session) void loadSessions();
-  }, [session, loadSessions]);
-
-  const loadOauthBindings = React.useCallback(async () => {
-    setOauthLoading(true);
-    setOauthError(false);
-    try {
-      const response = await fetch(`${API_BASE}/api/account/oauth-bindings`, { credentials: 'include' });
-      if (!response.ok) throw new Error('Unable to load linked accounts');
-      const data = await response.json();
-      setOauthBindings(data.bindings || []);
-    } catch (error) {
-      setOauthError(true);
-      throw error;
-    } finally {
-      setOauthLoading(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (session) void loadOauthBindings().catch(() => setMessage('Unable to load linked accounts.'));
-  }, [session, loadOauthBindings]);
-
-  React.useEffect(() => {
-    if (!modal || typeof document === 'undefined') return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [modal]);
+    if (!message) return;
+    toast(message);
+    setMessage('');
+  }, [message]);
 
   const apiPost = async (path: string, body: Record<string, unknown>) => {
     const res = await fetch(`${API_BASE}${path}`, {
@@ -349,10 +250,12 @@ export default function UserHome() {
     return data;
   };
 
+  const fail = (error: any, fallback: string) => toast(error?.message || fallback, 'error');
+
   const updateProfile = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
-    setMessage('');
     try {
       const res = await fetch(`${API_BASE}/api/user/profile`, {
         method: 'PUT',
@@ -370,62 +273,10 @@ export default function UserHome() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to update profile');
       setSession((current) => current ? { ...current, ...data.user } : current);
-      setAvatarPreview(data.user?.avatar_url || '');
-      setAvatarRestore(data.user?.avatar_restore_token && data.user?.avatar_delete_deadline ? { token: data.user.avatar_restore_token, deadline: data.user.avatar_delete_deadline } : null);
-      setProfileForm((current) => ({
-        ...current,
-        avatar_data: undefined,
-        avatar_original_data: undefined,
-        avatar_cropped_data: undefined,
-        avatar_delete: false,
-      }));
       setMessage('Profile updated.');
       setModal(null);
     } catch (error: any) {
-      setMessage(error.message);
-      setEmailForm((current) => ({ ...current, turnstile: '' }));
-      setEmailTurnstileReset((value) => value + 1);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const updateEmail = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    setMessage('');
-    try {
-      const data = await apiPost('/api/account/email/change/request', {
-        new_email: emailForm.new_email,
-        password: emailForm.password,
-        turnstile_token: emailForm.turnstile,
-      });
-      setMessage(data.message || 'Confirmation email sent.');
-      setModal(null);
-    } catch (error: any) {
-      setMessage(error.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const updatePassword = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const problem = passwordProblem(passwordForm.newPassword);
-    if (problem) { setMessage(problem); return; }
-    if (passwordForm.newPassword !== passwordForm.confirm) {
-      setMessage('Passwords do not match.');
-      return;
-    }
-    setSaving(true);
-    setMessage('');
-    try {
-      const data = await apiPost('/api/user/change-password', { newPassword: passwordForm.newPassword });
-      setMessage(data.message || 'Password updated.');
-      setPasswordForm({ newPassword: '', confirm: '' });
-      setModal(null);
-    } catch (error: any) {
-      setMessage(error.message);
+      fail(error, 'Unable to update profile.');
     } finally {
       setSaving(false);
     }
@@ -433,15 +284,15 @@ export default function UserHome() {
 
   const applyRegisterCode = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
-    setMessage('');
     try {
       const data = await apiPost('/api/account/register-code/apply', { register_code: registerCode });
       setMessage(data.message || 'Register code applied.');
       setRegisterCode('');
       setModal(null);
     } catch (error: any) {
-      setMessage(error.message);
+      fail(error, 'Unable to apply the code.');
     } finally {
       setSaving(false);
     }
@@ -449,7 +300,6 @@ export default function UserHome() {
 
   const openAvatarEditor = async (source?: string) => {
     if (!source) return;
-    setMessage('');
     try {
       const sourceData = source.startsWith('data:image/') ? source : await imageUrlToDataUrl(source);
       const image = await loadImage(sourceData);
@@ -464,14 +314,13 @@ export default function UserHome() {
       }));
       setModal('avatarCrop');
     } catch (error: any) {
-      setMessage(error.message || 'Unable to open avatar editor.');
+      fail(error, 'Unable to open avatar editor.');
     }
   };
 
   const saveAvatarCrop = async () => {
-    if (!avatarEditor) return;
+    if (!avatarEditor || saving) return;
     setSaving(true);
-    setMessage('');
     try {
       const safeEditor = clampAvatarEditor(avatarEditor);
       const cropped = await cropAvatarToDataUrl(safeEditor);
@@ -490,48 +339,10 @@ export default function UserHome() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to save avatar');
       setSession((current) => current ? { ...current, ...data.user } : current);
-      setAvatarPreview(data.user?.avatar_url || cropped);
-      setAvatarRestore(data.user?.avatar_restore_token && data.user?.avatar_delete_deadline ? { token: data.user.avatar_restore_token, deadline: data.user.avatar_delete_deadline } : null);
-      setProfileForm((current) => ({
-        ...current,
-        avatar_data: undefined,
-        avatar_original_data: undefined,
-        avatar_cropped_data: undefined,
-        avatar_delete: false,
-      }));
-      setMessage('Avatar updated.');
+      setMessage('Profile picture updated.');
       setModal(null);
     } catch (error: any) {
-      setMessage(error.message || 'Unable to save avatar.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const beginOauthBinding = async (provider: 'github' | 'google') => {
-    try {
-      const response = await fetch(`${API_BASE}/api/auth/session/continue`, {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}',
-      });
-      if (!response.ok) throw new Error('Session expired');
-      window.location.assign(`/api/${provider}/login?bind=1`);
-    } catch {
-      navigate('/login', { replace: true });
-    }
-  };
-
-  const removeOauthBinding = async () => {
-    if (!unlinkProvider || saving) return;
-    setSaving(true);
-    try {
-      const response = await fetch(`${API_BASE}/api/account/oauth-bindings/${unlinkProvider}`, { method: 'DELETE', credentials: 'include' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Unable to remove account');
-      await loadOauthBindings();
-      setUnlinkProvider(null);
-      setMessage('Account unlinked. Your account email has not changed.');
-    } catch (error: any) {
-      setMessage(error.message || 'Unable to remove account');
+      fail(error, 'Unable to save avatar.');
     } finally {
       setSaving(false);
     }
@@ -549,187 +360,64 @@ export default function UserHome() {
   };
 
   const restoreAvatar = async () => {
-    if (!avatarRestore?.token) return;
+    if (!avatarRestore?.token || saving) return;
     setSaving(true);
-    setMessage('');
     try {
       const data = await apiPost('/api/user/avatar/restore', { restore_token: avatarRestore.token });
       setSession((current) => current ? { ...current, ...data.user } : current);
-      setAvatarPreview(data.user?.avatar_url || '');
       setAvatarRestore(null);
       setProfileForm((current) => ({ ...current, avatar_delete: false }));
-      setMessage('Avatar restored.');
+      setMessage('Profile picture restored.');
     } catch (error: any) {
-      setMessage(error.message);
+      fail(error, 'Unable to restore the picture.');
     } finally {
       setSaving(false);
     }
   };
 
-  const revokeSession = async (sessionId: string) => {
-    await apiPost('/api/account/sessions/revoke', { session_id: sessionId });
-    await loadSessions();
+  const copyId = async () => {
+    try { await navigator.clipboard.writeText(session.uuid); toast('Account ID copied'); } catch { toast('Copy is not available in this browser.', 'error'); }
   };
-
-  const signOutAll = async () => {
-    await apiPost('/api/account/sessions/revoke-all', {});
-    await fetch(`${API_BASE}/api/logout`, { method: 'POST', credentials: 'include' }).catch(() => null);
-    navigate('/login', { replace: true });
-  };
-
-  const signOut = async () => {
-    await fetch(`${API_BASE}/api/logout`, { method: 'POST', credentials: 'include' });
-    navigate('/login', { replace: true });
-  };
-
-  const actions = [
-    { key: 'profile', title: 'Edit Info', icon: Settings2, onClick: () => setModal('profile') },
-    { key: 'email', title: session?.email ? 'Change Email' : 'Bind Email', icon: Mail, onClick: () => setModal('email') },
-    { key: 'password', title: 'Change Password', icon: LockKeyhole, onClick: () => setModal('password') },
-    { key: 'code', title: 'Apply Register Code', icon: Ticket, onClick: () => setModal('code') },
-    { key: 'sessions', title: 'Login Devices', icon: MonitorSmartphone, onClick: () => setModal('sessions') },
-  ];
 
   return (
-    <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)] text-[var(--text-primary)]">
-      <AppTopBar account={{
-        name: session?.name || session?.username || '', subtitle: session?.username ? '@' + session.username : 'Personal account',
-        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), multiAccount: true,
-        email: (session as any)?.email,
-        links: [
-          { label: 'Billing', href: 'https://billing.aryuki.com/user' },
-          { label: 'Account security', href: '/account/security' },
-          { label: 'Notifications', href: '/account/notifications' },
-          { label: 'User guide', href: '/user/docs' },
-        ],
-      }} />
-      <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 md:py-8">
-        <header className="mb-6">
-          <h1 className="text-2xl font-bold text-[var(--text-primary)] sm:text-3xl">Your account</h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">Your profile, sign-in methods and security settings.</p>
-        </header>
+    <div className="ua-stack">
+      <header className="ua-page-head">
+        <h1>Personal info</h1>
+        <p>Info about you and your preferences across Aryuki services.</p>
+      </header>
 
-        {loading || !session ? (
-          <div className="ui-card p-6 text-sm text-[var(--text-secondary)]">Loading your account...</div>
-        ) : (
-          <div className="space-y-5 md:space-y-6">
-            {message ? <Notice tone="success">{message}</Notice> : null}
+      <section className="settings-card ua-card" aria-labelledby="pi-basic">
+        <div className="ua-card-head"><h2 id="pi-basic">Basic info</h2><p>Some info may be visible to other people using Aryuki services.</p></div>
+        <Row icon={<Camera size={20} />} label="Profile picture" value="A profile picture helps personalise your account"
+          onClick={() => setModal('profile')}
+          trailing={<span className="ua-row-avatar">{session.avatar_url
+            ? <img src={session.avatar_url} alt="" width={48} height={48} />
+            : <span aria-hidden="true">{(session.name || session.username || '?')[0].toUpperCase()}</span>}</span>} />
+        <Row icon={<UserRound size={20} />} label="Name" value={session.name || session.username} onClick={() => setModal('profile')} />
+        <Row icon={<Cake size={20} />} label="Birthday" value={session.birthday || 'Not set'} onClick={() => setModal('profile')} />
+        <Row icon={<span className="ua-at">@</span>} label="Username" value={'@' + session.username} />
+      </section>
 
-            <section className="ui-card p-5 md:p-6">
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                {session.avatar_url ? (
-                  <img src={session.avatar_url} alt={`${session.name || session.username} avatar`} className="h-20 w-20 rounded-[20px] object-cover shadow-md" />
-                ) : (
-                  <div className="ui-logo-badge h-20 w-20 shrink-0 rounded-[20px] text-3xl font-bold">
-                    {(session.name || session.username || '?')[0].toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0">
-                      <h2 className="truncate text-2xl font-bold text-[var(--text-primary)]">{session.name || session.username}</h2>
-                      <p className="mt-1 text-sm text-[var(--text-secondary)]">@{session.username}</p>
-                      <p className="mt-2 break-all font-mono text-xs text-[var(--text-tertiary)]">{session.uuid}</p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1 text-xs font-semibold text-[var(--primary)]">{session.role || 'user'}</span>
-                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1 text-xs font-semibold text-[var(--text-secondary)]">{session.auth_provider || 'legacy'}</span>
-                    </div>
-                  </div>
-                  <div className="mt-5 grid gap-3 sm:grid-cols-3">
-                    <div className="ui-card-subtle p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">Email</p>
-                      <p className="mt-2 break-all text-sm font-semibold text-[var(--text-primary)]">{session.email || 'Not bound'}</p>
-                      <p className="mt-1 text-xs text-[var(--text-secondary)]">{session.email_verified ? 'Verified' : 'Not verified'}</p>
-                    </div>
-                    <div className="ui-card-subtle p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">Birthday</p>
-                      <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">{session.birthday || 'Not set'}</p>
-                    </div>
-                    <div className="ui-card-subtle p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">Session</p>
-                      <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">{formatDateTime(session.session?.login_at)}</p>
-                      <p className="mt-1 text-xs text-[var(--text-secondary)]">Expires {formatDateTime(session.session?.expires_at)}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
+      <section className="settings-card ua-card" aria-labelledby="pi-contact">
+        <div className="ua-card-head"><h2 id="pi-contact">Contact info</h2></div>
+        <Row icon={<Mail size={20} />} label="Email" to={`${base}/personal-info/email`}
+          value={<>{session.email || 'Not added'} {session.email
+            ? <span className="chip-soft" data-tone={session.email_verified ? 'success' : undefined}>{session.email_verified ? 'Verified' : 'Not verified'}</span>
+            : <span className="chip-soft" data-tone="warning">Add one to recover your account</span>}</>} />
+      </section>
 
-            {!session.email ? <Notice>This account has no email bound. Binding an email helps with password recovery.</Notice> : null}
-
-            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {actions.map((action, index) => (
-                <motion.button
-                  type="button"
-                  key={action.key}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.035 }}
-                  onClick={action.onClick}
-                  className="ui-card-subtle min-h-[112px] p-4 text-left transition hover:-translate-y-0.5 hover:border-[var(--primary)]"
-                >
-                  <span className="ui-logo-badge mb-4 h-10 w-10 rounded-[12px]">
-                    <action.icon className="h-5 w-5" />
-                  </span>
-                  <span className="block text-sm font-semibold text-[var(--text-primary)]">{action.title}</span>
-                </motion.button>
-              ))}
-              <button type="button" onClick={() => setModal('oauth')} className="ui-card-subtle min-h-[112px] p-4 text-left transition hover:-translate-y-0.5 hover:border-[var(--primary)]">
-                <span className="ui-logo-badge mb-4 h-10 w-10 rounded-[12px]">
-                  <Link2 className="h-5 w-5" />
-                </span>
-                <span className="block text-sm font-semibold text-[var(--text-primary)]">Bind other account</span>
-              </button>
-              <Link to={`/${session.uuid}/passkey`} className="ui-card-subtle min-h-[112px] p-4 text-left no-underline transition hover:-translate-y-0.5 hover:border-[var(--primary)]">
-                <span className="ui-logo-badge mb-4 h-10 w-10 rounded-[12px]">
-                  <KeyRound className="h-5 w-5" />
-                </span>
-                <span className="block text-sm font-semibold text-[var(--text-primary)]">Passkeys</span>
-              </Link>
-            </section>
-          </div>
-        )}
-      </main>
+      <section className="settings-card ua-card" aria-labelledby="pi-account">
+        <div className="ua-card-head"><h2 id="pi-account">Account</h2></div>
+        <Row icon={<Ticket size={20} />} label="Register code" value="Apply a code you received" onClick={() => setModal('code')} />
+        <Row label="Signed up with" value={session.auth_provider === 'google' ? 'Google' : session.auth_provider === 'github' ? 'GitHub' : 'Email'} />
+        <Row label="Account type" value={session.role === 'admin' ? 'Administrator' : 'Personal'} />
+        <Row label="Account ID" value={<span className="ua-mono" translate="no">{session.uuid}</span>}
+          trailing={<button type="button" className="ui-icon-button" onClick={() => void copyId()} aria-label="Copy account ID"><Copy size={16} aria-hidden="true" /></button>} />
+      </section>
 
       <AnimatePresence>
-        {modal === 'oauth' && !unlinkProvider ? (
-          <Modal title="Bind other account" onClose={() => setModal(null)}>
-            <div className="grid gap-3">
-              {oauthLoading ? <p className="py-5 text-center text-sm text-[var(--text-secondary)]">Loading linked accounts...</p> : oauthError ? <button type="button" className="ui-button-secondary" onClick={() => void loadOauthBindings().catch(() => setMessage('Unable to load linked accounts.'))}>Retry loading</button> : (['google', 'github'] as const).map((provider) => {
-                const linked = oauthBindings.find((item) => item.provider === provider);
-                return linked ? (
-                  <div key={provider} className="ui-card-subtle flex min-w-0 items-center justify-between gap-3 p-4">
-                    <div className="min-w-0">
-                      <p className="font-semibold">{provider === 'google' ? 'Google' : 'GitHub'}</p>
-                      <p className="mt-1 break-all text-sm text-[var(--text-secondary)]">
-                        {provider === 'google'
-                          ? linked.provider_email || (session?.email ? `Account email: ${session.email}` : 'Google email not recorded')
-                          : linked.provider_username ? `@${linked.provider_username}` : 'GitHub username not recorded'}
-                      </p>
-                    </div>
-                    <button type="button" className="ui-icon-button shrink-0 text-[var(--danger)]" onClick={() => setUnlinkProvider(provider)} aria-label={`Unlink ${provider}`} title={`Unlink ${provider}`}><Trash2 className="h-4 w-4" /></button>
-                  </div>
-                ) : (
-                  <button key={provider} type="button" className="ui-button-secondary flex items-center justify-center gap-2" onClick={() => void beginOauthBinding(provider)}>
-                    {provider === 'github' ? <Github className="h-4 w-4" /> : <span className="font-bold">G</span>} Continue with {provider === 'github' ? 'GitHub' : 'Google'}
-                  </button>
-                );
-              })}
-            </div>
-          </Modal>
-        ) : null}
-        {modal === 'oauth' && unlinkProvider ? (
-          <Modal title={`Unlink ${unlinkProvider === 'google' ? 'Google' : 'GitHub'}?`} onClose={() => setUnlinkProvider(null)}>
-            <p className="mb-6 text-sm text-[var(--text-secondary)]">This sign-in method will be removed. Your account email and other sign-in methods will remain unchanged.</p>
-            <div className="flex gap-3">
-              <button type="button" className="ui-button-secondary flex-1" onClick={() => setUnlinkProvider(null)}>Cancel</button>
-              <button type="button" className="ui-button-danger flex-1" disabled={saving} onClick={() => void removeOauthBinding()}>{saving ? 'Removing...' : 'Unlink account'}</button>
-            </div>
-          </Modal>
-        ) : null}
         {modal === 'profile' && session ? (
-          <Modal title="Edit Info" onClose={() => setModal(null)}>
+          <Modal title="Name, birthday and picture" onClose={() => setModal(null)}>
             <form onSubmit={updateProfile} className="space-y-5">
               <Field label="Full name">
                 <input value={profileForm.name} onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} required />
@@ -774,7 +462,7 @@ export default function UserHome() {
                   </div>
                 </div>
               </Field>
-              <button className="ui-button-primary w-full" disabled={saving}>{saving ? 'Saving...' : 'Save Info'}</button>
+              <button className="ui-button-primary w-full" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
             </form>
           </Modal>
         ) : null}
@@ -833,36 +521,6 @@ export default function UserHome() {
           </Modal>
         ) : null}
 
-        {modal === 'email' ? (
-          <Modal title="Change Email" onClose={() => setModal(null)}>
-            <form onSubmit={updateEmail} className="space-y-5">
-              <Field label="New email">
-                <input type="email" value={emailForm.new_email} onChange={(event) => setEmailForm({ ...emailForm, new_email: event.target.value })} required />
-              </Field>
-              <Field label="Current password">
-                <input type="password" value={emailForm.password} onChange={(event) => setEmailForm({ ...emailForm, password: event.target.value })} required />
-              </Field>
-              <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setEmailForm((current) => ({ ...current, turnstile: token }))} resetSignal={emailTurnstileReset} />
-              <button className="ui-button-primary w-full" disabled={saving || !emailForm.turnstile}>{saving ? 'Sending...' : 'Send Confirmation'}</button>
-            </form>
-          </Modal>
-        ) : null}
-
-        {modal === 'password' ? (
-          <Modal title="Change Password" onClose={() => setModal(null)}>
-            <form onSubmit={updatePassword} className="space-y-5">
-              <Field label="New password">
-                <input type="password" value={passwordForm.newPassword} onChange={(event) => setPasswordForm({ ...passwordForm, newPassword: event.target.value })} required />
-                <PasswordStrength password={passwordForm.newPassword} />
-              </Field>
-              <Field label="Confirm password">
-                <input type="password" value={passwordForm.confirm} onChange={(event) => setPasswordForm({ ...passwordForm, confirm: event.target.value })} required />
-              </Field>
-              <button className="ui-button-primary w-full" disabled={saving}>{saving ? 'Saving...' : 'Save Password'}</button>
-            </form>
-          </Modal>
-        ) : null}
-
         {modal === 'code' ? (
           <Modal title="Apply Register Code" onClose={() => setModal(null)}>
             <form onSubmit={applyRegisterCode} className="space-y-5">
@@ -874,41 +532,71 @@ export default function UserHome() {
           </Modal>
         ) : null}
 
-        {modal === 'sessions' ? (
-          <Modal title="Login Devices" onClose={() => setModal(null)}>
-            <div className="space-y-3">
-              {sessions.length === 0 ? (
-                <div className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">No sessions.</div>
-              ) : sessions.map((item) => (
-                <div key={item.id} className="ui-card-subtle min-w-0 p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                        <MonitorSmartphone className="h-4 w-4 text-[var(--primary)]" /> {item.id === currentSessionId ? 'Current device' : 'Signed-in device'}
-                      </p>
-                      <p className="mt-1 break-words text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">{item.user_agent || 'Unknown user agent'}</p>
-                      <div className="mt-2 grid min-w-0 gap-1 text-xs text-[var(--text-tertiary)]">
-                        <p className="min-w-0 break-all [overflow-wrap:anywhere]">IP hash: {item.ip_hash || 'N/A'}</p>
-                        <p className="min-w-0 break-all [overflow-wrap:anywhere]">App ID: {item.app_ids || item.app_id || 'auth-center'}</p>
-                        <p>{formatDateTime(item.created_at)}</p>
-                      </div>
-                    </div>
-                    <button type="button" className="ui-button-secondary shrink-0" onClick={() => revokeSession(item.id)} disabled={!!item.revoked_at}>
-                      Sign out
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <button type="button" onClick={loadSessions} className="ui-button-secondary inline-flex w-full items-center justify-center gap-2">
-                <RefreshCw className="h-4 w-4" /> Refresh
-              </button>
-              <button type="button" onClick={signOutAll} className="ui-button-primary inline-flex w-full items-center justify-center gap-2">
-                <LogOut className="h-4 w-4" /> Sign out all devices
-              </button>
-            </div>
-          </Modal>
-        ) : null}
       </AnimatePresence>
     </div>
+  );
+}
+
+type OAuthState = { loading: boolean; error: boolean; bindings: OAuthBinding[] };
+
+/** Linked sign-in methods (Google, GitHub). Linking happens with the browser-wide account, so it is activated first. */
+export function LinkedSignInSection({ session, accountIndex }: Props) {
+  const [state, setState] = React.useState<OAuthState>({ loading: true, error: false, bindings: [] });
+  const [busy, setBusy] = React.useState('');
+  const load = React.useCallback(async () => {
+    setState((s) => ({ ...s, loading: true, error: false }));
+    try {
+      const response = await fetch(`${API_BASE}/api/account/oauth-bindings`, { credentials: 'include' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setState({ loading: false, error: false, bindings: data.bindings || [] });
+    } catch {
+      setState({ loading: false, error: true, bindings: [] });
+    }
+  }, []);
+  React.useEffect(() => { void load(); }, [load]);
+
+  const link = async (provider: 'github' | 'google') => {
+    if (busy) return;
+    setBusy(provider);
+    try { await openAsAccount(accountIndex, `/api/${provider}/login?bind=1`); }
+    catch (error: any) { toast(error.message || 'This account is no longer signed in.', 'error'); setBusy(''); }
+  };
+  const unlink = async (provider: 'github' | 'google') => {
+    const label = provider === 'google' ? 'Google' : 'GitHub';
+    if (busy || !await askConfirm('This sign-in method will be removed. Your account email and other sign-in methods stay the same.', { title: `Unlink ${label}?`, confirmLabel: 'Unlink', tone: 'danger' })) return;
+    setBusy(provider);
+    try {
+      const response = await fetch(`${API_BASE}/api/account/oauth-bindings/${provider}`, { method: 'DELETE', credentials: 'include' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Unable to unlink this account.');
+      toast(`${label} unlinked`);
+      await load();
+    } catch (error: any) {
+      toast(error.message, 'error');
+    } finally { setBusy(''); }
+  };
+
+  return (
+    <section className="settings-card ua-card" aria-labelledby="linked-title">
+      <div className="ua-card-head"><h2 id="linked-title">Linked sign-in methods</h2><p>Use another account to sign in to {session.name || session.username}.</p></div>
+      {state.loading ? <div className="ua-skeleton-rows" role="status" aria-label="Loading linked accounts"><span /><span /></div>
+        : state.error ? <div className="ua-row ua-row--static"><span className="ua-row-label">Linked accounts could not be loaded.</span><button type="button" className="ui-button-secondary" onClick={() => void load()}>Retry</button></div>
+        : providers.map((p) => {
+          const linked = state.bindings.find((b) => b.provider === p.id);
+          return (
+            <div key={p.id} className="ua-row ua-row--static">
+              <span className="ua-row-icon" aria-hidden="true">{p.id === 'github' ? <Github size={20} /> : <span className="ua-g">G</span>}</span>
+              <span className="ua-row-label">{p.label}</span>
+              <span className="ua-row-value">{linked
+                ? (p.id === 'google' ? linked.provider_email || 'Linked' : linked.provider_username ? '@' + linked.provider_username : 'Linked')
+                : p.hint}</span>
+              {linked
+                ? <button type="button" className="ui-button-secondary" disabled={!!busy} aria-busy={busy === p.id} onClick={() => void unlink(p.id)}>Unlink</button>
+                : <button type="button" className="ui-button-secondary" disabled={!!busy} aria-busy={busy === p.id} onClick={() => void link(p.id)}>Link</button>}
+            </div>
+          );
+        })}
+    </section>
   );
 }

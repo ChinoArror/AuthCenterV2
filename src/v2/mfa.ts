@@ -254,7 +254,7 @@ export function registerMfa(app: Hono<any>, deps: MfaDeps) {
       c[contextProof] = user.uuid;
       const session = await deps.issue(c, user, challenge.app_id);
       setCookie(c, challengeCookie, '', { ...cookieOptions, maxAge: 0 });
-      let destination = `/user/${encodeURIComponent(user.uuid)}`;
+      let destination = '/user';
       if (challenge.callback_url) {
         const registered = await db.prepare("SELECT callback_url, allow_cn_callback FROM apps WHERE app_id=? AND status='active'").bind(challenge.app_id).first();
         const callback = registered && resolveAppCallback(registered, challenge.callback_url);

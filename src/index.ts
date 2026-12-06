@@ -3,7 +3,7 @@ import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authR
 import { identityAvailable } from './v2/identityAuthority';
 import { registerMfa } from './v2/mfa';
 import { registerAccountSecurity } from './accountSecurity';
-import { forgetAllAccounts, registerMultiAccount } from './multiAccount';
+import { accountIndexGuard, forgetSignedOutAccounts, registerMultiAccount } from './multiAccount';
 import { drainSignupGifts } from './v2/signupGifts';
 import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
 import { appVersionColumns, registerAppVersions, retryAppVersionCommands } from './v2/appVersions';
@@ -145,6 +145,8 @@ app.use('*', async (c, next) => {
   }
   await next();
 });
+// Per-tab account selection for /user/N pages (X-Aryuki-Account), resolved only through the server-side browser session.
+app.use('*', accountIndexGuard((c) => getRequestOrigin(c)));
 registerV2Auth(app);
 
 function getAdminCookieExpiryDays(c: any) {
@@ -1185,10 +1187,11 @@ app.post('/api/logout', async (c) => {
   if (redirect && !target) return c.json({ code: 'invalid_logout_redirect' }, 400, { 'Cache-Control': 'no-store' });
   const activeSession = await authenticateCookieSession(c, true);
   const refresh = await findRefreshSession(c);
-  if (activeSession?.payload?.session_id) await revokeSession(c, activeSession.payload.session_id);
-  if (refresh) await revokeSession(c, refresh.row.id);
-  // Signing out from an App or this endpoint ends every account signed in on this device.
-  await forgetAllAccounts(c, revokeSession);
+  const ended: string[] = [];
+  if (activeSession?.payload?.session_id) { await revokeSession(c, activeSession.payload.session_id); ended.push(activeSession.payload.session_id); }
+  if (refresh) { await revokeSession(c, refresh.row.id); ended.push(refresh.row.id); }
+  // Signs out the signed-in account only; other accounts on this device stay signed in unless all=1 is requested.
+  await forgetSignedOutAccounts(c, revokeSession, ended, c.req.query('all') === '1');
   clearSessionCookies(c);
   if (target || c.req.query('confirmed') === '1') return c.redirect(target || '/', 303);
   return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
@@ -1300,7 +1303,7 @@ app.post('/api/auth/session/continue', async (c) => {
       return c.json({ ok: true, token: upgraded.token, callback_url: redirect, redirect_to: callback.toString(), user: buildTokenPayload(c, previousUser, upgraded.sessionId) });
     }
     c.header('Cache-Control', 'no-store');
-    return c.json({ ok: true, token: upgraded.token, user: buildTokenPayload(c, previousUser, upgraded.sessionId), redirect_to: previousUser.role === 'admin' ? '/dash' : `/user/${encodeURIComponent(previousUser.uuid)}` });
+    return c.json({ ok: true, token: upgraded.token, user: buildTokenPayload(c, previousUser, upgraded.sessionId), redirect_to: previousUser.role === 'admin' ? '/dash' : '/user' });
   }
   let user: any;
   if (found.admin) {
@@ -1332,7 +1335,7 @@ app.post('/api/auth/session/continue', async (c) => {
     return c.json({ ok: true, token, callback_url: redirect, redirect_to: callback.toString(), user: buildTokenPayload(c, user, found.row.id) });
   }
   c.header('Cache-Control', 'no-store');
-  return c.json({ ok: true, token, user: buildTokenPayload(c, user, found.row.id), redirect_to: user.role === 'admin' ? '/dash' : `/user/${encodeURIComponent(user.uuid)}` });
+  return c.json({ ok: true, token, user: buildTokenPayload(c, user, found.row.id), redirect_to: user.role === 'admin' ? '/dash' : '/user' });
 });
 
 app.post('/preview/api/session', async (c) => {
@@ -2238,7 +2241,7 @@ registerOAuthFlow(app, {
       callback.searchParams.set('token', token);
       return asJson ? c.json({ ok: true, token, redirect_to: callback.toString() }) : c.redirect(callback.toString());
     }
-    const path = user.role === 'admin' ? '/dash' : `/user/${encodeURIComponent(user.uuid)}`;
+    const path = user.role === 'admin' ? '/dash' : '/user';
     if (asJson) return c.json({ ok: true, token, redirect_to: path });
     if (user.role === 'admin') {
       return c.html(`<html><body><script>localStorage.setItem('sso_admin_auth', ${JSON.stringify(`Bearer ${token}`)}); location.replace('/dash');</script></body></html>`);
@@ -3818,7 +3821,7 @@ app.get('*', async (c) => {
 
   if (isKnownPrivatePath(path)) {
     if (c.env.AUTH_V2_SIGNING_JWK && getCookie(c, '__Host-aryuki_authorize')
-        && (path.startsWith('/user/') || path === '/account/security' || path==='/dash')) {
+        && (path === '/user' || path.startsWith('/user/') || path === '/account/security' || path==='/dash')) {
       const central = await authenticateCookieSession(c,path==='/dash');
       if (central?.payload.session_kind === 'durable' && (central.payload.sub==='admin' || central.user?.status==='active')) {
         const resume = await resumeV2Authorization(c);

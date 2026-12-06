@@ -88,7 +88,7 @@ export function useRequiredUserSession(expectedUuid?: string | null) {
 
         const data: ActiveUserSession = await res.json();
         if (expectedUuid && data.uuid !== expectedUuid) {
-          if (!cancelled) navigate(`/user/${data.uuid}`, { replace: true });
+          if (!cancelled) navigate('/user', { replace: true });
           return;
         }
 
@@ -138,9 +138,9 @@ export function UserPortalScaffold({
         avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), multiAccount: true,
         email: (session as any)?.email,
         links: [
-          ...(session?.uuid ? [{ label: 'Your account', href: '/user/' + encodeURIComponent(session.uuid) }] : []),
+          { label: 'Your account', href: '/user' },
           { label: 'Billing', href: 'https://billing.aryuki.com/user' },
-          { label: 'Account security', href: '/account/security' },
+          { label: 'Security', href: '/user?to=security' },
           { label: 'User guide', href: '/user/docs' },
         ],
       }} />

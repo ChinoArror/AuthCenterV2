@@ -75,7 +75,7 @@ try {
   const result: any = await complete.json();
   assert.equal(complete.status, 200, JSON.stringify(result));
   assert.equal(result.ok, true);
-  assert.match(result.redirect_to, /^\/user\//);
+  assert.equal(result.redirect_to, '/user', 'no UUID in the account URL');
   const created: any = sqlite.prepare('SELECT email, role, auth_provider, avatar_key, avatar_original_key FROM users LIMIT 1').get();
   assert.equal(created.email, 'alice@gmail.com');
   assert.equal(created.role, 'user');
@@ -102,7 +102,7 @@ try {
   const linked = await beginAgain();
   const linkedLogin = await callbackAgain(linked.state, linked.cookie);
   assert.equal(linkedLogin.status, 302);
-  assert.match(linkedLogin.headers.get('location') || '', /^\/user\//);
+  assert.equal(linkedLogin.headers.get('location'), '/user');
   assert.equal((sqlite.prepare('SELECT avatar_key FROM users WHERE email = ?').get('alice@gmail.com') as any).avatar_key, created.avatar_key);
   assert.equal(avatarObjects.size, 1);
   assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM registration_events').get() as any).count, 1);
@@ -221,7 +221,7 @@ try {
   const cnCallback = await worker.fetch(new Request(cnCallbackUrl, { headers: { ...await signedOriginHeaders(cnCallbackUrl), cookie: cnStateCookie } }), env);
   assert.equal(cnCallback.status, 302);
   assert.equal(lastGithubTokenRedirect, 'https://accounts.aryuki.cn/api/github/callback');
-  assert.match(cnCallback.headers.get('location') || '', /^\/user\//);
+  assert.equal(cnCallback.headers.get('location'), '/user');
 
   const googleEnv = { ...env, GOOGLE_CLIENT_ID: 'google-client', GOOGLE_CLIENT_SECRET: 'google-secret' };
   const googleLoginUrl = 'https://accounts.aryuki.com/api/google/login';

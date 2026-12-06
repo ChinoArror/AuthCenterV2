@@ -6,24 +6,19 @@ import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash
 import { Routes, Route, useNavigate, Link, useLocation, Navigate } from 'react-router-dom';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Legend } from 'recharts';
 import UserProfile from './UserProfile';
-import ChangePassword from './ChangePassword';
 import PasswordStrength from './PasswordStrength';
 import { passwordProblem } from './passwordPolicy';
 import AppDetails from './AppDetails';
-import { AccountNoticesPage } from './AccountNotices';
 import { AppTopBar } from './AppTopBar';
 import { ImageFileInput } from './ImageFileInput';
 import AppVersionForm from './AppVersionForm';
 import AdminPasskeyManage from './AdminPasskeyManage';
-import UserPasskeyManage from './UserPasskeyManage';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { ThemeToggle, useThemeMode } from './theme';
 import UserLogin from './UserLogin';
-import UserHome from './UserHome';
 import { fetchCurrentUserSession } from './userSession';
-import UserEditProfile from './UserEditProfile';
-import SessionCenter from './SessionCenter';
 import AccountChooser from './AccountChooser';
+import UserArea, { LegacyAccountRedirect, UserIndexRedirect } from './UserArea';
 import RegisterCodeManager from './RegisterCodeManager';
 import PermissionMatrix from './PermissionMatrix';
 import DatePicker from './DatePicker';
@@ -33,9 +28,7 @@ import { TestIdentityPreview } from './TestIdentityPreview';
 import LegalFooter from './LegalFooter';
 import PrivacyPolicy from './PrivacyPolicy';
 import { trackGoogleAnalyticsPageView } from './googleAnalytics';
-import { useRequiredUserSession } from './userPortal';
 import {
-  AccountSecurityPage,
   AdminSecurityPage,
   EmailLoginPage,
   MfaChallengePage,
@@ -401,7 +394,7 @@ function Dashboard() {
             return fetchCurrentUserSession().catch(() => null).then((user) => {
               // Leave the loading state on: rendering the signed-out branch here would redirect to /login again.
               redirected = true;
-              navigate(user?.uuid ? `/user/${encodeURIComponent(user.uuid)}` : '/login', { replace: true });
+              navigate(user?.uuid ? '/user' : '/login', { replace: true });
             });
           }
         })
@@ -1369,13 +1362,10 @@ function Dashboard() {
   );
 }
 
-function UserIndexRedirect() {
-  const navigate = useNavigate();
-  const { session } = useRequiredUserSession();
-  useEffect(() => {
-    if (session) navigate(session.role === 'admin' ? '/dash' : `/user/${session.uuid}`, { replace: true });
-  }, [navigate, session]);
-  return <div className="dashboard-theme ac-route-loading" role="status">Loading your account...</div>;
+// Pre-redesign "/:uuid" addresses; any other single segment is not an account page.
+function LegacyUuidRoute() {
+  const location = useLocation();
+  return /^\/[0-9a-f-]{36}\/?$/i.test(location.pathname) ? <LegacyAccountRedirect /> : <LandingPage />;
 }
 
 export default function App() {
@@ -1428,20 +1418,20 @@ export default function App() {
       <Route path="/verify-email" element={<VerifyEmailNoticePage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/account/security" element={<AccountSecurityPage />} />
-      <Route path="/account/notifications" element={<AccountNoticesPage />} />
+      <Route path="/account/security" element={<LegacyAccountRedirect to="security" />} />
+      <Route path="/account/notifications" element={<LegacyAccountRedirect to="notifications" />} />
       <Route path="/user/docs" element={<DocsLanguageRedirect />} />
       <Route path="/user/docs/zh" element={<DocsLanguageRedirect />} />
       <Route path="/user/docs/en" element={<UserDocsPage />} />
       <Route path="/user/docs/ja" element={<UserDocsPage />} />
       <Route path="/user" element={<UserIndexRedirect />} />
-      <Route path="/user/:uuid" element={<UserHome />} />
+      <Route path="/user/:index/*" element={<UserArea />} />
       <Route path="/users/*" element={<UserLogin />} />
-      <Route path="/session" element={<SessionCenter />} />
-      <Route path="/:uuid/edit" element={<UserEditProfile />} />
-      <Route path="/:uuid/change-password" element={<ChangePassword />} />
-      <Route path="/:uuid/passkey" element={<UserPasskeyManage />} />
-      <Route path="/:uuid" element={<UserHome />} />
+      <Route path="/session" element={<LegacyAccountRedirect to="security/devices" />} />
+      <Route path="/:uuid/edit" element={<LegacyAccountRedirect to="personal-info" />} />
+      <Route path="/:uuid/change-password" element={<LegacyAccountRedirect to="security/password" />} />
+      <Route path="/:uuid/passkey" element={<LegacyAccountRedirect to="security/passkeys" />} />
+      <Route path="/:uuid" element={<LegacyUuidRoute />} />
       <Route path="/app/:appId" element={<AppDetails />} />
       <Route path="/*" element={<LandingPage />} />
     </Routes>
