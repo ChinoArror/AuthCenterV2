@@ -1,6 +1,6 @@
 # User guide
 
-> Updated: 2026-12-05
+> Updated: 2026-12-07
 
 Use `accounts.aryuki.com` to sign in, manage your account or read the guides. For an existing app, continue using its current sign-in entry point.
 
@@ -22,27 +22,40 @@ If the verification email does not arrive, check your spam folder, then use Rese
 
 Enter your linked email on the [forgot-password page](/forgot-password). Use the emailed link before it expires to set a new password. If your account has no linked email, contact an administrator.
 
+## Your account pages
+
+After signing in you land on **Aryuki Account** at `accounts.aryuki.com/user/0` (the number is explained under [Multiple accounts](#multiple-accounts)). The left menu (a row of tabs on phones) has:
+
+- **Home**: your name and picture, a search box for settings, shortcuts, a Security Checkup and the accounts signed in on this browser.
+- **Personal info**: picture, name, birthday, username, email, registration code and account details.
+- **Security & sign-in**: recent security activity, 2-Step Verification, passkeys, password, recovery codes, recovery email, linked sign-in methods and your devices. Each opens its own page with a back arrow.
+- **Connections**: Google and GitHub sign-in, and the Apps you use with this account.
+- **Notifications**: messages about your account, Billing and Apps.
+- **Payments & subscriptions**: opens Billing with this account.
+
+Older addresses such as `/account/security` still work and open the matching page.
+
 ## Manage your profile
 
-After signing in, open your user details to change your full name, birthday, or avatar. You can position and scale an uploaded image; the original is retained so you can crop it again later. Removing a custom avatar restores the name-based default avatar. The page offers a 30-minute restore option.
+Open **Personal info** and choose the picture, name or birthday to change your full name, birthday, or avatar. You can position and scale an uploaded image; the original is retained so you can crop it again later. Removing a custom avatar restores the name-based default avatar. The page offers a 30-minute restore option.
 
 New Google or GitHub accounts may initially use the provider avatar. Linking a provider to an existing account does not change its avatar. You can upload your own image or restore the name-based default from your profile.
 
 ## Email, password, and sign-in methods
 
-Choose **Change Email / Bind Email** in your profile to add or change an email address. Your old address stays in place until the new one is confirmed. Choose **Change Password** to update your password.
+Choose **Personal info → Email** to add or change an email address. Your old address stays in place until the new one is confirmed. Choose **Security & sign-in → Password** to update your password (or to add one if you signed up with Google or GitHub).
 
-Use **Bind other account** to connect Google or GitHub, or remove an existing connection. Removing a sign-in provider does not delete your account or its email address. Keep at least one sign-in method you can access.
+Use **Connections → Linked sign-in methods** to connect Google or GitHub, or remove an existing connection. Google and GitHub always ask which of their accounts to use. Removing a sign-in provider does not delete your account or its email address. Keep at least one sign-in method you can access.
 
-Manage passkeys under **Passkeys**. Support depends on your device and browser.
+Manage passkeys under **Security & sign-in → Passkeys**: create, rename or delete up to five. Support depends on your device and browser.
 
 ## Registration codes and app permissions
 
-Choose **Apply Register Code** in your profile to enter a code. Applying it updates the associated app permissions and quotas. Each code can be used only once. Administrators configure which apps and quotas are available.
+Choose **Personal info → Register code** to enter a code. Applying it updates the associated app permissions and quotas. Each code can be used only once. Administrators configure which apps and quotas are available.
 
 ## Devices, sessions and security activity
 
-Open **Account security** to see every signed-in session, grouped by device. Each session shows the IP address, browser and operating system, the Apps used with it, when it signed in, its last activity and whether it is current. You can:
+Open **Security & sign-in → Your devices** to see every signed-in session, grouped by device. Each session shows the IP address, browser and operating system, the Apps used with it, when it signed in, its last activity and whether it is current. You can:
 
 - sign out a single session;
 - sign out every session on one device;
@@ -50,7 +63,7 @@ Open **Account security** to see every signed-in session, grouped by device. Eac
 
 Apps that were signed in through a removed session lose access and must sign in again.
 
-**Recent security activity** lists sign-ins, password and email changes, two-step verification changes, session sign-outs and actions taken by an administrator on your account. Only the time, a short description and the IP address are shown; no codes or secrets are recorded.
+**Security & sign-in → Recent security activity** lists sign-ins, password and email changes, two-step verification changes, session sign-outs and actions taken by an administrator on your account. Only the time, a short description and the IP address are shown; no codes or secrets are recorded.
 
 ## Troubleshooting
 
@@ -74,17 +87,23 @@ If you lose both your authenticator and your recovery codes, contact the adminis
 New Apps use V2. Older Apps can use their compatible sign-in and authorization until an administrator converts them. App IDs and user UUIDs stay the same. Billing honors verified permanent access after conversion. While the central session is valid, the V2 App can renew its App session in the background.
 ## Billing and notifications
 
-Use **View Billing** in AuthCenter or visit `https://billing.aryuki.com/user` to open your workspace. Access grants determine whether you see your account or Billing administration. The bell shows shared unread notifications. Use the account menu to open AuthCenter profile and security settings.
+Use **Payments & subscriptions** in Aryuki Account or visit `https://billing.aryuki.com/user` to open your workspace. Access grants determine whether you see your account or Billing administration. The bell shows shared unread notifications. Use the account menu to open AuthCenter profile and security settings.
 
 ## Multiple accounts
 
-You can stay signed in to up to five accounts in the same browser, as in other major services. Open the avatar menu in Auth Center or Billing:
+You can stay signed in to up to five accounts in the same browser. Open the avatar menu in Auth Center or Billing:
 
-- **Add another account** signs in a second account without signing out the first.
-- Choose an account in the list to switch to it. No password is needed, because each account already has its own signed-in session on this device.
-- **Manage account** opens the security page of the active account.
-- **Sign out** signs out only the active account; the next account becomes active.
-- **Sign out of all accounts** removes every account from this browser.
+- **Add another account** signs in another account without signing out the others.
+- Choose an account in the list to switch to it. No password is needed, because each account already has its own signed-in session on this browser. The page you were on stays open for the new account.
+- **Manage your Aryuki account** opens the account pages.
+- **Sign out of this account** signs out only that account. Your other accounts stay signed in; you then choose which one to use next.
+- **Sign out of all accounts** signs out every account on this browser.
+
+**Account addresses.** Each signed-in account gets a number for this browser: `/user/0`, `/user/1` and so on. The number stays the same while you remain signed in, even when you add more accounts. When you sign out of an account its number is not reused, so an old link or browser tab never opens a different account; it shows **This account isn’t signed in** instead. After you sign out of every account, numbering starts again at 0. The number is only part of the address: it is not a password or a key, and it does not work in another browser.
+
+Two browser tabs can show two different accounts at the same time. **Default** in the account list marks the account other Apps use; choosing an account in the menu makes it the default.
+
+**Signing out is final until you sign in again.** After you sign out of an account, the sign-in page never signs it back in by itself, and Google or GitHub sign-in always asks you to choose an account. Signing out of an Aryuki account does not sign you out of Google or GitHub.
 
 Accounts are kept strictly separate: switching never merges data, and an App that is open in another tab notices the change and asks you to continue with the new account. Apps that ask you to **Choose an account** show the same list.
 
