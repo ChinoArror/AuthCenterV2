@@ -35,6 +35,7 @@ preview_urls = false
 
 [env.cloud.vars]
 ENVIRONMENT = "production"
+CF_ACCOUNT_ID = "3903d3554a2e7453ce23f44bc989fe6b"
 RELEASE_MODE = "active"
 AUTH_IDENTITY_EPOCH = "3"
 ADMIN_USERNAME = "admin"
@@ -48,6 +49,9 @@ CHINA_HOST = "accounts.aryuki.cn"
 ESA_ORIGIN_HOST = "accounts-origin.aryuki.com"
 EMAIL_FROM = "noreply@accounts.aryuki.com"
 REGISTRATION_MODE = "closed"
+# Restored from the legacy Auth Worker: registration and email changes accept only these domains.
+ALLOWED_EMAIL_DOMAINS = "aryuki.com,gmail.com,outlook.com,qq.com,hotmail.com,live.com"
+BLOCKED_EMAIL_DOMAINS = "tempmail.com,10minutemail.com,guerrillamail.com"
 
 [env.cloud.triggers]
 crons = ["*/5 * * * *"]
@@ -72,6 +76,26 @@ bucket_name = "auth-center-v2-save"
 [[env.cloud.services]]
 binding = "BILLING_SERVICE"
 service = "aryuki-billing-worker"
+
+[[env.cloud.queues.producers]]
+binding = "EMAIL_QUEUE"
+queue = "auth-email-delivery"
+
+[[env.cloud.queues.consumers]]
+queue = "auth-email-delivery"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "auth-email-dlq"
+
+[[env.cloud.queues.consumers]]
+queue = "auth-email-dlq"
+max_batch_size = 10
+max_retries = 1
+
+[[env.cloud.analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "auth-center"
 
 [[env.cloud.send_email]]
 name = "EMAIL"

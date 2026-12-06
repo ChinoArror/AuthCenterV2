@@ -5,6 +5,7 @@ import { authenticateAdministrator, durableSessionActive, issueDurableSession } 
 import { resolveAppCallback } from './appCallback';
 import { passwordProblem } from './passwordPolicy';
 import { openEmailJob, sealEmailJob } from './emailJobPayload';
+import { emailAdapter, isSuppressed, maxEmailAttempts, nextAttemptAt, permanentErrors, suppressRecipient, suppressingErrors, transientErrors } from './emailDelivery';
 import { createVersionedPasswordHash, verifyVersionedPassword } from './passwordKdf';
 import { deliverSignupGift, mayReserveSignupGift, reserveSignupGift, signupGiftCode } from './v2/signupGifts';
 
@@ -150,8 +151,8 @@ function assertEmailDomain(c: Ctx, email: string) {
   const domain = emailDomain(email);
   const allowed = csvList(envString(c, 'ALLOWED_EMAIL_DOMAINS', EMAIL_DOMAIN));
   const blocked = csvList(c.env?.BLOCKED_EMAIL_DOMAINS);
-  if (blocked.includes(domain)) return 'Registration is unavailable for this email domain.';
-  if (allowed.length && !allowed.includes(domain)) return 'Registration is unavailable for this email domain.';
+  if (blocked.includes(domain)) return 'Disposable email addresses are not accepted. Use a personal or work address.';
+  if (allowed.length && !allowed.includes(domain)) return `Addresses at ${domain || 'this domain'} are not accepted. Use an address at ${allowed.join(', ')}.`;
   return '';
 }
 
@@ -652,45 +653,118 @@ It expires in ${expire} minutes and can be used once. Never share it.${security}
       intro: `Hello ${username}, Your account was linked to ${escapeHtml(String(payload.provider || 'OAuth'))} for sign-in. Review your account security immediately if you did not make this change.`,
       action: 'Review account security',
     },
+    mfa_reset_by_admin: {
+      subject: 'Two-step verification was reset - Auth Center',
+      heading: 'Two-step verification reset',
+      intro: `Hello ${username}, An administrator reset two-step verification on your account after verifying your identity, and signed out all of your sessions. Sign in again and set up two-step verification. Contact an administrator immediately if you did not ask for this.`,
+      action: 'Set up two-step verification',
+    },
+    sessions_revoked_by_admin: {
+      subject: 'You were signed out everywhere - Auth Center',
+      heading: 'Signed out of all devices',
+      intro: `Hello ${username}, An administrator signed your account out of every device. Sign in again to continue. Review your account security if you do not know why.`,
+      action: 'Review account security',
+    },
+    signed_out_everywhere: {
+      subject: 'You signed out of all devices - Auth Center',
+      heading: 'Signed out of all devices',
+      intro: `Hello ${username}, Your account was signed out of all other devices at your request. If you did not do this, change your password immediately.`,
+      action: 'Review account security',
+    },
     test_email: {
-      subject: 'send test',
-      heading: 'send test',
+      subject: 'Test message - Auth Center',
+      heading: 'Test message',
       intro: 'This is a Cloudflare Email Service test from Auth Center.',
       action: 'Open Auth Center',
     },
   };
+  if (templateName === 'app_notice') {
+    const title = String(payload.title || 'Account notice').slice(0, 120);
+    templates.app_notice = { subject: `${title} - ${String(payload.product || 'Aryuki Billing')}`, heading: title,
+      intro: `Hello ${username}, ${String(payload.body || '')}`, action: String(payload.action_label || 'Open Billing') };
+  }
   const item = templates[templateName] || templates.new_device_login;
-  const html = buildEmailLayout(item.subject, item.heading, item.intro, `<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">Expires in ${escapeHtml(expire)} minutes. Keep the link or code private.</p>`, appUrl, item.action);
-  return { subject: item.subject, html, text: `${item.intro}\n\n${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}Expires in ${expire} minutes.${security}` };
+  // Only verification, reset and confirmation links expire; notices must not claim an expiry.
+  const expires = ['verify_email', 'password_reset', 'email_change'].includes(templateName);
+  const expiryHtml = expires ? `<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">Expires in ${escapeHtml(expire)} minutes. Keep the link private.</p>` : '';
+  const html = buildEmailLayout(item.subject, item.heading, item.intro, expiryHtml, appUrl, item.action);
+  return { subject: item.subject, html, text: `${item.intro}\n\n${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}${expires ? `Expires in ${expire} minutes.` : ''}${templateName === 'app_notice' ? '' : security}` };
 }
 
-export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string, payload: Record<string, unknown>, subjectOverride = '') {
+export type EnqueueOptions = { dedupeKey?: string; senderName?: string };
+
+/**
+ * Outbox: every email is first recorded in `email_jobs`, then dispatched through the delivery queue (or directly when
+ * no queue is bound). Suppressed or undeliverable recipients are recorded as `suppressed` and never contacted.
+ */
+export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string, payload: Record<string, unknown>, subjectOverride = '', options: EnqueueOptions = {}) {
   const rendered = renderEmail(templateName, payload);
   const id = crypto.randomUUID();
-  const sealed = await sealEmailJob(emailJobSecret(c), id, payload);
-  await c.env.DB.prepare(`
-    INSERT INTO email_jobs (id, to_email, subject, template_name, payload, status, attempts, created_at)
-    VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)
-  `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, sealed, nowIso()).run();
-  c.executionCtx?.waitUntil?.(sendEmailJob(c, id));
+  const suppressed = await isSuppressed(c.env, toEmail);
+  const sealed = suppressed ? '{}' : await sealEmailJob(emailJobSecret(c), id, payload);
+  const result = await c.env.DB.prepare(`
+    INSERT INTO email_jobs (id, to_email, subject, template_name, payload, status, attempts, created_at, last_error, dedupe_key, sender_name)
+    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+  `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, sealed, suppressed ? 'suppressed' : 'pending', nowIso(),
+    suppressed ? 'RECIPIENT_SUPPRESSED' : null, options.dedupeKey ?? null, options.senderName ?? null).run();
+  if (!result.meta?.changes && options.dedupeKey) {
+    const existing = await c.env.DB.prepare('SELECT id FROM email_jobs WHERE dedupe_key = ?').bind(options.dedupeKey).first();
+    return String(existing?.id ?? id);
+  }
+  if (!suppressed) await dispatchEmailJob(c.env, id, c.executionCtx);
   return id;
 }
 
+/** Hand a pending job to the delivery queue; without a queue binding, send in the background of this request. */
+export async function dispatchEmailJob(env: any, jobId: string, executionCtx?: any) {
+  if (env.EMAIL_QUEUE?.send) {
+    try {
+      await env.EMAIL_QUEUE.send({ job_id: jobId });
+      await env.DB.prepare('UPDATE email_jobs SET dispatched_at = ? WHERE id = ?').bind(nowIso(), jobId).run();
+      return;
+    } catch { /* The cron sweep dispatches it later. */ }
+  }
+  const run = sendEmailJob({ env } as unknown as Ctx, jobId);
+  if (executionCtx?.waitUntil) executionCtx.waitUntil(run); else await run;
+}
+
+/** Queue consumer: one job per message. Thrown errors make the queue retry and finally dead-letter the message. */
+export async function consumeEmailQueue(batch: any, env: any) {
+  const deadLetter = String(batch.queue || '').endsWith('-dlq');
+  for (const message of batch.messages) {
+    const jobId = typeof message.body?.job_id === 'string' ? message.body.job_id : '';
+    if (!jobId) { message.ack(); continue; }
+    if (deadLetter) {
+      await env.DB.prepare(`UPDATE email_jobs SET status = 'dead_letter', dead_lettered_at = ?, payload = '{}',
+        last_error = COALESCE(last_error, 'EMAIL_QUEUE_EXHAUSTED') WHERE id = ? AND status IN ('pending','sending')`).bind(nowIso(), jobId).run();
+      message.ack();
+      continue;
+    }
+    await sendEmailJob({ env } as unknown as Ctx, jobId);
+    message.ack();
+  }
+}
+
 /**
- * E04: cron retry for email jobs whose first send never ran (waitUntil dropped or binding missing at the time).
- * Only 'pending' jobs are retried. Jobs stuck in 'sending' may already have been delivered, so they are marked
- * delivery_unknown instead of being re-sent (no duplicate codes or links).
+ * Cron sweep: re-dispatches pending jobs that are due (first dispatch lost, or a rate-limit backoff elapsed), parks
+ * jobs that used all attempts in the dead-letter state, and expires undelivered jobs after 24 hours. Jobs stuck in
+ * 'sending' may already have been delivered, so they become delivery_unknown instead of being re-sent.
  */
 export async function retryPendingEmailJobs(env: any, limit = 20) {
-  const c = { env } as unknown as Ctx;
-  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const now = nowIso();
   await env.DB.prepare(`UPDATE email_jobs SET status = 'delivery_unknown', last_error = 'EMAIL_DELIVERY_UNKNOWN'
     WHERE status = 'sending' AND created_at < ?`).bind(new Date(Date.now() - 15 * 60_000).toISOString()).run();
-  await env.DB.prepare(`UPDATE email_jobs SET status = 'pending' WHERE status = 'failed' AND last_error = 'EMAIL_BINDING_UNAVAILABLE'
-    AND attempts < 5 AND created_at > ?`).bind(new Date(Date.now() - 24 * 3600_000).toISOString()).run();
-  const due = await env.DB.prepare(`SELECT id FROM email_jobs WHERE status = 'pending' AND attempts < 5 AND created_at < ?
-    ORDER BY created_at LIMIT ?`).bind(cutoff, limit).all();
-  for (const job of due.results || []) await sendEmailJob(c, String(job.id));
+  await env.DB.prepare(`UPDATE email_jobs SET status = 'dead_letter', dead_lettered_at = ?, payload = '{}'
+    WHERE status = 'pending' AND attempts >= ?`).bind(now, maxEmailAttempts).run();
+  await env.DB.prepare(`UPDATE email_jobs SET status = 'expired', payload = '{}', last_error = 'EMAIL_JOB_EXPIRED'
+    WHERE status = 'pending' AND created_at < ?`).bind(new Date(Date.now() - 24 * 3600_000).toISOString()).run();
+  await env.DB.prepare(`UPDATE email_jobs SET status = 'pending', next_attempt_at = ? WHERE status = 'failed'
+    AND last_error = 'EMAIL_BINDING_UNAVAILABLE' AND attempts < ? AND created_at > ?`)
+    .bind(now, maxEmailAttempts, new Date(Date.now() - 24 * 3600_000).toISOString()).run();
+  const due = await env.DB.prepare(`SELECT id FROM email_jobs WHERE status = 'pending' AND attempts < ?
+    AND COALESCE(next_attempt_at, created_at) <= ? AND created_at < ? ORDER BY created_at LIMIT ?`)
+    .bind(maxEmailAttempts, now, new Date(Date.now() - 60_000).toISOString(), limit).all();
+  for (const job of due.results || []) await dispatchEmailJob(env, String(job.id));
   return (due.results || []).length;
 }
 
@@ -698,20 +772,21 @@ function emailJobSecret(c: Ctx) {
   return envString(c, 'EMAIL_JOB_KEY') || (c.env.ENVIRONMENT !== 'production' ? envString(c, 'JWT_SECRET') : '');
 }
 
-const knownEmailRejections = new Set([
-  'E_VALIDATION_ERROR', 'E_SENDER_NOT_VERIFIED', 'E_RECIPIENT_NOT_ALLOWED', 'E_RECIPIENT_PLAN_RESTRICTED',
-  'E_RECIPIENT_SUPPRESSED', 'E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED', 'E_CONTENT_TOO_LARGE',
-]);
+const knownEmailRejections = new Set([...suppressingErrors, ...transientErrors, ...permanentErrors]);
 const emailJobErrors = new Set([...knownEmailRejections, 'EMAIL_BINDING_UNAVAILABLE', 'EMAIL_DELIVERY_UNKNOWN',
-  'EMAIL_JOB_EXPIRED', 'EMAIL_JOB_PAYLOAD_UNAVAILABLE']);
+  'EMAIL_JOB_EXPIRED', 'EMAIL_JOB_PAYLOAD_UNAVAILABLE', 'RECIPIENT_SUPPRESSED', 'EMAIL_QUEUE_EXHAUSTED']);
 
 async function sendEmailJob(c: Ctx, jobId: string) {
   const job = await c.env.DB.prepare(`
     UPDATE email_jobs SET status = 'sending', attempts = attempts + 1
-    WHERE id = ? AND status = 'pending' AND attempts < 5
-    RETURNING to_email, subject, template_name, payload, created_at
-  `).bind(jobId).first();
+    WHERE id = ? AND status = 'pending' AND attempts < ? AND COALESCE(next_attempt_at, created_at) <= ?
+    RETURNING to_email, subject, template_name, payload, created_at, attempts, sender_name
+  `).bind(jobId, maxEmailAttempts, nowIso()).first();
   if (!job) return;
+  if (await isSuppressed(c.env, String(job.to_email))) {
+    await c.env.DB.prepare("UPDATE email_jobs SET status = 'suppressed', payload = '{}', last_error = 'RECIPIENT_SUPPRESSED' WHERE id = ?").bind(jobId).run();
+    return;
+  }
   let payload;
   try {
     payload = await openEmailJob(emailJobSecret(c), jobId, job.payload);
@@ -719,30 +794,35 @@ async function sendEmailJob(c: Ctx, jobId: string) {
     await c.env.DB.prepare("UPDATE email_jobs SET status = 'expired', payload = '{}', last_error = 'EMAIL_JOB_PAYLOAD_UNAVAILABLE' WHERE id = ?").bind(jobId).run();
     return;
   }
-  const expiresInMinutes = Number(payload.expire_minutes);
-  if (expiresInMinutes > 0 && Date.now() >= Date.parse(job.created_at) + expiresInMinutes * 60_000) {
-    await c.env.DB.prepare("UPDATE email_jobs SET status = 'expired', payload = '{}', last_error = 'EMAIL_JOB_EXPIRED' WHERE id = ?").bind(jobId).run();
-    return;
-  }
-  if (!c.env.EMAIL?.send) {
+  const adapter = emailAdapter(c.env);
+  if (!adapter) {
     await c.env.DB.prepare("UPDATE email_jobs SET status = 'failed', last_error = 'EMAIL_BINDING_UNAVAILABLE' WHERE id = ?").bind(jobId).run();
     return;
   }
   const rendered = renderEmail(job.template_name, payload);
   try {
     const fromEmail = envString(c, 'EMAIL_FROM', `noreply@${EMAIL_DOMAIN}`);
-    await c.env.EMAIL.send({
+    await adapter.send({
       to: job.to_email,
-      from: { email: fromEmail, name: envString(c, 'APP_NAME', 'Auth Center') },
+      from: { email: fromEmail, name: String(job.sender_name || 'Auth Center') },
       subject: job.subject || rendered.subject,
       html: rendered.html,
       text: rendered.text,
     });
   } catch (error) {
     const code = String((error as { code?: string } | undefined)?.code || '');
-    const rejected = knownEmailRejections.has(code);
-    await c.env.DB.prepare('UPDATE email_jobs SET status = ?, last_error = ? WHERE id = ?')
-      .bind(rejected ? 'failed' : 'delivery_unknown', rejected ? code : 'EMAIL_DELIVERY_UNKNOWN', jobId).run();
+    if (suppressingErrors.has(code)) {
+      await suppressRecipient(c.env, String(job.to_email), code, 'provider');
+      await c.env.DB.prepare("UPDATE email_jobs SET status = 'suppressed', payload = '{}', last_error = ? WHERE id = ?").bind(code, jobId).run();
+    } else if (transientErrors.has(code) && Number(job.attempts) < maxEmailAttempts) {
+      await c.env.DB.prepare("UPDATE email_jobs SET status = 'pending', last_error = ?, next_attempt_at = ? WHERE id = ?")
+        .bind(code, nextAttemptAt(Number(job.attempts)), jobId).run();
+    } else if (knownEmailRejections.has(code)) {
+      await c.env.DB.prepare("UPDATE email_jobs SET status = 'failed', last_error = ? WHERE id = ?").bind(code, jobId).run();
+    } else {
+      // Unknown outcome: the message may have been accepted, so it is never re-sent automatically.
+      await c.env.DB.prepare("UPDATE email_jobs SET status = 'delivery_unknown', last_error = 'EMAIL_DELIVERY_UNKNOWN' WHERE id = ?").bind(jobId).run();
+    }
     return;
   }
   await c.env.DB.prepare("UPDATE email_jobs SET status = 'sent', sent_at = ?, payload = '{}', last_error = NULL WHERE id = ?").bind(nowIso(), jobId).run();
@@ -1912,12 +1992,39 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
     const id = c.req.param('id');
+    const job: any = await c.env.DB.prepare('SELECT to_email, status FROM email_jobs WHERE id = ?').bind(id).first();
+    if (!job) return c.json({ error: 'Email job not found' }, 404);
+    if (await isSuppressed(c.env, String(job.to_email))) {
+      return c.json({ code: 'recipient_suppressed', error: 'This recipient is suppressed. Release the address first if it has been corrected.' }, 409);
+    }
     const result = await c.env.DB.prepare(`
-      UPDATE email_jobs SET status = 'pending', last_error = NULL
-      WHERE id = ? AND status = 'failed' AND attempts < 5
-    `).bind(id).run();
+      UPDATE email_jobs SET status = 'pending', last_error = NULL, next_attempt_at = NULL
+      WHERE id = ? AND status IN ('failed','dead_letter') AND attempts < ? AND payload <> '{}'
+    `).bind(id, maxEmailAttempts).run();
     if (!result.meta.changes) return c.json({ error: 'Email job cannot be safely retried' }, 409);
-    c.executionCtx?.waitUntil?.(sendEmailJob(c, id));
+    await logAudit(c, 'admin_retry_email_job', true, { job_id: id }, admin.user.uuid || admin.user.id);
+    await dispatchEmailJob(c.env, id, c.executionCtx);
+    return c.json({ ok: true });
+  });
+
+  app.get('/admin/auth/email-suppressions', async (c) => {
+    const admin = await requireAdmin(c);
+    if (!admin) return c.json({ error: 'Forbidden' }, 403);
+    const { results } = await c.env.DB.prepare(`SELECT email_hash AS id, email_hint, email_domain, reason, source, created_at, last_seen_at, hits
+      FROM email_suppressions WHERE released_at IS NULL ORDER BY last_seen_at DESC LIMIT 200`).all();
+    return c.json({ ok: true, suppressions: results || [] });
+  });
+
+  app.post('/admin/auth/email-suppressions/:id/release', async (c) => {
+    const admin = await requireAdmin(c);
+    if (!admin) return c.json({ error: 'Forbidden' }, 403);
+    const body: any = await c.req.json().catch(() => ({}));
+    const reason = String(body.reason || '').trim();
+    if (reason.length < 4) return c.json({ code: 'reason_required', error: 'Explain why this address can receive mail again.' }, 400);
+    const result = await c.env.DB.prepare('UPDATE email_suppressions SET released_at = ?, released_by = ? WHERE email_hash = ? AND released_at IS NULL')
+      .bind(nowIso(), String(admin.user.uuid || admin.user.id), c.req.param('id')).run();
+    if (!result.meta.changes) return c.json({ error: 'Suppression not found' }, 404);
+    await logAudit(c, 'admin_release_email_suppression', true, { reason }, admin.user.uuid || admin.user.id);
     return c.json({ ok: true });
   });
 
@@ -1931,7 +2038,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       username: 'there',
       action_url: `${getPublicBaseUrl(c)}/login`,
       expire_minutes: 0,
-    }, 'send test');
+    }, 'Test message - Auth Center');
     return c.json({ ok: true, job_id: id });
   });
 }

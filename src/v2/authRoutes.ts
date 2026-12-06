@@ -1,3 +1,4 @@
+import { enqueueEmail } from '../emailAuthFeature';
 import type { Context, Hono } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { bodyLimit } from 'hono/body-limit';
@@ -143,16 +144,18 @@ async function authorize(c: Context) {
   `).bind(client_id, redirect_uri).first();
   if (!registered) return error(c, 'invalid_redirect');
 
+  // prompt=select_account shows the account chooser; prompt=login adds another account. Both resume this
+  // request without the prompt, so the chooser cannot loop. Unknown prompts are rejected (OIDC behaviour).
+  const prompt = params.getAll('prompt');
+  if (prompt.length > 1 || (prompt[0] && !['select_account', 'login', 'none'].includes(prompt[0]))) return error(c, 'invalid_request');
+  const resumePath = new URL(c.req.url).pathname + '?' + new URLSearchParams({ client_id, redirect_uri, state,
+    code_challenge, code_challenge_method, response_type });
   const session = await centralSession(c);
-  if (!session) {
-    const nonce = randomToken();
-    const now = nowSeconds();
-    const request = new URL(c.req.url);
-    await c.env.DB.prepare('INSERT INTO auth_v2_login_intents VALUES (?, ?, ?)')
-      .bind(await digest(nonce), request.pathname + '?' + new URLSearchParams({ client_id, redirect_uri, state,
-        code_challenge, code_challenge_method, response_type }), now + 300).run();
-    setCookie(c, intentCookie, nonce, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 300 });
-    return c.redirect('/login');
+  if (prompt[0] === 'none' && !session) return error(c, 'login_required', 401);
+  if (prompt[0] === 'select_account') return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resumePath }));
+  if (!session || prompt[0] === 'login') {
+    await createLoginIntent(c, resumePath);
+    return c.redirect(session ? '/login?add_account=1' : '/login');
   }
   if (!await appCommercialAccess(c.env,client_id,session.userId)) return error(c,'access_denied',403);
   if (session.kind==='admin' && client_id!=='billing') return error(c,'access_denied',403);
@@ -170,6 +173,20 @@ async function authorize(c: Context) {
   next.searchParams.set('code', code);
   next.searchParams.set('state', state);
   return c.redirect(next.href);
+}
+
+export function validAuthorizeResume(path: unknown): path is string {
+  return typeof path === 'string' && path.length < 2048 && path.startsWith(root + '/authorize?') && !/[\\\u0000-\u001f]/u.test(path)
+    && !new URL(path, 'https://local.invalid').searchParams.has('prompt');
+}
+
+// Remembers an authorize request so sign-in can resume it (single use, five minutes).
+export async function createLoginIntent(c: Context, requestPath: string) {
+  if (!validAuthorizeResume(requestPath)) return false;
+  const nonce = randomToken();
+  await c.env.DB.prepare('INSERT INTO auth_v2_login_intents VALUES (?, ?, ?)').bind(await digest(nonce), requestPath, nowSeconds() + 300).run();
+  setCookie(c, intentCookie, nonce, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 300 });
+  return true;
 }
 
 export async function resumeV2Authorization(c: Context) {
@@ -303,6 +320,29 @@ async function authenticatedGrant(c: Context, clientId: string) {
       && await appCommercialAccess(c.env,clientId,grant.user_id) ? grant : null;
 }
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function notifyEmail(c: Context, body: Record<string, unknown>) {
+  const { user_uuid, title, message, action_url, dedupe_key } = body;
+  if (typeof user_uuid !== 'string' || !uuidPattern.test(user_uuid) || typeof title !== 'string' || !title.trim() || title.length > 120
+      || typeof message !== 'string' || !message.trim() || message.length > 1000 || typeof dedupe_key !== 'string'
+      || !/^[A-Za-z0-9_.:-]{8,160}$/.test(dedupe_key)) return error(c, 'invalid_request');
+  let action = '';
+  if (action_url !== undefined) {
+    let url: URL | null = null;
+    try { url = typeof action_url === 'string' ? new URL(action_url) : null; } catch { url = null; }
+    if (!url || url.protocol !== 'https:' || !/(^|\.)aryuki\.com$/.test(url.hostname)) return error(c, 'invalid_request');
+    action = url.href;
+  }
+  const user: any = await c.env.DB.prepare(`SELECT email, username, name FROM users WHERE uuid = ? AND status = 'active' AND email IS NOT NULL AND email_verified = 1`)
+    .bind(user_uuid).first();
+  if (!user) return c.json({ status: 'no_verified_email' }, 200, headers);
+  const id = await enqueueEmail(c as any, String(user.email), 'app_notice', { username: user.name || user.username, title: title.trim(),
+    body: message.trim(), action_url: action, action_label: 'Open Billing', product: 'Aryuki Billing' }, '',
+    { dedupeKey: 'billing:' + dedupe_key, senderName: 'Aryuki Billing' });
+  const job: any = await c.env.DB.prepare('SELECT status FROM email_jobs WHERE id = ?').bind(id).first();
+  return c.json({ status: job?.status === 'suppressed' ? 'suppressed' : 'queued' }, 200, headers);
+}
+
 export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   app.use(`${root}/*`, async (c, next) => {
     c.header('Cache-Control', headers['Cache-Control']);
@@ -319,7 +359,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
     const operation = c.req.param('operation');
-    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile'].includes(operation)) return c.notFound();
+    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile','notify-email'].includes(operation)) return c.notFound();
     if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
@@ -330,6 +370,11 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       if (operation === 'app-config') {
         const storage = await readStorageApp(c,client.app_id);
         return c.json({ app_id:client.app_id, scopes:storage ? ['storage:meter'] : [], storage },200,headers);
+      }
+      if (operation === 'notify-email') {
+        // Billing notification emails: Billing decides who opted in; AuthCenter owns addresses and suppression.
+        if (client.app_id !== 'billing') return error(c, 'insufficient_scope', 403);
+        return await notifyEmail(c, body);
       }
       if (operation === 'token') {
         if (body.grant_type === 'authorization_code') return await exchange(c, client, body);

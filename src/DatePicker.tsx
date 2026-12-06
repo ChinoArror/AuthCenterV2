@@ -1,175 +1,167 @@
 import React from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 
-function toDateInputValue(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+// Themed, keyboard-accessible date picker (value: YYYY-MM-DD).
+// Keyboard: arrows move by day/week, PageUp/PageDown by month (Shift: by year), Home/End to week edges,
+// Enter/Space select, Escape closes and returns focus. Month and year selects make birthdays quick to reach.
+// A hidden input carries `name`/`required` so native form submission and validation keep working.
 
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function parseDateValue(value?: string | null) {
-  if (!value) return null;
-  const [year, month, day] = value.split('-').map(Number);
-  if (!year || !month || !day) return null;
-  const date = new Date(year, month - 1, day);
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
   return Number.isNaN(date.getTime()) ? null : date;
 }
+const months = Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(2000, i, 1)));
+const weekdays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
 export default function DatePicker({
-  name,
-  value,
-  defaultValue = '',
-  onChange,
-  placeholder = 'Select date',
+  name, value, defaultValue = '', onChange, placeholder = 'Select date', label, min, max, required, id,
 }: {
-  name?: string;
-  value?: string;
-  defaultValue?: string;
-  onChange?: (value: string) => void;
-  placeholder?: string;
+  name?: string; value?: string; defaultValue?: string; onChange?: (value: string) => void; placeholder?: string;
+  label?: string; min?: string; max?: string; required?: boolean; id?: string;
 }) {
   const controlled = value !== undefined;
-  const [internalValue, setInternalValue] = React.useState(defaultValue);
-  const selectedValue = controlled ? value || '' : internalValue;
-  const selectedDate = parseDateValue(selectedValue);
-  const [open, setOpen] = React.useState(false);
-  const [mode, setMode] = React.useState<'day' | 'month'>('day');
-  const [viewDate, setViewDate] = React.useState(selectedDate || new Date());
-  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const [internal, setInternal] = React.useState(defaultValue);
+  const selected = controlled ? value || '' : internal;
+  const reactId = React.useId();
+  const panelId = (id || reactId) + '-calendar';
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = React.useState<Date>(() => parseDateValue(selected) || new Date());
+  const today = iso(new Date());
+  const display = parseDateValue(selected) ? new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(parseDateValue(selected)!) : '';
+  const disabled = (d: Date) => Boolean((min && iso(d) < min) || (max && iso(d) > max));
+  const minYear = min ? Number(min.slice(0, 4)) : new Date().getFullYear() - 110;
+  const maxYear = max ? Number(max.slice(0, 4)) : new Date().getFullYear() + 10;
 
-  React.useEffect(() => {
-    if (selectedDate) setViewDate(selectedDate);
-  }, [selectedValue]);
+  const days = React.useMemo(() => {
+    const first = new Date(focus.getFullYear(), focus.getMonth(), 1);
+    const start = new Date(first);
+    start.setDate(1 - ((first.getDay() + 6) % 7));
+    return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+  }, [focus]);
 
-  React.useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
-
-  const setSelectedValue = (nextValue: string) => {
-    if (!controlled) setInternalValue(nextValue);
-    onChange?.(nextValue);
+  const commit = (next: string) => {
+    if (!controlled) setInternal(next);
+    onChange?.(next);
   };
+  const focusDay = (d: Date) => requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>(`[data-date="${iso(d)}"]`)?.focus());
+  const place = () => {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect || !panel.current) return;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - 304);
+    const below = rect.bottom + 380 < window.innerHeight;
+    panel.current.style.left = left + 'px';
+    panel.current.style.top = (below ? rect.bottom + 6 : Math.max(8, rect.top - 386)) + 'px';
+  };
+  React.useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const onToggle = (event: Event) => {
+      if ((event as ToggleEvent).newState === 'open') {
+        const start = parseDateValue(selected) || new Date();
+        setFocus(start); place(); focusDay(start);
+      }
+    };
+    el.addEventListener('toggle', onToggle);
+    return () => el.removeEventListener('toggle', onToggle);
+  }, [selected]);
 
-  const year = viewDate.getFullYear();
-  const month = viewDate.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const startOffset = firstDay.getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const weekCount = Math.ceil((startOffset + daysInMonth) / 7);
-  const cells = Array.from({ length: weekCount * 7 }, (_, index) => {
-    const day = index - startOffset + 1;
-    return day >= 1 && day <= daysInMonth ? day : null;
-  });
-
-  const monthLabel = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric' }).format(viewDate);
-  const monthNames = Array.from({ length: 12 }, (_, index) => new Intl.DateTimeFormat('en', { month: 'short' }).format(new Date(year, index, 1)));
+  const move = (byDays: number, byMonths = 0) => {
+    const d = new Date(focus);
+    if (byMonths) d.setMonth(d.getMonth() + byMonths); else d.setDate(d.getDate() + byDays);
+    setFocus(d); focusDay(d);
+  };
+  const choose = (d: Date) => {
+    if (disabled(d)) return;
+    commit(iso(d));
+    panel.current?.hidePopover();
+    trigger.current?.focus();
+  };
+  const onKey = (event: React.KeyboardEvent) => {
+    const wd = (focus.getDay() + 6) % 7;
+    const actions: Record<string, () => void> = {
+      ArrowLeft: () => move(-1), ArrowRight: () => move(1), ArrowUp: () => move(-7), ArrowDown: () => move(7),
+      PageUp: () => move(0, event.shiftKey ? -12 : -1), PageDown: () => move(0, event.shiftKey ? 12 : 1),
+      Home: () => move(-wd), End: () => move(6 - wd),
+    };
+    if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
+  };
+  const fullLabel = new Intl.DateTimeFormat('en', { dateStyle: 'full' });
 
   return (
-    <div ref={rootRef} className="relative">
-      {name ? <input type="hidden" name={name} value={selectedValue} /> : null}
-      <button
-        type="button"
-        className="ui-date-trigger flex min-h-[44px] w-full items-center justify-between rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-left text-sm text-[var(--text-primary)]"
-        onClick={() => setOpen((current) => {
-          const next = !current;
-          if (next) setMode('day');
-          return next;
-        })}
-      >
-        <span className={selectedValue ? '' : 'text-[var(--text-tertiary)]'}>{selectedValue || placeholder}</span>
-        <CalendarDays className="h-4 w-4 text-[var(--primary)]" />
+    <span className="ui-date">
+      <button ref={trigger} id={id} type="button" className="ui-input ui-date-trigger" data-empty={!selected} popoverTarget={panelId}
+        aria-haspopup="dialog" aria-label={`${label ? label + ', ' : ''}${display || placeholder}`}>
+        <span>{display || placeholder}</span>
+        <CalendarDays size={16} aria-hidden="true" />
       </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-[80] w-[260px] max-w-[calc(100vw-32px)] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              className="ui-icon-button h-8 w-8"
-              onClick={() => setViewDate(mode === 'day' ? new Date(year, month - 1, 1) : new Date(year - 1, month, 1))}
-              aria-label={mode === 'day' ? 'Previous month' : 'Previous year'}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              className="rounded-[10px] px-3 py-1.5 text-sm font-bold text-[var(--text-primary)] transition hover:bg-[var(--surface-alt)]"
-              onClick={() => setMode((current) => current === 'day' ? 'month' : 'day')}
-            >
-              {mode === 'day' ? monthLabel : year}
-            </button>
-            <button
-              type="button"
-              className="ui-icon-button h-8 w-8"
-              onClick={() => setViewDate(mode === 'day' ? new Date(year, month + 1, 1) : new Date(year + 1, month, 1))}
-              aria-label={mode === 'day' ? 'Next month' : 'Next year'}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-          {mode === 'day' ? (
-            <>
-              <div className="grid grid-cols-7 gap-0.5 text-center text-[10px] font-semibold text-[var(--text-tertiary)]">
-                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((item, index) => <span key={`${item}-${index}`}>{item}</span>)}
-              </div>
-              <div className="mt-1.5 grid grid-cols-7 gap-0.5">
-                {cells.map((day, index) => {
-                  const dateValue = day ? toDateInputValue(new Date(year, month, day)) : '';
-                  const active = dateValue && dateValue === selectedValue;
-                  return (
-                    <button
-                      key={index}
-                      type="button"
-                      disabled={!day}
-                      className={`h-7 rounded-[8px] text-xs font-semibold transition ${active ? 'bg-[var(--primary)] text-white' : day ? 'text-[var(--text-primary)] hover:bg-[var(--surface-alt)]' : 'cursor-default opacity-0'}`}
-                      onClick={() => {
-                        if (!dateValue) return;
-                        setSelectedValue(dateValue);
-                        setOpen(false);
-                      }}
-                    >
-                      {day || ''}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button type="button" className="ui-button-secondary min-h-0 px-3 py-1.5 text-xs" onClick={() => setSelectedValue('')}>Clear</button>
-                <button type="button" className="ui-button-secondary min-h-0 px-3 py-1.5 text-xs" onClick={() => {
-                  const today = toDateInputValue(new Date());
-                  setSelectedValue(today);
-                  setViewDate(new Date());
-                  setOpen(false);
-                }}>Today</button>
-              </div>
-            </>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5">
-              {monthNames.map((name, index) => {
-                const active = index === month;
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    className={`h-8 rounded-[9px] text-xs font-semibold transition ${active ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-primary)] hover:bg-[var(--surface-alt)]'}`}
-                    onClick={() => {
-                      setViewDate(new Date(year, index, 1));
-                      setMode('day');
-                    }}
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+      <input className="visually-hidden" tabIndex={-1} aria-hidden="true" name={name} value={selected} required={required} readOnly
+        onInvalid={() => trigger.current?.focus()} />
+      <div ref={panel} id={panelId} popover="auto" className="ui-calendar" role="dialog" aria-label={`Choose ${label || 'a date'}`}>
+        <div className="ui-calendar-head">
+          <button type="button" className="ui-icon-button" aria-label="Previous month" onClick={() => move(0, -1)}><ChevronLeft size={16} aria-hidden="true" /></button>
+          <span style={{ display: 'flex', gap: 4 }}>
+            <select className="ui-input" aria-label="Month" value={focus.getMonth()} style={{ minHeight: 32, paddingBlock: 2 }}
+              onChange={(e) => { const d = new Date(focus); d.setMonth(Number(e.target.value)); setFocus(d); }}>
+              {months.map((m, i) => <option key={m} value={i}>{m}</option>)}
+            </select>
+            <select className="ui-input" aria-label="Year" value={focus.getFullYear()} style={{ minHeight: 32, paddingBlock: 2 }}
+              onChange={(e) => { const d = new Date(focus); d.setFullYear(Number(e.target.value)); setFocus(d); }}>
+              {Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i).map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </span>
+          <button type="button" className="ui-icon-button" aria-label="Next month" onClick={() => move(0, 1)}><ChevronRight size={16} aria-hidden="true" /></button>
         </div>
-      ) : null}
-    </div>
+        <div className="ui-calendar-grid" role="grid" aria-label={`${months[focus.getMonth()]} ${focus.getFullYear()}`} onKeyDown={onKey}>
+          {weekdays.map((w) => <span key={w} role="columnheader">{w}</span>)}
+          {days.map((d) => (
+            <button key={iso(d)} type="button" role="gridcell" className="ui-calendar-day" data-date={iso(d)}
+              data-outside={d.getMonth() !== focus.getMonth()} data-today={iso(d) === today} aria-selected={iso(d) === selected}
+              tabIndex={iso(d) === iso(focus) ? 0 : -1} disabled={disabled(d)} aria-label={fullLabel.format(d)} onClick={() => choose(d)}>
+              {d.getDate()}
+            </button>
+          ))}
+        </div>
+        <div className="ui-calendar-foot">
+          <button type="button" className="ui-button-ghost" onClick={() => choose(new Date())} disabled={disabled(new Date())}>Today</button>
+          {!required && selected && <button type="button" className="ui-button-ghost" onClick={() => { commit(''); panel.current?.hidePopover(); trigger.current?.focus(); }}>Clear</button>}
+        </div>
+      </div>
+    </span>
+  );
+}
+
+/** Time of day as two themed selects (HH, MM in 5-minute steps). Value: HH:MM. */
+export function TimePicker({ value, onChange, label = 'Time' }: { value: string; onChange: (value: string) => void; label?: string }) {
+  const [h, m] = /^\d{2}:\d{2}$/.test(value) ? value.split(':') : ['', ''];
+  const set = (hh: string, mm: string) => onChange(hh && mm ? `${hh}:${mm}` : '');
+  return (
+    <span role="group" aria-label={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <select className="ui-input" aria-label={`${label}, hour`} value={h} onChange={(e) => set(e.target.value, m || '00')}>
+        <option value="">--</option>
+        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <span aria-hidden="true">:</span>
+      <select className="ui-input" aria-label={`${label}, minute`} value={m} onChange={(e) => set(h || '00', e.target.value)}>
+        <option value="">--</option>
+        {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0')).map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+    </span>
+  );
+}
+
+/** Date and time; submits `name` as YYYY-MM-DDTHH:MM (local time, like datetime-local). */
+export function DateTimePicker({ name, label = 'Date and time', min }: { name: string; label?: string; min?: string }) {
+  const [date, setDate] = React.useState('');
+  const [time, setTime] = React.useState('');
+  return (
+    <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <DatePicker value={date} onChange={setDate} label={label} min={min} placeholder="Date" />
+      <TimePicker value={time} onChange={setTime} label={label} />
+      <input type="hidden" name={name} value={date ? `${date}T${time || '23:59'}` : ''} />
+    </span>
   );
 }

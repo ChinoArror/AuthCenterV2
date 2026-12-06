@@ -594,7 +594,8 @@ export default function UserHome() {
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)] text-[var(--text-primary)]">
       <AppTopBar account={{
         name: session?.name || session?.username || '', subtitle: session?.username ? '@' + session.username : 'Personal account',
-        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(),
+        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), multiAccount: true,
+        email: (session as any)?.email,
         links: [
           { label: 'Billing', href: 'https://billing.aryuki.com/user' },
           { label: 'Account security', href: '/account/security' },

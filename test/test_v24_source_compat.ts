@@ -268,7 +268,7 @@ test('queued email secrets stay sealed, unknown sends cannot be retried, and com
   let sends = 0;
   let reject = true;
   const ctx = {
-    env: { ...env, EMAIL: { async send(message: { text: string }) {
+    env: { ...env, EMAIL_TEST_ADAPTER: { allowReservedRecipients: true, async send(message: { text: string }) {
       assert.match(message.text, new RegExp(code));
       sends++;
       if (reject) throw new Error(`ambiguous provider reply including ${code}`);

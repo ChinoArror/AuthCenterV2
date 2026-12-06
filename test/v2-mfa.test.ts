@@ -15,7 +15,7 @@ const digest = async (v: string) => base64url.encode(new Uint8Array(await crypto
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0011_mfa_methods.sql']) {
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0005_mfa.sql', '0011_mfa_methods.sql', '0013_email_delivery.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   const db = {
@@ -39,7 +39,7 @@ async function fixture() {
   const sent: Array<{ to: string; text: string }> = [];
   const env = {
     DB: db, PUBLIC_BASE_URL: origin, JWT_SECRET: 'fixture-central-key', AUTH_MFA_ENABLED: 'true', AUTH_MFA_SECRET: mfaSecret,
-    EMAIL: { async send(message: any) { sent.push({ to: message.to, text: message.text }); } },
+    EMAIL_TEST_ADAPTER: { allowReservedRecipients: true, async send(message: any) { sent.push({ to: message.to, text: message.text }); } },
   };
   const secret = crypto.getRandomValues(new Uint8Array(20));
   sqlite.prepare("INSERT INTO users(uuid, username, name, password_hash, email, email_verified) VALUES ('user-1','sample','Sample','unused','sample@example.invalid',1)").run();

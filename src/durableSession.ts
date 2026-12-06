@@ -1,6 +1,8 @@
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateJWT, verifyJWT } from './auth';
 import { requireSecondFactor, verifiedMfaMethod } from './v2/mfa';
+import { parseClientEnv } from './clientEnv';
+import { rememberSignedInAccount } from './multiAccount';
 
 const ACCESS_MAX = 3600;
 const REFRESH_MAX = 30 * 86400;
@@ -91,9 +93,11 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
       ...(mfaVerified ? [verifiedMfaMethod(c)] : [])).run();
     await c.env.DB.prepare(`INSERT INTO user_sessions (session_id, uuid, username, ip_address, user_agent, browser, device_type, app_id, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(sessionId, userId, user.username, ip || null,
-      agent, 'Unknown', 'Unknown', appId, expiresAt).run();
+      agent, parseClientEnv(agent).browser, parseClientEnv(agent).deviceType, appId, expiresAt).run();
   }
   await recordSessionApp(c, sessionId, userId, appId);
+  // Must run before the new cookies replace the previous account's, so that account stays switchable.
+  if (!admin) await rememberSignedInAccount(c, sessionId, userId).catch(() => null);
   const token = await signDurableSession(c, payload, userId, sessionId);
   setRefreshCookie(c, refresh, ttl);
   setAccessCookie(c, token);

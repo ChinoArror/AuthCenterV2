@@ -40,9 +40,17 @@ Manage passkeys under **Passkeys**. Support depends on your device and browser.
 
 Choose **Apply Register Code** in your profile to enter a code. Applying it updates the associated app permissions and quotas. Each code can be used only once. Administrators configure which apps and quotas are available.
 
-## Login devices and sign-out
+## Devices, sessions and security activity
 
-Choose **Login Devices** to see devices and the app ID that initiated each sign-in. Activity started directly in Auth Center appears as `auth-center`. You can revoke one device or sign out of all devices; you must sign in again afterward.
+Open **Account security** to see every signed-in session, grouped by device. Each session shows the IP address, browser and operating system, the Apps used with it, when it signed in, its last activity and whether it is current. You can:
+
+- sign out a single session;
+- sign out every session on one device;
+- choose **Sign out everywhere**. Tick **Also sign out this device** to include the browser you are using.
+
+Apps that were signed in through a removed session lose access and must sign in again.
+
+**Recent security activity** lists sign-ins, password and email changes, two-step verification changes, session sign-outs and actions taken by an administrator on your account. Only the time, a short description and the IP address are shown; no codes or secrets are recorded.
 
 ## Troubleshooting
 
@@ -59,6 +67,7 @@ Use your normal account to sign in. Test Access is a separate access workflow. T
 
 When available, open your account security settings after signing in again. Add the setup key to an authenticator and enter its current code. Store the recovery codes offline when they are displayed. Changing the setting signs out existing sessions. You can use an unused recovery code if your authenticator is unavailable.
 
+If you lose both your authenticator and your recovery codes, contact the administrator. After verifying your identity (for example through a reply from your verified email address), the administrator can reset two-step verification. A reset removes the authenticator and recovery codes, signs out every session, sends you an email and appears in your security activity. Turn two-step verification on again afterwards.
 
 ## App versions and access
 
@@ -66,3 +75,19 @@ New Apps use V2. Older Apps can use their compatible sign-in and authorization u
 ## Billing and notifications
 
 Use **View Billing** in AuthCenter or visit `https://billing.aryuki.com/user` to open your workspace. Access grants determine whether you see your account or Billing administration. The bell shows shared unread notifications. Use the account menu to open AuthCenter profile and security settings.
+
+## Multiple accounts
+
+You can stay signed in to up to five accounts in the same browser, as in other major services. Open the avatar menu in Auth Center or Billing:
+
+- **Add another account** signs in a second account without signing out the first.
+- Choose an account in the list to switch to it. No password is needed, because each account already has its own signed-in session on this device.
+- **Manage account** opens the security page of the active account.
+- **Sign out** signs out only the active account; the next account becomes active.
+- **Sign out of all accounts** removes every account from this browser.
+
+Accounts are kept strictly separate: switching never merges data, and an App that is open in another tab notices the change and asks you to continue with the new account. Apps that ask you to **Choose an account** show the same list.
+
+## Email delivery
+
+Auth Center sends English messages from **Auth Center** (noreply@accounts.aryuki.com). Registration is limited to the email domains the administrator allows. If a message to your address bounces or is reported as spam, further messages are paused so the failure does not repeat; ask the administrator to release the address once it works again.

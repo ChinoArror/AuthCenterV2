@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react';
+import { askConfirm, toast } from './ui';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Users, LayoutGrid, KeyRound, LogOut, CheckCircle2, XCircle, Plus, Trash2, Shield, Settings, Activity, BarChart3, PieChart, Clock, ExternalLink, Github, Zap, Globe, Database, Code2, Box, Layers, Cpu, Rocket, Star, Sparkles, Bot, Wifi, Lock, Palette, Ticket, Mail, X } from 'lucide-react';
@@ -22,6 +23,7 @@ import UserHome from './UserHome';
 import { fetchCurrentUserSession } from './userSession';
 import UserEditProfile from './UserEditProfile';
 import SessionCenter from './SessionCenter';
+import AccountChooser from './AccountChooser';
 import RegisterCodeManager from './RegisterCodeManager';
 import PermissionMatrix from './PermissionMatrix';
 import DatePicker from './DatePicker';
@@ -410,9 +412,9 @@ function Dashboard() {
     // Check for github errors
     const errorParam = searchParams.get('error');
     if (errorParam === 'github_not_bound') {
-      alert('This GitHub account is not linked to any user.');
+      toast.error('This GitHub account is not linked to any user.');
     } else if (errorParam === 'account_paused') {
-      alert('Your account is paused.');
+      toast.error('Your account is paused.');
     }
   }, []);
 
@@ -470,7 +472,7 @@ function Dashboard() {
         setAdminName(data.name || data.username || credentials.username);
         setIsLogged(true);
       })
-      .catch((err) => alert(err.message || 'Network error'));
+      .catch((err) => toast.error(err.message || 'Network error'));
   };
 
   const handleSsoLogin = async (e: React.FormEvent) => {
@@ -625,7 +627,7 @@ function Dashboard() {
   };
 
   const deleteUser = async (uuid: string) => {
-    if (!confirm('Are you sure?')) return;
+    if (!await askConfirm('The user and their sessions are removed from Auth Center.', { title: 'Delete this user?', confirmLabel: 'Delete user', tone: 'danger' })) return;
     const res = await authFetch(`/admin/users/${uuid}`, { method: 'DELETE' });
     if (res.ok) fetchUsers();
   };
@@ -658,7 +660,7 @@ function Dashboard() {
       form.reset();
       setCreatePasswordInput('');
     } catch (error: any) {
-      alert(error.message || 'Unable to create user');
+      toast.error(error.message || 'Unable to create user');
     }
   };
 
@@ -668,7 +670,7 @@ function Dashboard() {
     const password = String(fd.get('password') || '');
     if (!passwordModal?.uuid || !password) return;
     const problem = passwordProblem(password);
-    if (problem) { alert(problem); return; }
+    if (problem) { toast.error(problem); return; }
     const res = await authFetch(`/admin/users/${passwordModal.uuid}/password`, {
       method: 'PUT',
       body: JSON.stringify({ password })
@@ -678,13 +680,13 @@ function Dashboard() {
       fetchUsers();
     } else {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || 'Unable to update password');
+      toast.error(data.error || 'Unable to update password');
     }
   };
 
   /* ----- Apps API Actions ----- */
   const deleteApp = async (appId: string) => {
-    if (!confirm('Are you sure?')) return;
+    if (!await askConfirm('Users lose access through this Legacy App registration.', { title: 'Delete this App?', confirmLabel: 'Delete App', tone: 'danger' })) return;
     const res = await authFetch(`/admin/apps/${appId}`, { method: 'DELETE' });
     if (res.ok) fetchApps();
   };
@@ -727,7 +729,7 @@ function Dashboard() {
       fetchPermissions();
     } else {
       const errData = await res.json().catch(() => ({}));
-      alert('Failed to update quota: ' + (errData.error || res.status));
+      toast.error('Failed to update quota: ' + (errData.error || res.status));
     }
   };
 
@@ -1060,9 +1062,7 @@ function Dashboard() {
                             <Link className="ui-button-secondary inline-flex" to={`/app/${encodeURIComponent(a.app_id)}#app-version`}>Convert to V2</Link>
                             <button type="button" className="ui-icon-button text-[var(--danger)]"
                               aria-label={`Delete ${a.app_name}`}
-                              onClick={() => {
-                                if (window.confirm(`Delete ${a.app_name} from the Legacy App registry?`)) void deleteApp(a.app_id);
-                              }}>
+                              onClick={() => void deleteApp(a.app_id)}>
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
                           </div>}
@@ -1389,7 +1389,7 @@ export default function App() {
 
   const isProfileMatch = location.pathname.match(/^\/@([^/]+)\/?$/);
   const footerIsRenderedByPage = location.pathname === '/' || location.pathname === '/dash'
-    || ['/login', '/register', '/register/code', '/register/email', '/welcomenewuser', '/verify-email', '/forgot-password', '/reset-password', '/mfa/challenge'].includes(location.pathname);
+    || ['/login', '/accounts/choose', '/register', '/register/code', '/register/email', '/welcomenewuser', '/verify-email', '/forgot-password', '/reset-password', '/mfa/challenge'].includes(location.pathname);
 
   if (isProfileMatch) {
     return (
@@ -1419,6 +1419,7 @@ export default function App() {
       <Route path="/admin/security" element={<AdminSecurityPage />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/login" element={<EmailLoginPage />} />
+      <Route path="/accounts/choose" element={<AccountChooser />} />
       <Route path="/mfa/challenge" element={<MfaChallengePage />} />
       <Route path="/register/email" element={<Navigate to="/register" replace />} />
       <Route path="/register/code" element={<Navigate to="/register" replace />} />

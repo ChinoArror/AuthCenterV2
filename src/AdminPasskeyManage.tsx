@@ -1,4 +1,5 @@
 import React from 'react';
+import { askConfirm } from './ui';
 import { motion } from 'motion/react';
 import { ArrowLeft, Edit2, Key, Trash2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -169,7 +170,7 @@ export default function AdminPasskeyManage() {
   };
 
   const deletePasskey = async (id: string) => {
-    if (!window.confirm('Delete this admin passkey?')) return;
+    if (!await askConfirm('This admin passkey can no longer be used to sign in.', { title: 'Delete this admin passkey?', confirmLabel: 'Delete passkey', tone: 'danger' })) return;
 
     setBusy(true);
     setError('');

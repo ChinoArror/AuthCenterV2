@@ -16,6 +16,10 @@ import { getMfaChallengeRedirect, resolveSafeMfaDestination, verifyMfaChallenge,
 import type { MfaMethod, MfaEnrollmentStartResult, MfaStatusResult } from './mfaClient';
 import './landing.css';
 
+import DatePicker, { DateTimePicker } from './DatePicker';
+import { Avatar, enterToNext, FieldError, toast, askConfirm } from './ui';
+import { AdminUserSecurity, OwnSecurityPanels } from './AccountSecurityPanels';
+import { Drawer, Modal } from './ui';
 const API_BASE = '';
 
 type RegistrationDraft = { email: string; username: string; fullname: string; password: string; register_code: string; birthday: string; avatar_data: string; invite_token?: string };
@@ -90,6 +94,7 @@ function WideFrame({ title, admin = false, user, children }: { title: string; ad
         name: admin ? (localStorage.getItem('sso_admin_name') || 'Admin') : (user?.name || user?.username || ''),
         subtitle: admin ? 'Administrator' : user?.username ? '@' + user.username : 'Personal account',
         avatarUrl: admin ? null : user?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), links,
+        multiAccount: !admin, email: admin ? null : user?.email,
       }} />
       <main className="mx-auto w-full max-w-6xl px-4 py-5 md:px-8 md:py-8">
         <h1 className="mb-6 text-2xl font-bold text-[var(--text-primary)] md:text-3xl">{title}</h1>
@@ -276,7 +281,14 @@ export function EmailLoginPage() {
   const [loading, setLoading] = React.useState(false);
   const redirectUri = searchParams.get('redirect') || searchParams.get('redirect_uri') || '';
   const appId = searchParams.get('app_id') || searchParams.get('client_id') || 'auth-center';
-  const returnTo = searchParams.get('return') === '/welcomenewuser' ? '/welcomenewuser' : '';
+  const addAccount = searchParams.get('add_account') === '1';
+  // After adding an account, go back where the person came from (only Auth Center paths or Aryuki HTTPS origins).
+  const addReturn = (() => {
+    const raw = searchParams.get('return_to') || '';
+    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    try { const u = new URL(raw); return u.protocol === 'https:' && (u.hostname === 'aryuki.com' || u.hostname.endsWith('.aryuki.com')) ? u.href : ''; } catch { return ''; }
+  })();
+  const returnTo = searchParams.get('return') === '/welcomenewuser' ? '/welcomenewuser' : addReturn;
 
   React.useEffect(() => {
     if (!redirectUri || !appId || returnTo) return;
@@ -401,7 +413,9 @@ export function EmailLoginPage() {
     : `${API_BASE}/api/google/login`;
 
   return (
-    <AuthFrame title="Sign in" login>
+    <AuthFrame title={addAccount ? 'Add another account' : 'Sign in'} login>
+      {addAccount && <p className="settings-card-foot" style={{ borderRadius: 12, border: '1px solid var(--divider)', marginBottom: 16 }}>
+        Sign in with another account. Accounts you are already signed in to stay available in the account menu.</p>}
       <div className="ac-login-providers">
         <a className="ac-login-provider" href={googleHref}><span className="ac-landing-google" aria-hidden="true">G</span>Continue with Google</a>
         <a className="ac-login-provider" href={githubHref}><Github className="h-5 w-5" aria-hidden="true" />Continue with GitHub</a>
@@ -530,7 +544,7 @@ export function RegisterEmailPage() {
         <Field label="Password"><input type="password" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /><PasswordStrength password={form.password} /></Field>
         <Field label="Register code"><input readOnly={!!invitation} value={form.register_code} onChange={(event) => setForm({ ...form, register_code: event.target.value })} /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Birthday"><input type="date" value={form.birthday} onChange={(event) => setForm({ ...form, birthday: event.target.value })} /></Field>
+          <Field label="Birthday"><DatePicker value={form.birthday} onChange={(birthday) => setForm({ ...form, birthday })} label="Birthday" max={new Date().toISOString().slice(0, 10)} /></Field>
           <Field label="Avatar"><ImageFileInput onFile={(file) => readAvatar(file)} /></Field>
         </div>
         <button className="ui-button-primary w-full" disabled={loading || inviteLoading || (!!inviteToken && !invitation) || (!invitation && (!rules?.email_registration_allowed || rules.external_registration_enabled === false))}>{loading ? 'Creating...' : 'Continue'}</button>
@@ -902,9 +916,13 @@ function MfaSettings() {
   }
 
   if (enabled === null) return null;
-  return <section className="ui-card space-y-4 p-5 md:p-6" aria-labelledby="mfa-title">
-    <h2 id="mfa-title" className="text-lg font-semibold">Multi-factor authentication</h2>
-    {message && <p role="alert" className="text-sm">{message}</p>}
+  return <section className="settings-card" aria-labelledby="mfa-title">
+    <div className="settings-card-head">
+      <div><h2 id="mfa-title">Two-step verification</h2><p>A second check after your password, using an authenticator app, a passkey or an email code.</p></div>
+      <span className="chip-soft" data-tone={enabled ? 'success' : undefined}>{enabled ? 'On' : 'Off'}</span>
+    </div>
+    <div className="settings-card-body">
+    {message && <p role="alert" className="field-error">{message}</p>}
     {codes.length ? <div className="space-y-3">
       <p>Save these one-time recovery codes somewhere safe. They appear only once, and any earlier codes no longer work.</p>
       <ul className="grid gap-2 break-all font-mono sm:grid-cols-2" translate="no">{codes.map(value => <li key={value}>{value}</li>)}</ul>
@@ -921,19 +939,19 @@ function MfaSettings() {
         <div className="grid gap-2">
           <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
             <span>Email codes {status?.email_available ? '' : '(verify your email first)'}<br /><small className="text-[var(--text-secondary)]">Convenient but less secure than a passkey.</small></span>
-            <input type="checkbox" checked={Boolean(status?.email_otp)} disabled={busy || !status?.email_available || manageCode.length !== 6}
+            <input type="checkbox" role="switch" checked={Boolean(status?.email_otp)} disabled={busy || !status?.email_available || manageCode.length !== 6}
               onChange={event => void action(async () => { await updateMfaMethods(manageCode, { email_otp: event.target.checked }); setManageCode(''); await refresh(); })} />
           </label>
           <label className="ui-card-subtle flex items-center justify-between gap-3 p-3 text-sm">
             <span>Passkeys {status?.passkeys_registered ? `(${status.passkeys_registered} registered)` : '(register a passkey first)'}<br /><small className="text-[var(--text-secondary)]">Phishing-resistant. Recommended.</small></span>
-            <input type="checkbox" checked={Boolean(status?.passkey)} disabled={busy || !status?.passkeys_registered || manageCode.length !== 6}
+            <input type="checkbox" role="switch" checked={Boolean(status?.passkey)} disabled={busy || !status?.passkeys_registered || manageCode.length !== 6}
               onChange={event => void action(async () => { await updateMfaMethods(manageCode, { passkey: event.target.checked }); setManageCode(''); await refresh(); })} />
           </label>
         </div>
         <p className="text-sm">Recovery codes left: <strong>{status?.recovery_remaining ?? 0}</strong></p>
         <button type="button" className="ui-button-secondary" disabled={busy || manageCode.length !== 6}
           onClick={() => void action(async () => {
-            if (!confirm('Create new recovery codes? Your current recovery codes will stop working.')) return;
+            if (!await askConfirm('Your current recovery codes stop working. Save the new codes somewhere safe.', { title: 'Create new recovery codes?', confirmLabel: 'Create new codes' })) return;
             setCodes(await regenerateRecoveryCodes(manageCode)); setManageCode('');
           })}>Create new recovery codes</button>
       </div>}
@@ -961,9 +979,10 @@ function MfaSettings() {
         <Field label={enabled && disableMethod === 'recovery' ? 'Recovery code' : 'Authenticator code'}><input value={code} required
           autoComplete={disableMethod === 'totp' ? 'one-time-code' : 'off'} inputMode={disableMethod === 'totp' ? 'numeric' : 'text'}
           onChange={event => setCode(event.target.value)} maxLength={disableMethod === 'totp' ? 6 : 22} /></Field>
-        <button className="ui-button-primary" disabled={busy}>{enabled ? 'Turn off MFA' : 'Confirm and enable MFA'}</button>
+        <button className={enabled ? 'ui-button-danger' : 'ui-button-primary'} disabled={busy} aria-busy={busy}>{enabled ? 'Turn off two-step verification' : 'Confirm and turn on'}</button>
       </form>
     </>}
+    </div>
   </section>;
 }
 
@@ -995,30 +1014,41 @@ export function AccountSecurityPage() {
     void load();
   }, [load]);
 
+  const [saving, setSaving] = React.useState<'' | 'email' | 'password'>('');
+  const [emailError, setEmailError] = React.useState('');
+  const [passwordError, setPasswordError] = React.useState('');
   const changePassword = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
+    setPasswordError('');
+    const problem = passwordProblem(passwordForm.new_password);
+    if (problem) { setPasswordError(problem); return; }
+    if (passwordForm.new_password !== passwordForm.confirm_password) { setPasswordError('The two new passwords do not match. Type the same password in both fields.'); return; }
+    setSaving('password');
     try {
-      const problem = passwordProblem(passwordForm.new_password);
-      if (problem) throw new Error(problem);
       const data = await apiPost(user?.has_password === false ? '/api/account/password/set' : '/api/account/password/change', passwordForm);
-      setMessage(data.message);
+      toast(data.message || 'Password updated.');
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' });
       await load();
     } catch (error: any) {
-      setMessage(error.message);
-      setEmailForm((current) => ({ ...current, turnstile: '' }));
-      setEmailTurnstileReset((value) => value + 1);
-    }
+      setPasswordError(error.message);
+    } finally { setSaving(''); }
   };
 
   const changeEmail = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
+    setEmailError('');
+    setSaving('email');
     try {
       const data = await apiPost('/api/account/email/change/request', { new_email: emailForm.new_email, password: emailForm.password, turnstile_token: emailForm.turnstile });
-      setMessage(data.message);
+      toast(data.message || 'Check your new inbox to confirm the change.');
+      setEmailForm({ new_email: '', password: '', turnstile: '' });
     } catch (error: any) {
-      setMessage(error.message);
-    }
+      setEmailError(error.message);
+      setEmailForm((current) => ({ ...current, turnstile: '' }));
+      setEmailTurnstileReset((value) => value + 1);
+    } finally { setSaving(''); }
   };
 
   const revoke = async (session_id: string) => {
@@ -1033,67 +1063,100 @@ export function AccountSecurityPage() {
 
   return (
     <WideFrame title="Account security" user={user}>
-      {!user ? <Notice>Loading...</Notice> : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <section className="ui-card p-5 md:p-6">
-            <div className="mb-5 grid gap-3 sm:grid-cols-2">
-              <div className="ui-card-subtle p-4">
-                <p className="text-xs text-[var(--text-tertiary)]">Username</p>
-                <p className="mt-1 font-semibold">{user.username}</p>
+      {!user ? <section className="settings-card"><p className="notice-empty" role="status">Loading your account…</p></section> : (
+        <div className="page-stack">
+          <section className="settings-card">
+            <div className="identity-hero">
+              <Avatar src={user.avatar_url} label={user.name || user.username} size={56} />
+              <div className="min-w-0">
+                <h2>{user.name || user.username}</h2>
+                <p>@{user.username}{user.email ? ` · ${user.email}` : ''}</p>
               </div>
-              <div className="ui-card-subtle p-4">
-                <p className="text-xs text-[var(--text-tertiary)]">Email</p>
-                <p className="mt-1 break-all font-semibold">{user.email || 'Not bound'}</p>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">{user.email_verified ? 'Verified' : 'Not verified'}</p>
-              </div>
+              <span className="chip-soft" data-tone={user.email_verified ? 'success' : undefined} style={{ marginInlineStart: 'auto' }}>{user.email ? (user.email_verified ? 'Email verified' : 'Email not verified') : 'No email'}</span>
             </div>
-            {!user.email ? <div className="mb-5"><Notice>Bind an email to recover your account.</Notice></div> : null}
-            {message ? <div className="mb-5"><Notice>{message}</Notice></div> : null}
-
-            <form onSubmit={changeEmail} className="space-y-4">
-              <h2 className="text-lg font-semibold">Email</h2>
-              <Field label="New email"><input type="email" placeholder="name@aryuki.com" value={emailForm.new_email} onChange={(event) => setEmailForm({ ...emailForm, new_email: event.target.value })} /></Field>
-              <Field label="Current password"><input type="password" value={emailForm.password} onChange={(event) => setEmailForm({ ...emailForm, password: event.target.value })} /></Field>
-              <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setEmailForm((current) => ({ ...current, turnstile: token }))} resetSignal={emailTurnstileReset} />
-              <button className="ui-button-primary w-full" disabled={!emailForm.turnstile}>Send confirmation</button>
-            </form>
+            {!user.email && <div className="settings-card-foot">Add an email address so you can recover your account.</div>}
+            {message && <div className="settings-card-foot" role="status">{message}</div>}
           </section>
 
-          <section className="ui-card p-5 md:p-6">
-            <Link className="ui-button-secondary mb-5 flex items-center justify-center gap-2 no-underline" to={`/user/${encodeURIComponent(user.uuid)}?panel=oauth`}><Github className="h-4 w-4" /> Bind other account</Link>
-            <form onSubmit={changePassword} className="space-y-4">
-              <h2 className="text-lg font-semibold">Password</h2>
-              {user.has_password !== false ? <Field label="Old password"><input type="password" value={passwordForm.old_password} onChange={(event) => setPasswordForm({ ...passwordForm, old_password: event.target.value })} /></Field> : null}
-              <Field label="New password"><input type="password" value={passwordForm.new_password} onChange={(event) => setPasswordForm({ ...passwordForm, new_password: event.target.value })} /><PasswordStrength password={passwordForm.new_password} /></Field>
-              <Field label="Confirm password"><input type="password" value={passwordForm.confirm_password} onChange={(event) => setPasswordForm({ ...passwordForm, confirm_password: event.target.value })} /></Field>
-              <button className="ui-button-primary w-full">{user.has_password === false ? 'Add password' : 'Update password'}</button>
-            </form>
-          </section>
+          <div className="page-grid-2">
+            <section className="settings-card" aria-labelledby="email-title">
+              <div className="settings-card-head"><div><h2 id="email-title">Email address</h2><p>We send a confirmation link to the new address before changing it.</p></div></div>
+              <form onSubmit={changeEmail} onKeyDown={enterToNext} className="settings-card-body" noValidate={false}>
+                <Field label="New email"><input type="email" required autoComplete="email" placeholder="name@example.com" aria-invalid={!!emailError} aria-describedby="email-error"
+                  value={emailForm.new_email} onChange={(event) => { setEmailForm({ ...emailForm, new_email: event.target.value }); setEmailError(''); }} /></Field>
+                <Field label="Current password"><input type="password" required autoComplete="current-password" value={emailForm.password}
+                  onChange={(event) => setEmailForm({ ...emailForm, password: event.target.value })} /></Field>
+                <TurnstileBox siteKey={rules?.turnstile_site_key} onToken={(token) => setEmailForm((current) => ({ ...current, turnstile: token }))} resetSignal={emailTurnstileReset} />
+                <FieldError id="email-error">{emailError}</FieldError>
+                <button className="ui-button-primary" disabled={!emailForm.turnstile || saving === 'email'} aria-busy={saving === 'email'}>{saving === 'email' ? 'Sending…' : 'Send confirmation link'}</button>
+              </form>
+            </section>
+
+            <section className="settings-card" aria-labelledby="password-title">
+              <div className="settings-card-head"><div><h2 id="password-title">Password</h2><p>Use at least 8 characters that you do not use anywhere else.</p></div></div>
+              <form onSubmit={changePassword} onKeyDown={enterToNext} className="settings-card-body">
+                {user.has_password !== false ? <Field label="Current password"><input type="password" required autoComplete="current-password" value={passwordForm.old_password} onChange={(event) => setPasswordForm({ ...passwordForm, old_password: event.target.value })} /></Field> : null}
+                <Field label="New password"><input type="password" required autoComplete="new-password" aria-invalid={!!passwordError} aria-describedby="password-error" value={passwordForm.new_password} onChange={(event) => { setPasswordForm({ ...passwordForm, new_password: event.target.value }); setPasswordError(''); }} /><PasswordStrength password={passwordForm.new_password} /></Field>
+                <Field label="Confirm new password"><input type="password" required autoComplete="new-password" value={passwordForm.confirm_password} onChange={(event) => { setPasswordForm({ ...passwordForm, confirm_password: event.target.value }); setPasswordError(''); }} /></Field>
+                <FieldError id="password-error">{passwordError}</FieldError>
+                <button className="ui-button-primary" disabled={saving === 'password'} aria-busy={saving === 'password'}>{saving === 'password' ? 'Saving…' : user.has_password === false ? 'Add password' : 'Update password'}</button>
+              </form>
+            </section>
+          </div>
 
           <MfaSettings />
-          <section className="ui-card p-5 md:col-span-2 md:p-6">
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="text-lg font-semibold">Devices</h2>
-              <button className="ui-button-secondary flex items-center justify-center gap-2" onClick={revokeAll} type="button">
-                <LogOut className="h-4 w-4" /> Sign out all
-              </button>
-            </div>
-            <div className="space-y-3">
-              {sessions.length === 0 ? <Notice>No sessions.</Notice> : sessions.map((session) => (
-                <div key={session.id} className="ui-card-subtle flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-2 font-medium"><Smartphone className="h-4 w-4" />{session.id === currentSessionId ? 'Current device' : 'Signed-in device'}</p>
-                    <p className="mt-1 truncate text-xs text-[var(--text-secondary)]">{session.user_agent || 'Unknown user agent'}</p>
-                    <p className="mt-1 text-xs text-[var(--text-tertiary)]">Signed in {formatSessionTime(session.created_at)}{session.revoked_at ? ' · Signed out' : ''}</p>
-                  </div>
-                  <button className="ui-button-secondary" onClick={() => revoke(session.id)} disabled={!!session.revoked_at}>Sign out</button>
-                </div>
-              ))}
-            </div>
+          <section className="settings-card">
+            <Link className="settings-row" to={`/user/${encodeURIComponent(user.uuid)}?panel=oauth`} style={{ textDecoration: 'none', color: 'inherit' }}>
+              <span className="settings-row-copy"><span className="settings-row-title"><Github className="mr-2 inline h-4 w-4" aria-hidden="true" />Linked sign-in methods</span>
+                <span className="settings-row-hint">Sign in with GitHub, Google and other providers.</span></span>
+              <span aria-hidden="true">›</span>
+            </Link>
           </section>
+          <OwnSecurityPanels />
         </div>
       )}
     </WideFrame>
+  );
+}
+
+// Suppressed recipients: delivery stops after a bounce, complaint or reserved address; release needs a reason.
+function SuppressionList({ items, onRelease }: { items: any[]; onRelease: (id: string, reason: string) => Promise<unknown> }) {
+  const [target, setTarget] = React.useState<any>(null);
+  const [reason, setReason] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const release = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await onRelease(target.id, reason); setTarget(null); setReason(''); }
+    catch (e: any) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="settings-card">
+      <div className="settings-card-head"><div><h2>Suppressed recipients</h2><p>Auth Center stops sending to these addresses so failed deliveries do not repeat. Addresses are masked.</p></div></div>
+      {items.length === 0 ? <p className="notice-empty">No addresses are suppressed.</p> : items.map((item) => (
+        <div key={item.id} className="settings-row">
+          <span className="settings-row-copy">
+            <span className="settings-row-title">{item.email_hint}</span>
+            <span className="settings-row-hint">{humanize(item.reason)} · {humanize(item.source)} · {item.hits} attempt{item.hits === 1 ? '' : 's'} blocked · last {formatSessionTime(item.last_seen_at)}</span>
+          </span>
+          <button type="button" className="ui-button-secondary" onClick={() => { setTarget(item); setReason(''); setError(''); }}>Release</button>
+        </div>
+      ))}
+      <Modal open={!!target} title={`Release ${target?.email_hint || ''}?`} onClose={() => setTarget(null)} footer={<>
+        <button type="button" className="ui-button-secondary" onClick={() => setTarget(null)}>Cancel</button>
+        <button type="submit" form="release-form" className="ui-button-primary" disabled={busy} aria-busy={busy}>{busy ? 'Releasing…' : 'Release address'}</button>
+      </>}>
+        <form id="release-form" className="grid gap-2" onSubmit={release}>
+          <p>Only release an address after the owner has fixed it (for example a full mailbox or a typo that was corrected). Repeated bounces harm delivery for everyone.</p>
+          <label className="grid gap-1 text-sm font-medium text-[var(--text-primary)]">Reason
+            <input className="ui-input" required minLength={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mailbox confirmed working by the user" /></label>
+          {error && <p className="field-error" role="alert">{error}</p>}
+        </form>
+      </Modal>
+    </section>
   );
 }
 
@@ -1209,9 +1272,10 @@ function EmailJobList({ jobs, onRetry }: { jobs: any[]; onRetry: (id: string) =>
 }
 
 export function AdminSecurityPage() {
-  const [section, setSection] = React.useState<'users' | 'codes' | 'rules' | 'logs' | 'emails'>('users');
+  const [section, setSection] = React.useState<'users' | 'codes' | 'rules' | 'logs' | 'emails' | 'suppressions'>('users');
   const [data, setData] = React.useState<any>({});
   const [message, setMessage] = React.useState('');
+  const [securityUser, setSecurityUser] = React.useState<{ uuid: string; username: string } | null>(null);
   const adminFetch = React.useCallback(async (path: string, options?: RequestInit) => {
     const res = await adminRequest(`${API_BASE}${path}`, options);
     const payload = await res.json().catch(() => ({}));
@@ -1226,6 +1290,7 @@ export function AdminSecurityPage() {
       rules: '/admin/auth/registration-rules',
       logs: '/admin/auth/audit-logs',
       emails: '/admin/auth/email-jobs',
+      suppressions: '/admin/auth/email-suppressions',
     };
     try {
       setMessage('');
@@ -1257,13 +1322,14 @@ export function AdminSecurityPage() {
 
   return (
     <WideFrame title="Security administration" admin>
-      <div className="mb-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-5 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {[
           ['users', 'Users'],
           ['codes', 'Codes'],
           ['rules', 'Rules'],
           ['logs', 'Logs'],
           ['emails', 'Email Jobs'],
+          ['suppressions', 'Suppressed'],
         ].map(([id, label]) => (
           <button key={id} className="ui-nav-pill flex items-center justify-center gap-2 px-4 py-2.5" data-active={section === id} onClick={() => setSection(id as any)} type="button">
             {id === 'users' ? <UserCog className="h-4 w-4" /> : id === 'codes' ? <KeyRound className="h-4 w-4" /> : id === 'emails' ? <Mail className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
@@ -1294,7 +1360,7 @@ export function AdminSecurityPage() {
                     <div className="flex flex-wrap gap-2">
                       <button className="ui-button-secondary" onClick={() => adminFetch(`/admin/auth/users/${user.uuid || user.id}/status`, { method: 'POST', body: JSON.stringify({ status: user.status === 'disabled' ? 'active' : 'disabled' }) }).then(load)}>{user.status === 'disabled' ? 'Enable' : 'Disable'}</button>
                       <button className="ui-button-secondary" onClick={() => adminFetch(`/admin/auth/users/${user.uuid || user.id}/role`, { method: 'POST', body: JSON.stringify({ role: user.role === 'admin' ? 'user' : 'admin' }) }).then(load)}>Role</button>
-                      <button className="ui-button-secondary" onClick={() => adminFetch(`/admin/auth/users/${user.uuid || user.id}/revoke-sessions`, { method: 'POST' }).then(load)}>Revoke</button>
+                      <button className="ui-button-primary" onClick={() => setSecurityUser({ uuid: user.uuid || user.id, username: user.username })}>Security</button>
                       <button className="ui-button-secondary" onClick={() => adminFetch(`/admin/auth/users/${user.uuid || user.id}/send-reset`, { method: 'POST' }).then(load)}>Reset</button>
                     </div>
                   </td>
@@ -1311,7 +1377,7 @@ export function AdminSecurityPage() {
             <input name="label" placeholder="Label" />
             <select name="role" defaultValue="user"><option value="user">User</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select>
             <input name="max_uses" type="number" min="1" placeholder="Max uses" />
-            <input name="expires_at" type="datetime-local" />
+            <DateTimePicker name="expires_at" label="Expires" min={new Date().toISOString().slice(0, 10)} />
             <button className="ui-button-primary">Create</button>
           </form>
           {(data.codes || []).map((code: any) => (
@@ -1328,6 +1394,10 @@ export function AdminSecurityPage() {
 
       {section === 'rules' ? <RegistrationRulesView data={data} /> : null}
       {section === 'logs' ? <AuditLogList logs={data.logs || []} /> : null}
+      {section === 'suppressions' ? <SuppressionList items={data.suppressions || []} onRelease={(id, reason) => adminFetch(`/admin/auth/email-suppressions/${encodeURIComponent(id)}/release`, { method: 'POST', body: JSON.stringify({ reason }) }).then(() => { toast('Address released. Mail can be sent again.'); return load(); })} /> : null}
+      <Drawer open={!!securityUser} title={securityUser ? `Security · ${securityUser.username}` : 'Security'} onClose={() => setSecurityUser(null)}>
+        {securityUser && <AdminUserSecurity uuid={securityUser.uuid} username={securityUser.username} onDone={() => void load()} />}
+      </Drawer>
       {section === 'emails' ? <EmailJobList jobs={data.jobs || []} onRetry={id => void adminFetch(`/admin/auth/email-jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }).then(load).catch((error: any) => setMessage(error.message))} /> : null}
     </WideFrame>
   );

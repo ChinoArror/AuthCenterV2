@@ -1,7 +1,8 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Save, Upload, UserCircle2 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import DatePicker from './DatePicker';
 import {
   API_BASE,
   UserLogoutButton,
@@ -135,7 +136,7 @@ export default function UserEditProfile() {
                 </div>
                 <div className="space-y-2">
                   <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Birthday (Optional)</label>
-                  <input type="date" value={form.birthday} onChange={(event) => setForm((current) => ({ ...current, birthday: event.target.value }))} />
+                  <DatePicker value={form.birthday} onChange={(birthday) => setForm((current) => ({ ...current, birthday }))} label="Birthday" max={new Date().toISOString().slice(0, 10)} />
                 </div>
                 <motion.button whileHover={{ y: -1 }} whileTap={{ scale: 0.99 }} className="ui-button-primary inline-flex items-center gap-2" disabled={saving}>
                   <Save className="h-4 w-4" />

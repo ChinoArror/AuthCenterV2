@@ -38,34 +38,39 @@ export function AccountNotices({page=false}:{page?:boolean}) {
   }
   const unread=feed?.unread_count ?? 0;
   const content=<>
-    {page?<h1 className="text-2xl font-semibold">Notifications</h1>:<h2 className="text-lg font-semibold">Notifications</h2>}
-    {error && <p className="mt-3" role="status">{error}</p>}
-    {!error && (!feed ? <p role="status">Loading…</p> : !feed.items.length ? <p className="my-3 text-[var(--text-secondary)]">No {page?'':'unread '}notifications.</p> : null)}
-    {unread>0 && <button type="button" className="ui-button-secondary my-2" disabled={busy} onClick={()=>void mark()}>Mark all as read</button>}
-    <ul className="divide-y divide-[var(--border)]">
-      {feed?.items.map(item=><li key={item.id} className="py-3">
+    <header className="notice-head">
+      {page?<h1>Notifications</h1>:<h2>Notifications</h2>}
+      {unread>0 && <span className="chip-soft" data-tone="primary">{unread} unread</span>}
+    </header>
+    {error && <p className="notice-empty" role="status">{error}</p>}
+    {!error && (!feed ? <p className="notice-empty" role="status">Loading…</p> : !feed.items.length ? <p className="notice-empty">No {page?'':'unread '}notifications.</p> : null)}
+    {!!feed?.items.length && <ul className="notice-list">
+      {feed.items.map(item=><li key={item.id}>
         <div className="flex items-start justify-between gap-2">
-          <div><p className="font-semibold">{item.title}</p><p className="text-xs text-[var(--text-secondary)]">
-            {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('en')}</time>{item.important?' · Important':''}
+          <div className="min-w-0"><p className="font-semibold">{item.title}</p><p className="notice-meta">
+            {item.category.replaceAll('_',' ')} · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'})}</time>{item.important?' · Important':''}
           </p></div>
           {!item.read && <button type="button" className="ui-icon-button shrink-0" disabled={busy} aria-label={'Mark '+item.title+' as read'} onClick={()=>void mark(item.id)}><Check size={18} aria-hidden="true"/></button>}
         </div>
-        <p className="mt-1 text-sm">{item.body}</p>
+        {item.body && <p className="notice-body">{item.body}</p>}
       </li>)}
-    </ul>
-    <div className="mt-3 flex flex-wrap gap-3">
-      {!page && <a href="/account/notifications">View all notifications</a>}
-      <a href="https://billing.aryuki.com/user?view=settings">Notification settings</a>
-    </div>
+    </ul>}
+    <footer className="notice-foot">
+      {unread>0 && <button type="button" className="ui-button-ghost inline-flex items-center gap-1" disabled={busy} onClick={()=>void mark()}><Check size={15} aria-hidden="true"/> Mark all as read</button>}
+      <span className="notice-foot-links">
+        <a className="text-link" href="https://billing.aryuki.com/user?view=settings">Settings</a>
+        {!page && <a className="text-link" href="/account/notifications">View all</a>}
+      </span>
+    </footer>
   </>;
-  if (page) return <section className="ui-card p-5">{content}</section>;
+  if (page) return <section className="settings-card notice-popover">{content}</section>;
   return <>
     <button type="button" className="ui-icon-button relative" popoverTarget={id} onClick={()=>void refresh()}
       aria-label={unread>0 ? `Notifications, ${unread} unread` : 'Notifications'}>
       <Bell size={20} aria-hidden="true"/>
       {unread>0 && <span className="ac-notice-count" aria-hidden="true">{unread>99?'99+':unread}</span>}
     </button>
-    <div popover="auto" id={id} className="ac-notice-popup">{content}</div>
+    <div popover="auto" id={id} className="menu-popover notice-popover" aria-label="Notifications">{content}</div>
   </>;
 }
 

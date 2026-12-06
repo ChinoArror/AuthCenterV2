@@ -1,11 +1,36 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, ClipboardCheck, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, ClipboardCheck, Plus, Trash2 } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
 import { alternateCnCallback } from './appCallback';
 import AppUsageAnalytics from './AppUsageAnalytics';
+import AppPricingPanel, { formatMoney, type Pricing } from './AppPricingPanel';
+import { enterToNext, toast } from './ui';
 
 const models = ['free','lifetime','subscription','restricted'] as const;
 const meters = ['ai','storage','agent','compute','items','custom'];
+const modelInfo: Record<string,{label:string;hint:string}> = {
+  free: {label:'Free', hint:'Every signed-in user can open the App.'},
+  lifetime: {label:'Lifetime purchase', hint:'One payment unlocks the App permanently. Default price comes from Billing.'},
+  subscription: {label:'Subscription', hint:'Monthly or yearly plans managed in Billing.'},
+  restricted: {label:'Restricted', hint:'Only users granted access by an administrator or gift.'},
+};
+const meterInfo: Record<string,{label:string;hint:string}> = {
+  ai: {label:'AI usage', hint:'Model tokens and requests are metered against the user balance.'},
+  storage: {label:'Storage', hint:'Files are stored under a Billing storage policy with quotas.'},
+  agent: {label:'Agent runs', hint:'Agent executions are counted per user.'},
+  compute: {label:'Compute', hint:'Compute time is metered.'},
+  items: {label:'Items', hint:'Created items are counted against plan limits.'},
+  custom: {label:'Custom meter', hint:'An App-defined meter reported through the SDK.'},
+};
+const stepNames = ['Configure','Pricing','Review'] as const;
+
+function Stepper({current}:{current:number}) {
+  return <ol className="wizard-steps" aria-label="Steps">
+    {stepNames.map((name,index)=><li key={name} data-state={index<current?'done':index===current?'current':'next'} aria-current={index===current?'step':undefined}>
+      <span className="wizard-step-dot" aria-hidden="true">{index<current?'✓':index+1}</span>{name}
+    </li>)}
+  </ol>;
+}
 const inputClass = 'ui-input block w-full min-h-12 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-[var(--primary)]';
 const secondary = 'ui-button-secondary min-h-12';
 
@@ -60,7 +85,7 @@ function CallbackInputs({initial,cnEnabled}:{initial:string[];cnEnabled:boolean}
     })}
     <button className={secondary+' inline-flex items-center gap-2 justify-self-start'} type="button" disabled={items.length>=8}
       onClick={()=>setItems([...items,{id:crypto.randomUUID(),value:'',touched:false}])}><Plus size={16} aria-hidden="true"/> Add Callback URL</button>
-    <label className="flex min-h-11 items-center gap-2">
+    <label className="check-row">
       <input name="allow_cn_callback" type="checkbox" checked={allowCn && Boolean(alternate)} disabled={!alternate}
         onChange={event=>setAllowCn(event.target.checked)}/>
       Allow the matching callback for the first URL on the configured alternate host
@@ -76,7 +101,10 @@ async function loadDetails(id:string, registration:boolean, signal?:AbortSignal)
 
 export default function AppVersionForm({existing,onChanged}:Props) {
   const [open,setOpen]=useState(!existing || existing.app_version==='v2' || window.location.hash==='#app-version');
-  const [step,setStep]=useState<'configure'|'review'>('configure');
+  const [step,setStep]=useState<'configure'|'pricing'|'review'>('configure');
+  const [pricing,setPricing]=useState<Pricing|null>(null);
+  const [selectedMeters,setSelectedMeters]=useState<string[]|null>(null);
+  const onPricing=useCallback((value:Pricing|null)=>setPricing(value),[]);
   const [details,setDetails]=useState<Details|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -95,7 +123,7 @@ export default function AppVersionForm({existing,onChanged}:Props) {
     return ()=>controller.abort();
   },[open,existingId]);
 
-  useEffect(()=>{ if (step==='review') heading.current?.focus(); },[step]);
+  useEffect(()=>{ if (step!=='configure') heading.current?.focus(); },[step]);
 
   async function preview(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +155,8 @@ export default function AppVersionForm({existing,onChanged}:Props) {
       setDetails(latest);
       setDraft({id,config,service:String(values.get('service') || ''),operation:crypto.randomUUID()});
       if (!latest.impact.commercial) throw new Error('Billing did not provide a current impact preview. Try again.');
-      setStep('review');
+      setPricing(null);
+      setStep('pricing');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The preview is unavailable.');
     } finally {setBusy(false);}
@@ -154,7 +183,9 @@ export default function AppVersionForm({existing,onChanged}:Props) {
       }
       setDraft(null);
       setStep('configure');
+      setSelectedMeters(null);
       setState(response.status===202?'Pending Billing confirmation. The current App version remains active.':'Configuration applied.');
+      toast(response.status===202?'Waiting for Billing to confirm.':action==='convert'?'App converted to V2.':'Configuration applied.',response.status===202?'info':'success');
       setDetails(await loadDetails(id,false));
       if (response.status===200) onChanged();
     } catch (failure) {
@@ -183,63 +214,120 @@ export default function AppVersionForm({existing,onChanged}:Props) {
     </section>;
   }
   const config=step==='configure' ? draft?.config || details?.config : draft?.config;
-  return <div className="space-y-6"><section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--text-primary)]">
-    <h2 className="mb-2 text-lg font-semibold">{!existing ? 'Register a V2 App' : action==='convert' ? 'App version · Legacy' : 'App version · V2'}</h2>
-    {!open && <button type="button" className={secondary} onClick={()=>setOpen(true)}>{action==='convert' ? 'Convert to V2' : 'Edit V2 configuration'}</button>}
-    {state && <p role="status" className="my-3 text-sm">{state}</p>}
-    {error && <p role="alert" className="my-3 text-sm font-medium">{error}</p>}
-    {existing && details && <p className="my-2 text-sm text-[var(--text-secondary)]">
-      {details.app?.status} · Registry {details.impact.commercial?.registry_version ?? 'unavailable'} · {details.pending ? 'Billing sync pending' : details.state || 'No version command'}
-    </p>}
-    {open && details?.pending ? <button className={secondary} type="button" disabled={busy} onClick={()=>void apply(true)}>Retry Billing sync</button> : null}
-    {open && !details?.pending && step==='configure' && <form key={existing ? (details?'loaded':'initial') : 'new'} onSubmit={preview} className="grid gap-4">
-      {!existing && <label>App ID<input className={inputClass} name="id" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}" defaultValue={draft?.id}/></label>}
-      <label>Display Name<input name="name" className={inputClass} required maxLength={120} defaultValue={config?.app_name || existing?.app_name}/></label>
-      <CallbackInputs initial={config?.callbacks || details?.callbacks || (existing?.callback_url ? [existing.callback_url] : [])}
-        cnEnabled={config?.allow_cn_callback ?? Boolean(existing?.allow_cn_callback)} />
-      <label>Commercial model<select className={inputClass} name="model" defaultValue={config?.access_model || 'free'}>
-        {models.map(model=><option key={model} value={model}>{model[0].toUpperCase()+model.slice(1)}</option>)}
-      </select></label>
-      <fieldset className="grid gap-1 sm:grid-cols-2">
-        <legend className="mb-2 font-medium">Resource meters</legend>
-        {meters.map(meter=><label className="flex min-h-11 items-center gap-2" key={meter}><input type="checkbox" name="meters" value={meter} defaultChecked={config?.resource_meters.includes(meter)}/>{meter}</label>)}
+  const metersNow=selectedMeters ?? config?.resource_meters ?? [];
+  const stepIndex=step==='configure'?0:step==='pricing'?1:2;
+  const impact=details?.impact;
+  return <div className="page-stack">
+  <section className="settings-card text-[var(--text-primary)]">
+    <div className="settings-card-head">
+      <div>
+        <h2>{!existing ? 'Register a V2 App' : action==='convert' ? 'Convert to V2' : 'V2 configuration'}</h2>
+        <p>{action==='convert' ? 'Adapt the App to the V2 integration, choose how it is sold, review the commercial impact, then convert. Conversion cannot be undone.'
+          : existing ? 'Change the access model, meters, storage and callbacks. Billing confirms every revision.' : 'Create a V2 App with PKCE sign-in and a Billing registry entry.'}</p>
+      </div>
+      {existing && details && <span className="chip-soft" data-tone={details.pending ? undefined : details.state==='applied' ? 'success' : undefined}>
+        {details.pending ? 'Billing sync pending' : existing.app_version==='v2' ? 'V2 · revision '+(details.impact.commercial?.registry_version ?? '?') : 'Legacy'}
+      </span>}
+    </div>
+    <div className="settings-card-body grid gap-4">
+    {!open && <button type="button" className={secondary+' justify-self-start'} onClick={()=>setOpen(true)}>{action==='convert' ? 'Start conversion' : 'Edit V2 configuration'}</button>}
+    {open && !details?.pending && <Stepper current={stepIndex}/>}
+    {state && <p role="status" className="text-sm">{state}</p>}
+    {error && <p role="alert" className="field-error">{error}</p>}
+    {open && details?.pending ? <button className={secondary+' justify-self-start'} type="button" disabled={busy} onClick={()=>void apply(true)}>Retry Billing sync</button> : null}
+    {open && !details?.pending && step==='configure' && <form key={existing ? (details?'loaded':'initial') : 'new'} onSubmit={preview} onKeyDown={enterToNext} className="grid gap-5">
+      <fieldset className="grid gap-3">
+        <legend className="mb-1 font-semibold">App identity</legend>
+        {!existing && <label className="grid gap-1">App ID<input className={inputClass} name="id" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}" defaultValue={draft?.id}/></label>}
+        <label className="grid gap-1">Display Name<input name="name" className={inputClass} required maxLength={120} defaultValue={config?.app_name || existing?.app_name}/></label>
+        <CallbackInputs initial={config?.callbacks || details?.callbacks || (existing?.callback_url ? [existing.callback_url] : [])}
+          cnEnabled={config?.allow_cn_callback ?? Boolean(existing?.allow_cn_callback)} />
       </fieldset>
-      <label>Billing storage policy ID<input className={inputClass} name="policy" defaultValue={config?.policy_id || ''}/></label>
-      <label>SDK version declaration<input className={inputClass} name="sdk_version" placeholder="0.1.0" maxLength={64}
-        pattern="[0-9]+\.[0-9]+\.[0-9]+(\-[a-zA-Z0-9.\-]+)?" defaultValue={config?.sdk_version || details?.sdk_version || ''}/></label>
-      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" name="custom" defaultChecked={config?.has_custom_products}/> Requires custom products</label>
-      <label>App service credential {action==='update' && '(optional replacement)'}
-        <input className={inputClass} type="password" autoComplete="new-password" name="service" minLength={32} maxLength={160}
-          required={action!=='update'} defaultValue={draft?.service}/>
-      </label>
-      <p className="text-sm text-[var(--text-secondary)]">Use a unique credential from the SubApp Worker Secrets. V2 access uses the app:session scope. Selecting storage with an approved policy adds storage:meter for the verified service identity.</p>
-      <button type="submit" disabled={busy || Boolean(existing && !details)} className="ui-button-primary inline-flex min-h-12 items-center gap-2 justify-self-start">
-        <ArrowRight size={16} aria-hidden="true"/> {busy?'Loading impact…':'Preview configuration'}
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 font-semibold">Access model</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {models.map(model=><label key={model} className="choice-card">
+            <input type="radio" name="model" value={model} defaultChecked={(config?.access_model || 'free')===model}/>
+            <span><strong>{modelInfo[model].label}</strong><span className="settings-row-hint">{modelInfo[model].hint}</span></span>
+          </label>)}
+        </div>
+      </fieldset>
+      <fieldset className="settings-card" style={{margin:0}}>
+        <legend className="sr-only">Resource meters and storage</legend>
+        <div className="settings-card-head"><div><h3>Resource meters and storage</h3><p>Choose what Billing meters for this App.</p></div></div>
+        {meters.map(meter=><label className="settings-row" key={meter}>
+          <span className="settings-row-copy"><span className="settings-row-title">{meterInfo[meter].label}</span><span className="settings-row-hint">{meterInfo[meter].hint}</span></span>
+          <input type="checkbox" role="switch" name="meters" value={meter} checked={metersNow.includes(meter)}
+            onChange={event=>setSelectedMeters(event.target.checked ? [...metersNow,meter] : metersNow.filter(item=>item!==meter))}/>
+        </label>)}
+        {metersNow.includes('storage') && <div className="settings-row"><label className="grid w-full gap-1">Billing storage policy ID
+          <input className={inputClass} name="policy" required defaultValue={config?.policy_id || ''}/>
+          <span className="settings-row-hint">Use a policy already enabled in Billing for this App. It sets quotas and the storage:meter scope.</span></label></div>}
+        <label className="settings-row">
+          <span className="settings-row-copy"><span className="settings-row-title">Custom products</span><span className="settings-row-hint">Billing creates a task to configure App-specific products.</span></span>
+          <input type="checkbox" role="switch" name="custom" defaultChecked={config?.has_custom_products}/>
+        </label>
+      </fieldset>
+      <fieldset className="grid gap-3">
+        <legend className="mb-1 font-semibold">Integration</legend>
+        <label className="grid gap-1">SDK version declaration<input className={inputClass} name="sdk_version" placeholder="0.1.0" maxLength={64}
+          pattern="[0-9]+\.[0-9]+\.[0-9]+(\-[a-zA-Z0-9.\-]+)?" defaultValue={config?.sdk_version || details?.sdk_version || ''}/></label>
+        <label className="grid gap-1">App service credential {action==='update' && '(optional replacement)'}
+          <input className={inputClass} type="password" autoComplete="new-password" name="service" minLength={32} maxLength={160}
+            required={action!=='update'} defaultValue={draft?.service}/>
+          <span className="settings-row-hint">Use a unique credential from the SubApp Worker Secrets. V2 access uses the app:session scope.</span>
+        </label>
+      </fieldset>
+      <button type="submit" disabled={busy || Boolean(existing && !details)} className="ui-button-primary inline-flex min-h-12 items-center gap-2 justify-self-start" aria-busy={busy}>
+        {busy?'Checking with Billing…':'Continue to pricing'} <ArrowRight size={16} aria-hidden="true"/>
       </button>
     </form>}
-    {open && !details?.pending && step==='review' && draft && <div className="grid gap-3">
-      <h3 tabIndex={-1} ref={heading} className="text-base font-semibold">Review {draft.id}</h3>
-      <p>{draft.config.access_model} · {draft.config.resource_meters.join(', ') || 'No resource meters'}</p>
-      <p className="text-sm">Authorization Code with PKCE S256 · app:session{draft.config.policy_id ? ' · storage:meter' : ''}</p>
-      <ul className="list-disc space-y-1 pl-5 text-sm">
-        <li>{details?.impact.permissions.enabled} enabled legacy permissions and {details?.impact.permissions.legacy_requests_today} recorded requests today.</li>
-        <li>{details?.impact.commercial?.permanent_entitlements} permanent grants, {details?.impact.commercial?.products} products and {details?.impact.commercial?.orders} orders.</li>
-        <li>{details?.impact.commercial?.storage_bytes} bytes of recorded storage.</li>
-        {draft.config.callbacks.map(callback=><li className="break-all" key={callback}>{callback}</li>)}
-      </ul>
-      {action==='convert' && <p>Conversion is irreversible after Billing confirms. Legacy permissions stay in history. A recorded grant is required for permanent paid access.</p>}
+    {open && !details?.pending && step==='pricing' && draft && <div className="grid gap-4">
+      <h3 tabIndex={-1} ref={heading} className="text-base font-semibold">Pricing for {draft.config.app_name}</h3>
+      <AppPricingPanel appId={draft.id} model={draft.config.access_model} onLoaded={onPricing}/>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={secondary} onClick={()=>setStep('configure')} disabled={busy}>Back</button>
-        <button type="button" className="ui-button-primary inline-flex min-h-12 items-center gap-2" disabled={busy} onClick={()=>void apply()}>
-          <ClipboardCheck size={16} aria-hidden="true"/> {busy?'Applying…':action==='convert'?'Confirm irreversible conversion':'Confirm V2 configuration'}
+        <button type="button" className={secondary+' inline-flex items-center gap-2'} onClick={()=>setStep('configure')}><ArrowLeft size={16} aria-hidden="true"/> Back</button>
+        <button type="button" className="ui-button-primary inline-flex min-h-12 items-center gap-2" disabled={!pricing} onClick={()=>setStep('review')}>Review impact <ArrowRight size={16} aria-hidden="true"/></button>
+      </div>
+    </div>}
+    {open && !details?.pending && step==='review' && draft && <div className="grid gap-4">
+      <h3 tabIndex={-1} ref={heading} className="text-base font-semibold">Review {draft.id}</h3>
+      <div className="settings-card" style={{margin:0}}>
+        <div className="settings-card-head"><div><h3>What changes</h3><p>Authorization Code with PKCE S256 · app:session{draft.config.policy_id ? ' · storage:meter' : ''}</p></div></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Access model</span></span><span>{modelInfo[draft.config.access_model].label}</span></div>
+        {draft.config.access_model==='lifetime' && <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Lifetime price</span>
+          <span className="settings-row-hint">{pricing?.effective?.source==='override' ? 'App-specific price' : 'Platform default'} · published to Stripe after conversion</span></span><strong>{formatMoney(pricing?.effective)}</strong></div>}
+        {draft.config.access_model==='subscription' && <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Subscription plans</span></span>
+          <span>{pricing?.subscription_plans.filter(plan=>plan.state==='active').length ?? 0} active</span></div>}
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Resource meters</span></span><span>{draft.config.resource_meters.map(meter=>meterInfo[meter].label).join(', ') || 'None'}</span></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Callbacks</span>
+          <span className="settings-row-hint break-all">{draft.config.callbacks.join(' · ')}</span></span></div>
+      </div>
+      <div className="settings-card" style={{margin:0}}>
+        <div className="settings-card-head"><div><h3>Commercial impact</h3><p>Current records in Auth Center and Billing.</p></div></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Legacy permissions</span>
+          <span className="settings-row-hint">Kept in history; V2 access follows the new model.</span></span><span>{impact?.permissions.enabled} enabled · {impact?.permissions.legacy_requests_today} requests today</span></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Permanent grants</span>
+          <span className="settings-row-hint">Existing paid access is preserved.</span></span><span>{impact?.commercial?.permanent_entitlements}</span></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Products and orders</span></span><span>{impact?.commercial?.products} products · {impact?.commercial?.orders} orders</span></div>
+        <div className="settings-row"><span className="settings-row-copy"><span className="settings-row-title">Recorded storage</span></span><span>{new Intl.NumberFormat('en',{style:'unit',unit:'megabyte',maximumFractionDigits:1}).format((impact?.commercial?.storage_bytes ?? 0)/1e6)}</span></div>
+      </div>
+      {action==='convert' && <p className="field-error" role="note">Conversion is permanent once Billing confirms. A recorded grant is required for permanent paid access.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={secondary+' inline-flex items-center gap-2'} onClick={()=>setStep('pricing')} disabled={busy}><ArrowLeft size={16} aria-hidden="true"/> Back</button>
+        <button type="button" className={(action==='convert'?'ui-button-danger':'ui-button-primary')+' inline-flex min-h-12 items-center gap-2'} disabled={busy} aria-busy={busy} onClick={()=>void apply()}>
+          <ClipboardCheck size={16} aria-hidden="true"/> {busy?'Applying…':action==='convert'?'Convert permanently':'Confirm V2 configuration'}
         </button>
         {existingId && <a className={secondary} href="#app-integration-check">Open integration check</a>}
       </div>
     </div>}
-    {details?.history.length ? <ul className="mt-4 border-t border-[var(--border)] pt-3 text-sm text-[var(--text-secondary)]" aria-label="Registry history">
+    </div>
+    {details?.history.length ? <ul className="settings-card-foot grid gap-1" style={{display:'grid'}} aria-label="Registry history">
       {details.history.map(entry=><li key={entry.revision}>{entry.action} · v{entry.revision} · {new Date(entry.occurred_at*1000).toLocaleString('en')}</li>)}
     </ul> : null}
   </section>
+  {existing?.app_version==='v2' && details?.state==='applied' && step==='configure' && details.config
+    && ['lifetime','subscription'].includes(details.config.access_model) && <AppPricingPanel appId={existing.app_id} model={details.config.access_model}/>}
   {existing?.app_version==='v2' && details?.state==='applied' && details.config?.resource_meters.includes('ai') && <AppUsageAnalytics appId={existing.app_id} kind="ai" />}
   {existing?.app_version==='v2' && details?.state==='applied' && details.config?.resource_meters.includes('storage') && <AppUsageAnalytics appId={existing.app_id} kind="storage" />}
   </div>;

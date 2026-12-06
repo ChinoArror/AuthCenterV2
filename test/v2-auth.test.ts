@@ -16,7 +16,7 @@ const hash = async (v: string) => Buffer.from(await crypto.subtle.digest('SHA-25
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql']) {
+  for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql', '0013_email_delivery.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   const { privateKey } = await generateKeyPair('ES256', { extractable: true });

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./uikit.css";
 
 .ac-notice-count {
   position:absolute; inset-block-start:-.25rem; inset-inline-end:-.25rem; min-width:1.2rem;
@@ -21,8 +22,8 @@
 @media (min-width: 768px) { .ac-mobile-only { display:none; } }
 .ac-avatar { border-radius:50%; overflow:hidden; font-weight:750; background:var(--surface-alt); color:var(--text-primary); }
 .ac-avatar img { width:100%; height:100%; object-fit:cover; }
-.ac-account-popup:popover-open { display:grid; gap:.75rem; }
-.ac-account-link { display:flex; align-items:center; min-height:44px; font-weight:550; }
+
+
 /* Phones: the admin sidebar becomes a drawer opened from the top bar, so no navigation item is cut off. */
 @media (max-width: 767px) {
   .ac-drawer { background:var(--surface); transform:translateX(-105%); visibility:hidden; transition:transform .2s ease, visibility 0s linear .2s; }
@@ -1184,4 +1185,4 @@ textarea {
     .preview-status--denied { border-width: 2px; }
   }
 }
-.ac-notice-popup:not(.ac-account-popup) a { color:var(--primary); text-decoration:underline; text-underline-offset:3px; font-weight:550; }
+/* Links inside popovers follow the global rule: no underline until hover, focus or press (uikit.css). */

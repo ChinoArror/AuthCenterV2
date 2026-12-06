@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { askConfirm, toast } from './ui';
 import { motion } from 'motion/react';
 import { Shield, Key, Trash2, Edit2, Copy, LogOut, CheckCircle2 } from 'lucide-react';
 import { useParams, Link } from 'react-router-dom';
@@ -73,7 +74,7 @@ export default function PasskeyManage() {
 
     const addPasskey = async () => {
         if (passkeys.length >= 5) {
-            return alert('You can add up to five passkeys.');
+            return toast.error('You can add up to five passkeys.');
         }
         setError('');
         try {
@@ -89,7 +90,7 @@ export default function PasskeyManage() {
             });
             const verification = await verifyResp.json();
             if (verifyResp.ok && verification.verified) {
-                alert('Passkey added.');
+                toast('Passkey added.');
                 fetchPasskeys();
             } else {
                 throw new Error(verification.error || 'Verification failed');
@@ -111,7 +112,7 @@ export default function PasskeyManage() {
     };
 
     const deletePasskey = async (id: string) => {
-        if (!confirm('Remove this passkey?')) return;
+        if (!await askConfirm('You can no longer sign in with this passkey.', { title: 'Remove this passkey?', confirmLabel: 'Remove passkey', tone: 'danger' })) return;
         const res = await authFetch(`/api/passkey/${uuid}/${id}`, { method: 'DELETE' });
         if (res.ok) fetchPasskeys();
     };

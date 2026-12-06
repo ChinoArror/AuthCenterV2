@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { toast } from './ui';
 import { motion } from 'motion/react';
 import { ArrowLeft, Save, Activity, Settings, User } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -110,11 +111,11 @@ export default function AppDetails() {
             })
         });
         if (res.ok) {
-            alert('Saved successfully!');
+            toast('Saved.');
             setSavedCheck(({ revision }) => ({ appId: appData.app_id, revision: revision + 1 }));
             fetchData();
         } else {
-            alert('Failed to save');
+            toast.error('Failed to save');
         }
     };
 
@@ -162,7 +163,7 @@ export default function AppDetails() {
     return (
         <div data-theme={theme} className="dashboard-theme app-details-page min-h-screen bg-[var(--bg)] text-[var(--text-primary)] p-4 md:p-8 lg:p-12 overflow-y-auto w-full relative">
             <div className="max-w-6xl mx-auto relative z-10 space-y-8">
-                <button onClick={() => navigate('/dash')} className="flex items-center gap-2 text-purple-300 hover:text-white transition-colors">
+                <button type="button" onClick={() => navigate('/dash')} className="text-link inline-flex items-center gap-2">
                     <ArrowLeft className="w-5 h-5" /> Back to Dashboard
                 </button>
 
@@ -189,7 +190,7 @@ export default function AppDetails() {
 
                 {/* Edit Form */}
                 {legacy && <div className="ui-card p-6 xl:p-8">
-                    <h2 className="text-xl font-semibold mb-6 flex items-center gap-2"><Settings className="w-5 h-5 text-purple-400" /> App Details</h2>
+                    <h2 className="text-xl font-semibold mb-6 flex items-center gap-2"><Settings className="w-5 h-5 text-[var(--primary)]" /> App Details</h2>
                     <div className="grid md:grid-cols-2 gap-6">
                         <div>
                             <label htmlFor="legacy-app-name" className="block text-sm font-medium text-[var(--text-secondary)] mb-2">Display Name</label>
@@ -211,23 +212,14 @@ export default function AppDetails() {
                                 className="ui-input w-full px-4 py-3"
                             />
                         </div>
-                        <div className="md:col-span-2">
+                        <div className="settings-card md:col-span-2" style={{ boxShadow: 'none' }}>
                             <CnCallbackSwitch id="app-detail-cn-callback" checked={allowCnCallback} callbackUrl={callbackUrl} onChange={setAllowCnCallback} />
-                        </div>
-                        <div className="md:col-span-2 pt-2 border-t border-white/10 mt-2">
-                            <label className="flex items-center gap-3 cursor-pointer group">
-                                <div className="relative flex items-center">
-                                    <input
-                                        type="checkbox"
-                                        checked={useAgentLimit}
-                                        onChange={e => setUseAgentLimit(e.target.checked)}
-                                        className="w-5 h-5 accent-emerald-500 rounded focus:ring-emerald-500 focus:ring-2 bg-black/50 border-white/10"
-                                    />
-                                </div>
-                                <div>
-                                    <span className="text-sm font-medium text-[var(--text-primary)]">Enable Agent Limits</span>
-                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">Apply the existing Legacy request and token limits.</p>
-                                </div>
+                            <label className="settings-row">
+                                <span className="settings-row-copy">
+                                    <span className="settings-row-title">Enable Agent Limits</span>
+                                    <span className="settings-row-hint">Apply the existing Legacy request and token limits.</span>
+                                </span>
+                                <input type="checkbox" role="switch" checked={useAgentLimit} onChange={e => setUseAgentLimit(e.target.checked)} />
                             </label>
                         </div>
                     </div>

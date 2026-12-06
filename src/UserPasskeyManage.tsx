@@ -1,4 +1,5 @@
 import React from 'react';
+import { askConfirm } from './ui';
 import { motion } from 'motion/react';
 import { Edit2, Key, Trash2 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
@@ -145,7 +146,7 @@ export default function UserPasskeyManage() {
   };
 
   const deletePasskey = async (id: string) => {
-    if (!uuid || !window.confirm('Delete this passkey?')) return;
+    if (!uuid || !await askConfirm('You can no longer sign in with this passkey.', { title: 'Delete this passkey?', confirmLabel: 'Delete passkey', tone: 'danger' })) return;
 
     setBusy(true);
     setError('');

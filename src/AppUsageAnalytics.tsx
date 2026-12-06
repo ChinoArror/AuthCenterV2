@@ -2,7 +2,8 @@ import {useEffect,useState} from 'react';
 import {Activity,HardDrive} from 'lucide-react';
 import {CartesianGrid,Legend,Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import {adminRequest} from './adminSessionClient';
-
+
+import DatePicker from './DatePicker';
 type Row={ [key:string]: number|string|null };
 type Report={started_at:number;period:number;stats:Row;points:Array<Row & {at:number}>;users:Array<Row & {id:string}>;models:Array<Row & {id:string}>};
 type Window='24h'|'7d'|'30d'|'custom';
@@ -66,8 +67,8 @@ export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'
         <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="custom">Custom dates</option>
       </select></label>
       {range==='custom' && <>
-        <label>From (UTC)<input className="ui-input ml-2" type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label>
-        <label>Through (UTC)<input className="ui-input ml-2" type="date" value={to} onChange={event=>setTo(event.target.value)}/></label>
+        <span className="inline-flex items-center gap-2">From (UTC)<DatePicker value={from} onChange={setFrom} label="From (UTC)" max={to || undefined} /></span>
+        <span className="inline-flex items-center gap-2">Through (UTC)<DatePicker value={to} onChange={setTo} label="Through (UTC)" min={from || undefined} /></span>
       </>}
       <label>User<select className="ui-input ml-2" value={user} onChange={event=>setUser(event.target.value)}>
         <option value="">All Users</option>{[...new Set([...users,...(user?[user]:[])])].map(value=><option key={value}>{value}</option>)}

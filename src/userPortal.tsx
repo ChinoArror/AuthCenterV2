@@ -135,7 +135,8 @@ export function UserPortalScaffold({
     <div data-theme={theme} className="dashboard-theme min-h-screen bg-[var(--bg)] text-[var(--text-primary)]">
       <AppTopBar account={{
         name: session?.name || session?.username || '', subtitle: session?.username ? '@' + session.username : 'Personal account',
-        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(),
+        avatarUrl: session?.avatar_url, theme, onTheme: setTheme, onSignOut: () => void signOut(), multiAccount: true,
+        email: (session as any)?.email,
         links: [
           ...(session?.uuid ? [{ label: 'Your account', href: '/user/' + encodeURIComponent(session.uuid) }] : []),
           { label: 'Billing', href: 'https://billing.aryuki.com/user' },

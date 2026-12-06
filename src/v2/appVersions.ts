@@ -53,11 +53,11 @@ async function hashService(value:string) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
 
-async function billing(env:any, action:string, payload:unknown) {
+async function billing(env:any, action:string, payload:unknown, timeout=5000) {
   if (!env.BILLING_SERVICE || typeof env.AUTH_REGISTRY_SYNC_TOKEN!=='string' || env.AUTH_REGISTRY_SYNC_TOKEN.length<32) return null;
   return env.BILLING_SERVICE.fetch(new Request('https://billing-registry.internal/v1/internal/apps/'+action,{
     method:'POST', headers:{authorization:'Bearer '+env.AUTH_REGISTRY_SYNC_TOKEN,'content-type':'application/json'},
-    body:JSON.stringify(payload),signal:AbortSignal.timeout(5000),redirect:'manual',
+    body:JSON.stringify(payload),signal:AbortSignal.timeout(timeout),redirect:'manual',
   })).catch(()=>null);
 }
 
@@ -125,6 +125,29 @@ export function registerAppVersions(app:Hono<{Bindings:any;Variables:{ingressPub
     const report=await billing(c.env,'usage-analytics',{app_id:id,kind,from:Number(c.req.query('from')),to:Number(c.req.query('to')),
       user:c.req.query('user') || null,model:c.req.query('model') || null});
     return report ?? error(c,'billing_unavailable',503);
+  });
+  // Pricing step of the conversion wizard. Billing owns prices: Auth Center only relays the admin's
+  // decision (override with reason, or Stripe provisioning) and never stores amounts itself.
+  app.get('/admin/registry/apps/:id/pricing',async c=>{
+    if (!await authenticateAdministrator(c)) return error(c,'admin_authentication_required',401);
+    const id=c.req.param('id');
+    if (!idPattern.test(id) || id==='billing') return error(c,'protected_app',403);
+    return await billing(c.env,'pricing',{app_id:id,action:'read'}) ?? error(c,'billing_unavailable',503);
+  });
+  app.post('/admin/registry/apps/:id/pricing',bodyLimit({maxSize:2048}),async c=>{
+    const admin=await authenticateAdministrator(c);
+    if (!admin || !admin.session_id) return error(c,'admin_authentication_required',401);
+    const origin=c.get('ingressPublicOrigin') || new URL(c.req.url).origin;
+    if (c.req.header('Origin')!==origin) return error(c,'invalid_origin',403);
+    const id=c.req.param('id');
+    if (!idPattern.test(id) || id==='billing') return error(c,'protected_app',403);
+    const raw=await c.req.json().catch(()=>null);
+    if (!raw || !['set_override','provision'].includes(raw.action) || typeof raw.reason!=='string') return error(c,'invalid_request',400);
+    const payload=raw.action==='provision'
+      ? {app_id:id,action:'provision',reason:raw.reason,actor:String(admin.sub)}
+      : {app_id:id,action:'set_override',reason:raw.reason,actor:String(admin.sub),expected_version:raw.expected_version,
+          unit_amount:raw.unit_amount,currency:raw.currency,tax_behavior:raw.tax_behavior};
+    return await billing(c.env,'pricing',payload,raw.action==='provision' ? 20000 : 5000) ?? error(c,'billing_unavailable',503);
   });
   app.get('/admin/registry/apps/:id',async c=>{
     if (!await authenticateAdministrator(c)) return error(c,'admin_authentication_required',401);

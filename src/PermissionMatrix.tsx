@@ -1,4 +1,5 @@
 import React from 'react';
+import { askConfirm, toast } from './ui';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -152,7 +153,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
   const saveDetail = async (event?: React.FormEvent) => {
     event?.preventDefault();
     if (!detail || detail.app.app_version === 'v2') return;
-    if (!form.enabled && !confirm('This will close access for the selected user and app. Continue?')) return;
+    if (!form.enabled && !await askConfirm('The selected user can no longer open this App.', { title: 'Close access?', confirmLabel: 'Close access', tone: 'danger' })) return;
     setSaving(true);
     try {
       const res = await authFetch('/api/admin/permissions/update', {
@@ -178,7 +179,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
   };
 
   const resetQuota = async () => {
-    if (!detail || !confirm('Restore this user-app quota to the default configuration?')) return;
+    if (!detail || !await askConfirm('Custom limits for this user and App are replaced by the default configuration.', { title: 'Restore default quota?', confirmLabel: 'Restore default' })) return;
     const res = await authFetch('/api/admin/permissions/reset-quota', {
       method: 'POST',
       body: JSON.stringify({ user_id: detail.user.uuid, app_id: detail.app.app_id }),
@@ -195,16 +196,16 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
 
   const bulkUpdate = async (action: 'enable' | 'disable' | 'apply_quota') => {
     if (!selectedUserIds.length || !selectedAppIds.length) {
-      alert('Select at least one user and one app.');
+      toast.error('Select at least one user and one app.');
       return;
     }
     const v2Apps = (data?.apps || []).filter((app: any) => app.app_version === 'v2' && selectedAppIds.includes(app.app_id));
     if (v2Apps.length) {
-      alert(`${v2Apps.map((app: any) => app.app_name).join(', ')} use Billing entitlements. Deselect V2 Apps and manage their access in Billing.`);
+      toast.error(`${v2Apps.map((app: any) => app.app_name).join(', ')} use Billing entitlements. Deselect V2 Apps and manage their access in Billing.`);
       return;
     }
     const label = action === 'enable' ? 'enable access' : action === 'disable' ? 'close access' : 'apply quota';
-    if (!confirm(`This will ${label} for ${selectedUserIds.length} users and ${selectedAppIds.length} apps, affecting ${selectedCount} relations. Continue?`)) return;
+    if (!await askConfirm(`This will ${label} for ${selectedUserIds.length} users and ${selectedAppIds.length} apps, affecting ${selectedCount} relations.`, { title: 'Apply bulk change?', confirmLabel: 'Apply change', tone: action === 'disable' ? 'danger' : undefined })) return;
     const res = await authFetch('/api/admin/permissions/bulk-update', {
       method: 'POST',
       body: JSON.stringify({

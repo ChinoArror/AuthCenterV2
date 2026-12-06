@@ -1,4 +1,5 @@
 import React from 'react';
+import { toast } from './ui';
 import { adminRequest } from './adminSessionClient';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -600,7 +601,7 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
       }),
     });
     const data = await res.json();
-    if (!res.ok) return alert(data.error || 'Create failed');
+    if (!res.ok) return toast.error(data.error || 'Create failed');
     setSecretResult(data);
     setForm(emptyForm(apps));
     setPendingRisk(null);
@@ -629,7 +630,7 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
       }),
     });
     const data = await res.json();
-    if (!res.ok) return alert(data.error || 'Save failed');
+    if (!res.ok) return toast.error(data.error || 'Save failed');
     setEditTarget(null);
     setPendingRisk(null);
     await load();
@@ -649,7 +650,7 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
   const action = async (item: any, path: string, method = 'POST') => {
     const res = await authFetch(path, { method });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) return alert(data.error || 'Action failed');
+    if (!res.ok) return toast.error(data.error || 'Action failed');
     if (data.secret || data.agent_command) setSecretResult(data);
     await load();
   };
@@ -932,7 +933,7 @@ export function TestIdentityDevPage() {
       }),
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) return alert(body.error || 'Save failed');
+    if (!res.ok) return toast.error(body.error || 'Save failed');
     setEditOpen(false);
     setPendingRisk(null);
     await load();

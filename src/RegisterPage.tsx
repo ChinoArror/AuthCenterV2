@@ -4,7 +4,8 @@ import { motion } from 'motion/react';
 import { CalendarDays, ImagePlus, KeyRound, Ticket, UserRound } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ThemeToggle, useThemeMode } from './theme';
-
+
+import DatePicker from './DatePicker';
 const API_BASE = '';
 
 export default function RegisterPage() {
@@ -125,10 +126,7 @@ export default function RegisterPage() {
               </div>
               <div className="space-y-2">
                 <label className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-tertiary)]">Birthday (Optional)</label>
-                <div className="relative">
-                  <input type="date" value={form.birthday} onChange={(event) => updateField('birthday', event.target.value)} className="pr-10" />
-                  <CalendarDays className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
-                </div>
+                <DatePicker value={form.birthday} onChange={(birthday) => updateField('birthday', birthday)} label="Birthday" max={new Date().toISOString().slice(0, 10)} />
               </div>
             </div>
 

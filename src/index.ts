@@ -2,6 +2,8 @@ import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { identityAvailable } from './v2/identityAuthority';
 import { registerMfa } from './v2/mfa';
+import { registerAccountSecurity } from './accountSecurity';
+import { forgetAllAccounts, registerMultiAccount } from './multiAccount';
 import { drainSignupGifts } from './v2/signupGifts';
 import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
 import { appVersionColumns, registerAppVersions, retryAppVersionCommands } from './v2/appVersions';
@@ -12,7 +14,7 @@ import { generateJWT, verifyJWT } from './auth';
 import { createVersionedPasswordHash, replacePassword, verifyVersionedPassword } from './passwordKdf';
 import { getCookie, setCookie } from 'hono/cookie';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
-import { cleanupExpiredPendingRegistrations, enqueueEmail, registerEmailAuthFeature, releaseExpiredRegisterInvites, retryPendingEmailJobs } from './emailAuthFeature';
+import { cleanupExpiredPendingRegistrations, enqueueEmail, registerEmailAuthFeature, releaseExpiredRegisterInvites, retryPendingEmailJobs, consumeEmailQueue } from './emailAuthFeature';
 import { buildPreviewUrl, expandPreviewApps, normalizePreviewEnabled, previewSessionExpiresAt } from './testPreview';
 import { cleanupOAuthFlow, registerOAuthFlow, verifiedAccountsOrigin } from './oauthFlow';
 import { alternateCnCallback, resolveAppCallback } from './appCallback';
@@ -1185,6 +1187,8 @@ app.post('/api/logout', async (c) => {
   const refresh = await findRefreshSession(c);
   if (activeSession?.payload?.session_id) await revokeSession(c, activeSession.payload.session_id);
   if (refresh) await revokeSession(c, refresh.row.id);
+  // Signing out from an App or this endpoint ends every account signed in on this device.
+  await forgetAllAccounts(c, revokeSession);
   clearSessionCookies(c);
   if (target || c.req.query('confirmed') === '1') return c.redirect(target || '/', 303);
   return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
@@ -2114,7 +2118,7 @@ app.post('/api/quota/consume', async (c) => {
   }
   await c.env.DB.prepare('UPDATE user_apps SET used_tokens_today = used_tokens_today + ?, used_requests_today = used_requests_today + 1 WHERE uuid = ? AND app_id = ?').bind(tokens, uuid, app_id).run();
 
-  c.env.ANALYTICS.writeDataPoint({
+  c.env.ANALYTICS?.writeDataPoint({
     blobs: [app_id, uuid, 'quota_consume', 'Unknown', 'Unknown', 'Unknown'],
     doubles: [tokens],
     indexes: [app_id]
@@ -2136,7 +2140,7 @@ app.post('/api/track', async (c) => {
   const { deviceType, browser } = detectClientEnvironment(userAgent);
 
   // Write to Analytics Engine
-  c.env.ANALYTICS.writeDataPoint({
+  c.env.ANALYTICS?.writeDataPoint({
     blobs: [app_id, uuid, event_type, country as string, deviceType, browser],
     doubles: [duration_seconds || 0],
     indexes: [app_id]
@@ -2544,6 +2548,24 @@ app.on(['PUT', 'DELETE', 'POST', 'PATCH'], ['/admin/apps/:app_id', '/admin/apps/
   return next();
 });
 app.use('/api/admin/*', adminAuthGuard);
+// Registered after the administrator guard so '/admin/*' security routes are always protected.
+registerAccountSecurity(app, {
+  userSession: (c) => authenticateCookieSession(c),
+  notify: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
+  clearCookies: clearSessionCookies,
+});
+registerMultiAccount(app, {
+  tokenPayload: (c, user) => buildTokenPayload(c, user),
+  avatarUrl: (c, user) => buildAvatarUrl(c, user.uuid, user.avatar_key, user.avatar_data),
+  revoke: (c, id) => revokeSession(c, id),
+  appOrigins: async (c) => {
+    const { results } = await c.env.DB.prepare(`SELECT callback_url AS url FROM apps WHERE status = 'active'
+      UNION SELECT cb.redirect_uri FROM auth_v2_callbacks cb JOIN apps a ON a.app_id = cb.app_id AND a.status = 'active'`).all();
+    const origins = new Set<string>();
+    for (const row of results || []) { try { const u = new URL(String(row.url)); if (u.protocol === 'https:') origins.add(u.origin); } catch { /* ignore malformed */ } }
+    return [...origins];
+  },
+});
 registerStorageAppAdmin(app,authenticateCookieSession);
 registerAppVersions(app);
 
@@ -3618,6 +3640,7 @@ app.put('/admin/permissions/quota', async (c) => {
 
 // Analytics Stats (GraphQL Proxy)
 app.post('/admin/stats/graphql', async (c) => {
+  if (!c.env.CF_ACCOUNT_ID || !c.env.CF_API_TOKEN) return c.json({ error: 'analytics_not_configured' }, 503);
   const { query, variables } = await c.req.json();
   const url = `https://api.cloudflare.com/client/v4/graphql`;
 
@@ -3631,8 +3654,8 @@ app.post('/admin/stats/graphql', async (c) => {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    return c.json({ error: 'GraphQL API Error', details: text }, response.status as any);
+    console.error('analytics graphql query failed', response.status);
+    return c.json({ error: 'analytics_unavailable' }, 502);
   }
 
   const data = await response.json();
@@ -3643,6 +3666,7 @@ app.post('/admin/stats/graphql', async (c) => {
 // The Cloudflare GraphQL API does NOT expose blob1/blob2/double1 for custom datasets.
 // The SQL API is the correct way to query custom Analytics Engine data.
 app.get('/admin/stats/quota', async (c) => {
+  if (!c.env.CF_ACCOUNT_ID || !c.env.CF_API_TOKEN) return c.json({ error: 'analytics_not_configured' }, 503);
   const appId = c.req.query('app_id');
   if (!appId) return c.json({ error: 'Missing app_id' }, 400);
 
@@ -3716,8 +3740,8 @@ app.get('/admin/stats/usage', async (c) => {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    return c.json({ error: 'Analytics SQL Error', details: text }, response.status as any);
+    console.error('analytics usage query failed', response.status);
+    return c.json({ error: 'analytics_unavailable' }, 502);
   }
 
   const data: any = await response.json();
@@ -3833,5 +3857,8 @@ export default {
     await retryPendingEmailJobs(env);
     await cleanupOAuthFlow(env);
     if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
+  },
+  async queue(batch: any, env: Bindings) {
+    await consumeEmailQueue(batch, env);
   },
 };
