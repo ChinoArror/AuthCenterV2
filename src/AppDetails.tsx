@@ -267,7 +267,7 @@ export default function AppDetails() {
                                                 contentStyle={{ backgroundColor: 'var(--surface-raised)', borderColor: 'var(--border)', borderRadius: '10px', color: 'var(--text)' }}
                                                 itemStyle={{ color: '#fff' }}
                                             />
-                                            <Legend wrapperStyle={{ paddingTop: '20px' }} />
+                                            <Legend wrapperStyle={{ paddingTop: '20px' }} formatter={(value) => <span style={{ color: 'var(--text-secondary)' }}>{value}</span>} />
 
                                             {selectedUser === 'all' ? (
                                                 chartData.userIds.map((uid, idx) => {

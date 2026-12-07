@@ -55,7 +55,7 @@ export default function AdminStatistics({ authFetch, apps }: { authFetch: AuthFe
             {(registrations.series || []).some((row: any) => channels.some(c => row[c.key])) ? <figure style={{ margin: 0 }}>
               <div style={{ height: 260 }}><ResponsiveContainer width="100%" height="100%"><BarChart data={registrations.series} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="period" tick={{ fill: 'var(--text-3)', fontSize: 11 }} minTickGap={16} /><YAxis allowDecimals={false} tick={{ fill: 'var(--text-3)', fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: 'var(--surface-raised)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text)' }} /><Legend />
+                <Tooltip contentStyle={{ background: 'var(--surface-raised)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text)' }} /><Legend formatter={(value) => <span style={{ color: 'var(--text-secondary)' }}>{value}</span>} />
                 {channels.map(c => <Bar key={c.key} dataKey={c.key} name={c.label} stackId="a" fill={c.color} />)}</BarChart></ResponsiveContainer></div>
               <figcaption className="subtle-text">{registrations.from} to {registrations.to}: {registrations.total} accounts ({channels.map(c => `${c.label} ${registrations.by_channel?.[c.key] ?? 0}`).join(', ')}). {registrations.pending} waiting for email verification. History available from {registrations.coverage_start ? formatDate(registrations.coverage_start, false) : 'the first recorded registration'}.</figcaption>
             </figure> : <EmptyState title="No new accounts in this period" description="Bars appear when people create accounts." />}

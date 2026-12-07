@@ -92,7 +92,7 @@ export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'
             <YAxis stroke="var(--text-secondary)" tickFormatter={value=>format(ai?'total_tokens':'used',value)}/>
             <Tooltip labelFormatter={value=>new Date(Number(value)*1000).toLocaleString('en')} formatter={value=>format(ai?'total_tokens':'used',Number(value))}
               contentStyle={{background:'var(--surface)',color:'var(--text-primary)',border:'1px solid var(--border)'}}/>
-            <Legend/>
+            <Legend formatter={(value) => <span style={{ color: 'var(--text-secondary)' }}>{value}</span>} />
             {series.map(([field,label,color])=><Line key={field} dataKey={field} name={label} stroke={color} strokeWidth={2} isAnimationActive={false}/>)}
           </LineChart>
         </ResponsiveContainer>

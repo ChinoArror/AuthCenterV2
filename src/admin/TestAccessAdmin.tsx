@@ -180,7 +180,7 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
     </PageHeader>
     <div className="toolbar">
       <label className="search"><span className="sr-only">Search test identities</span><Search size={16} aria-hidden="true" /><input className="input" type="search" placeholder="Search name or App" value={query} onChange={e => setQuery(e.target.value)} /></label>
-      <div className="segmented" role="group" aria-label="Filter test identities">
+      <div className="segmented" role="group" aria-label="Filter test identities" style={{ maxWidth: '100%', overflowX: 'auto' }}>
         {([['all', 'All'], ['active', 'Active'], ['disabled', 'Disabled'], ['expiring', 'Expires within a day']] as const).map(([value, label]) =>
           <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label} ({counts[value]})</button>)}
       </div>
