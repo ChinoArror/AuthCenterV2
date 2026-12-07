@@ -6,6 +6,8 @@ import { generateJWT, verifyJWT } from '../src/auth';
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+// Columns added after schema.sql was frozen; production applies these migrations (same subset as the V2.4 suites).
+sqlite.exec(readFileSync(new URL('../migrations/0009_app_version.sql', import.meta.url), 'utf8'));
 const db = {
   prepare(sql: string) {
     let args: any[] = [];
@@ -84,7 +86,11 @@ try {
   assert.ok(avatarObjects.has(created.avatar_key));
   assert.match((await verifyJWT(result.token, env.JWT_SECRET)).avatar_url, /\/api\/avatar\//);
   assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM registration_events').get() as any).count, 1);
-  const adminToken = await generateJWT({ sub: 'admin', uuid: 'admin', role: 'admin' }, env.JWT_SECRET, 1);
+  // Administrator tokens are only accepted for a live administrator session (durableSessionActive).
+  const adminSession = 'fixture-admin-session';
+  sqlite.prepare("INSERT INTO admin_auth_sessions (id, refresh_token_hash, created_at, expires_at) VALUES (?, 'fixture-hash', ?, ?)")
+    .run(adminSession, new Date().toISOString(), new Date(Date.now() + 3600e3).toISOString());
+  const adminToken = await generateJWT({ sub: 'admin', uuid: 'admin', role: 'admin', session_id: adminSession, session_kind: 'durable' }, env.JWT_SECRET, 1);
   const statsResponse = await worker.fetch(new Request('https://accounts.aryuki.com/admin/stats/external-registrations?granularity=day', { headers: { Authorization: `Bearer ${adminToken}` } }), env);
   assert.equal(statsResponse.status, 200);
   const stats: any = await statsResponse.json();
@@ -142,7 +148,10 @@ try {
     VALUES ('u2', 'u2', 'bob', 'Bob', 'bob@gmail.com', 1, 'user', 'active', 'email', 'unused', 'unused', 7)`).run();
   sqlite.prepare(`INSERT INTO user_sessions (session_id, uuid, username, expires_at) VALUES (?, ?, ?, ?)`)
     .run('bob-session', 'u2', 'bob', new Date(Date.now() + 86400000).toISOString());
-  const bobJwt = await generateJWT({ sub: 'u2', uuid: 'u2', role: 'user', session_id: 'bob-session' }, env.JWT_SECRET, 1);
+  // A user token proves a session only when it is a durable token backed by a live auth_sessions row.
+  sqlite.prepare("INSERT INTO auth_sessions (id, user_id, refresh_token_hash, created_at, expires_at) VALUES ('bob-session', 'u2', 'placeholder', ?, ?)")
+    .run(new Date().toISOString(), new Date(Date.now() + 86400000).toISOString());
+  const bobJwt = await generateJWT({ sub: 'u2', uuid: 'u2', role: 'user', session_id: 'bob-session', session_kind: 'durable' }, env.JWT_SECRET, 1);
   providerId = 45;
   providerEmail = 'bob@gmail.com';
   const bobStart = await beginAgain();

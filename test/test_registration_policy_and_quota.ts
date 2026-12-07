@@ -14,6 +14,8 @@ assert.equal(passwordProblem('Passphrase123'), '');
 
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+// Columns added after schema.sql was frozen; production applies these migrations (same subset as the V2.4 suites).
+sqlite.exec(readFileSync(new URL('../migrations/0009_app_version.sql', import.meta.url), 'utf8'));
 const db = {
   prepare(sql: string) {
     let args: any[] = [];
@@ -89,11 +91,25 @@ const consumeZero = await worker.fetch(new Request('https://accounts.aryuki.com/
   body: JSON.stringify({ uuid: 'u1', app_id: 'test-app', tokens: 1 }),
 }), env);
 assert.equal(consumeZero.status, 429);
-const adminToken = await generateJWT({ sub: 'admin', uuid: 'admin', role: 'admin' }, env.JWT_SECRET, 1);
-const saveDefault = await worker.fetch(new Request('https://accounts.aryuki.com/admin/auth/default-registration-config', {
-  method: 'PUT', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ external_registration_enabled: true, permissions: [{ app_id: 'test-app', rpm_limit: null, rpd_limit: 0, daily_token_limit: null }] }),
+// Administrator tokens are only accepted for a live administrator session (durableSessionActive).
+sqlite.prepare("INSERT INTO admin_auth_sessions (id, refresh_token_hash, created_at, expires_at) VALUES ('fixture-admin-session', 'fixture-hash', ?, ?)")
+  .run(new Date().toISOString(), new Date(Date.now() + 3600e3).toISOString());
+const adminToken = await generateJWT({ sub: 'admin', uuid: 'admin', role: 'admin', session_id: 'fixture-admin-session', session_kind: 'durable' }, env.JWT_SECRET, 1);
+// Default App permissions for new accounts were retired in favour of Billing Registration Gifts (commit 2921fba):
+// a request that still carries permissions is refused, the rest of the registration configuration still saves.
+const saveDefaultConfig = (body: Record<string, unknown>) => worker.fetch(new Request('https://accounts.aryuki.com/admin/auth/default-registration-config', {
+  method: 'PUT', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 }), env);
+const retired = await saveDefaultConfig({ external_registration_enabled: true, permissions: [{ app_id: 'test-app', rpm_limit: null, rpd_limit: 0, daily_token_limit: null }] });
+assert.equal(retired.status, 410);
+assert.equal((await retired.json() as any).code, 'default_registration_retired');
+const saveDefault = await saveDefaultConfig({ external_registration_enabled: false, oauth_turnstile_threshold_per_ip_hour: 5 });
 assert.equal(saveDefault.status, 200);
-assert.deepEqual((await saveDefault.json() as any).config.permissions[0], { app_id: 'test-app', rpm_limit: null, rpd_limit: 0, daily_token_limit: null });
+const saved: any = await saveDefault.json();
+assert.equal(saved.external_registration_enabled, false);
+assert.equal(saved.oauth_turnstile_threshold_per_ip_hour, 5);
+assert.deepEqual(saved.config.permissions, []);
+const unauthenticated = await worker.fetch(new Request('https://accounts.aryuki.com/admin/auth/default-registration-config', {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' }), env);
+assert.ok([401, 403].includes(unauthenticated.status), 'administrator session required');
 console.log('Registration preflight, password policy, account status, and quota tests passed');

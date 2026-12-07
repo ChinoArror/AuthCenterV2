@@ -144,7 +144,10 @@ app.use('/.well-known/jwks.json', cors({origin:'*',allowMethods:['GET','HEAD']})
 app.use('*', async (c, next) => {
   if (!['GET','HEAD','OPTIONS'].includes(c.req.method)) {
     const origin = c.req.header('Origin');
-    if (c.req.header('Sec-Fetch-Site') === 'cross-site' || (origin && origin !== getRequestOrigin(c))) {
+    // An origin is same-site when it matches this ingress, or the alternate public host proven by a valid signed
+    // proxy request (the same verification OAuth and passkeys rely on in verifiedAccountsOrigin).
+    const sameOrigin = !origin || origin === getRequestOrigin(c) || origin === await verifiedAccountsOrigin(c);
+    if (c.req.header('Sec-Fetch-Site') === 'cross-site' || !sameOrigin) {
       return c.json({ code:'invalid_origin' },403,{'Cache-Control':'no-store'});
     }
   }

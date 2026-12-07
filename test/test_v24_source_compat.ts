@@ -303,3 +303,19 @@ test('queued email secrets stay sealed, unknown sends cannot be retried, and com
     db.close();
   }
 });
+
+test('conditional human check: required for automated clients when Turnstile is configured, never an unpassable gate when it is not', async () => {
+  const {db, env, post} = fixture();
+  try {
+    db.prepare("INSERT INTO users (id,uuid,username,name,email,email_verified,status,password_hash) VALUES ('hc','hc','fixture-hc','fixture-hc','hc@example.invalid',1,'active','fixture-unused')").run();
+    // No User-Agent counts as an automated client. Without Turnstile configured the request reaches the credential check.
+    assert.equal((await post('/api/auth/login/email', {identifier:'fixture-hc',password:'fixture-wrong-password'})).status, 401);
+    (env as any).TURNSTILE_SECRET_KEY = 'fixture-turnstile-secret';
+    (env as any).TURNSTILE_SITE_KEY = 'fixture-turnstile-site';
+    const challenged = await post('/api/auth/login/email', {identifier:'fixture-hc',password:'fixture-wrong-password'});
+    assert.equal(challenged.status, 400);
+    const body: any = await challenged.json();
+    assert.equal(body.code, 'human_verification_required');
+    assert.equal(body.site_key, 'fixture-turnstile-site');
+  } finally { db.close(); }
+});

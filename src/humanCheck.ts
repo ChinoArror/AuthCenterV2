@@ -56,6 +56,10 @@ type Options = { token?: unknown; userId?: string | null; accountFailures?: numb
  * `countRequest` (default true) counts this request against the network allowance; login counts failures instead.
  */
 export async function humanCheck(c: any, scope: string, options: Options = {}): Promise<Response | null> {
+  // Without a Turnstile secret no client can obtain or present a valid token (verifyToken treats the deployment as
+  // unconfigured), so requiring one would block sign-in and registration outright instead of checking for a person.
+  // Deployments that rely on this protection configure TURNSTILE_SECRET_KEY and TURNSTILE_SITE_KEY.
+  if (!c.env.TURNSTILE_SECRET_KEY) return null;
   const db = c.env.DB;
   const ctx = await requestContext(c);
   const free = FREE[scope] ?? 3;
