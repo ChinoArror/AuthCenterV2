@@ -1,4 +1,4 @@
-# SDKパッケージおよびSubApp統合
+# SDK パッケージとサブアプリ連携
 
 ## アプリバージョンと変換
 
@@ -6,7 +6,7 @@
 
 既存アプリは管理者が変換するまでLegacyとして残ります。SubApp SDK、カバース、サーバー側のリフレッシュ、請求統合を適応し、**V2への変換**を開始してください。アドバイスのアプリ統合チェックおよび変換プレビューをレビューしてください。請求確認が待機している間は、Legacyアクセスとカウンターが依然として权威を有します。依存関係を修正し、元のコマンドを再実行してください。確認後、アプリはV2に変更されます。設定更新およびV2-compatibleコードのロールバックは依然として利用可能です。
 
-アプリID、ユーザーUUID、歴史的権限、検証済み永続権利は変換後も保持されます。歴史的権限のみでは有料権利は成立しません。請求はV2商業アクセスを許可し、使用量をメーター化します。各アプリのカットオーバー時に、通常ログイン、祖父アクセス、セッションの削除、バックグラウンドの再新を確認してください。
+アプリID、ユーザーUUID、以前の権限、検証済み永続権利は変換後も保持されます。以前の権限のみでは有料権利は成立しません。請求はV2商業アクセスを許可し、使用量をメーター化します。各アプリのカットオーバー時に、通常ログイン、祖父アクセス、セッションの削除、バックグラウンドの再新を確認してください。
 
 7つのパッケージはプライベート`aryuki-dev` GitHub Packagesリジストリ、`https://npm.pkg.github.com`を使用します。Auth、Billing、Storageを`0.1.0-alpha.2`に固定し、他の4つのパッケージを`0.1.0-alpha.1`に固定してください。
 
@@ -54,7 +54,7 @@ Cloudflare Workers ビルドの場合、ビルドシークレット `GITHUB_PACK
 ## サブアプリを接続
 
 1. アプリID、正確なHTTPSカバーブック、およびオーディエンスを登録し、サブアプリワーカーに独立したサービス資格情報をプロビジョニングしてください。
-2. PKCE S256 を使用して `AuthClient.authorizeUrl(origin,{redirectUri,state,challenge})` を使用し、`exchange({code,verifier,redirectUri},options)` を呼び出す前にステートを検証してください。BFF は返された `SessionGrant` をサーバー側で保存し、セキュアかつ HttpOnly のホスト限定クッキーを設定します。
+2. PKCE S256 を使用して `AuthClient.authorizeUrl(origin,{redirectUri,state,challenge})` を使用し、`exchange({code,verifier,redirectUri},options)` を呼び出す前にステートを検証してください。BFF は返された `SessionGrant` をサーバー側で保存し、セキュアかつ HttpOnly のホスト限定Cookieを設定します。
 3. 同一リクエストID を使用して `refresh(refreshToken,requestId,options)` で並列リトライを行い、`revoke({scope},options)` でログアウトします。`verifyUserToken(options,scope?)` および `getAppConfig(options)` を読み取り、スコープおよびオーディエンスの証拠を確認します。CLI テストアクセスは `exchangeTestAccess({name,secret,targetSubapp?},options)` を使用し、legacy クライアントは `verifyLegacy(token,options)` を呼び出します。
 4. Billing にサービス資格情報と一致するユーザーアクセストークンを渡します。`usage(options)` は `UsageSummary` を返します。`entitlements(options)` および `listModels(options,capability?)` は `{items}` を返します。Billing ブラウザオリジンでは、`BillingBrowserClient.checkout({price_code,quantity,operation_id},signal?)` は注文IDおよびホストURLを返します。`BillingBrowserClient.portal(signal?)` はホストURLを返します。利用可能性は環境によって異なります。`AiClient.generate({input,model_code?,operation_id},options)` は `{request_id,text}` を返します。`stream(input,options)` は型付きSSEイベントを生成します。
 5. ファイルに対しては、`storagePolicy(appId,options)`を呼び出し、その後`reserveAttachment`、`commitAttachment`、`renewAttachment`、または`releaseAttachment`を操作IDと共に呼び出します。SubApp Workerは`createStorageHandler({appId,db,adapter,billing,authenticate})`と自身のバケットを使用します。ブラウザは`TransferClient`を呼び出し、必要に応じて`StorageUploader`を追加し、`UploadController`および`@aryuki-dev/storage-vue/style.css`と共に使用できます。

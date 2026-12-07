@@ -1,6 +1,6 @@
-# OAuthの統合および外部登録
+# OAuth 連携と外部登録
 
-> 更新日: 2026-10-10。旧ガイドは更新中であり、新規サブアプリは[X Unified sign-in and silent renewal](unified-login-and-silent-renewal.md)から始めるべき。
+> 更新日: 2026-10-10。旧ガイドは更新中であり、新規サブアプリは[統合サインインとサイレント更新](unified-login-and-silent-renewal.md)から始めてください。
 
 Auth CenterはGitHub、Google、メール、パスキーより中央に処理を行う。サブアプリはOAuth認証コード、プロバイダートークン、メールパスワード、またはTurnstileトークンの処理をしなければならない。
 

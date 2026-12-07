@@ -8,6 +8,7 @@ import { durableSessionActive, findRefreshSession } from '../durableSession';
 import { readStorageApp } from './storageApp';
 import { appCommercialAccess as commercialAccess } from './appVersions';
 import { restrictionFor } from '../risk';
+import { signedInAccountCount } from '../multiAccount';
 
 // App access also stops while an administrator has paused the account's App access (risk console).
 async function appCommercialAccess(env: any, appId: string, userId: string) {
@@ -160,6 +161,11 @@ async function authorize(c: Context) {
   const session = await centralSession(c);
   if (prompt[0] === 'none' && !session) return error(c, 'login_required', 401);
   if (prompt[0] === 'select_account') return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resumePath }));
+  // The default account was signed out but others on this browser are still signed in: let the person choose one
+  // (the chooser resumes this request) instead of showing an empty sign-in page.
+  if (!session && prompt[0] !== 'login' && await signedInAccountCount(c) > 0) {
+    return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resumePath }));
+  }
   if (!session || prompt[0] === 'login') {
     await createLoginIntent(c, resumePath);
     return c.redirect(session ? '/login?add_account=1' : '/login');
@@ -366,7 +372,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
     const operation = c.req.param('operation');
-    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile','notify-email'].includes(operation)) return c.notFound();
+    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile','billing-directory','notify-email'].includes(operation)) return c.notFound();
     if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
@@ -399,6 +405,25 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
           FROM users WHERE uuid=? AND status='active'`).bind(grant.user_id).first();
         if (!profile) return error(c,'invalid_token',401);
         return c.json({sub:profile.uuid,username:profile.username,display_name:profile.name || profile.username,avatar:Boolean(profile.avatar)},200,headers);
+      }
+      if (operation==='billing-directory') {
+        // Billing administration user picker. Billing enforces its own administrator scope before calling; AuthCenter
+        // answers only the Billing system client for a signed-in grant, returns at most 20 people and never credentials.
+        if (client.app_id!=='billing') return error(c,'insufficient_scope',403);
+        const query=typeof body.query==='string' ? body.query.trim().slice(0,100) : '';
+        const ids=Array.isArray(body.ids) ? body.ids.filter((id:unknown):id is string=>typeof id==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)).slice(0,50) : [];
+        if (!ids.length && query.length<2) return c.json({items:[]},200,headers);
+        const columns=`uuid,username,name,email,status,(avatar_key IS NOT NULL OR avatar_data LIKE 'data:image/%') AS avatar,created_at`;
+        const like='%'+query.toLowerCase().replace(/[\\%_]/g,(m:string)=>'\\'+m)+'%';
+        const prefix=like.slice(1);
+        const {results}=ids.length
+          ? await c.env.DB.prepare(`SELECT ${columns} FROM users WHERE uuid IN (SELECT value FROM json_each(?)) LIMIT 50`).bind(JSON.stringify(ids)).all()
+          : await c.env.DB.prepare(`SELECT ${columns} FROM users WHERE uuid=?1 OR lower(email)=lower(?1)
+              OR lower(username) LIKE ?2 ESCAPE '\\' OR lower(name) LIKE ?2 ESCAPE '\\' OR lower(email) LIKE ?2 ESCAPE '\\'
+              ORDER BY (uuid=?1 OR lower(email)=lower(?1)) DESC, (lower(name) LIKE ?3 ESCAPE '\\') DESC, name LIMIT 20`)
+            .bind(query,like,prefix).all();
+        return c.json({items:results.map((row:any)=>({uuid:row.uuid,username:row.username,display_name:row.name || row.username,email:row.email,
+          status:row.status,avatar:Boolean(row.avatar),created_at:row.created_at}))},200,headers);
       }
       if (operation === 'introspect') {
         if (body.required_scope === undefined) {

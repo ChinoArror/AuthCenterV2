@@ -198,6 +198,11 @@ async function currentUserSession(c: any): Promise<{ s: string; u: string } | nu
 }
 
 // Called whenever an end-user central session is issued: keeps the previous account and adds the new one.
+/** How many accounts are still signed in on this browser (used when the default account was signed out). */
+export async function signedInAccountCount(c: any): Promise<number> {
+  return (await accounts(c)).live.length;
+}
+
 export async function rememberSignedInAccount(c: any, sessionId: string, userId: string) {
   if (userId === 'admin') return;
   const bs = await browserSession(c, true);

@@ -27,7 +27,7 @@ function LevelChip({ level }: { level: Level }) {
   return <span className="risk-level" data-level={level}>{level !== 'low' && <AlertTriangle size={12} aria-hidden="true" />}{levelLabels[level]}</span>;
 }
 function ScoreBar({ score }: { score: number }) {
-  const color = score >= 70 ? 'var(--danger)' : score >= 40 ? '#ea580c' : 'var(--text-tertiary)';
+  const color = score >= 70 ? 'var(--danger)' : score >= 40 ? 'var(--warning)' : 'var(--text-tertiary)';
   return <span className="inline-flex items-center gap-2"><span className="risk-score" style={{ color }}>{score}</span>
     <span className="risk-bar" aria-hidden="true"><span style={{ inlineSize: `${Math.max(3, score)}%`, background: color }} /></span></span>;
 }
@@ -80,7 +80,7 @@ export function AdminRiskCenter() {
           <button key={label} type="button" className="settings-card p-4 text-start" aria-pressed={filter === key} onClick={() => setFilter(key as any)}
             style={filter === key && key !== 'all' ? { outline: '2px solid var(--primary)', outlineOffset: -2 } : undefined}>
             <span className="text-xs font-semibold uppercase text-[var(--text-tertiary)]">{label}</span>
-            <span className="mt-1 block text-3xl font-bold" style={{ color: n && tone === 'danger' ? 'var(--danger)' : n && tone === 'warning' ? '#ea580c' : undefined }}>{n}</span>
+            <span className="mt-1 block text-3xl font-bold" style={{ color: n && tone === 'danger' ? 'var(--danger)' : n && tone === 'warning' ? 'var(--warning)' : undefined }}>{n}</span>
           </button>
         ))}
       </div>

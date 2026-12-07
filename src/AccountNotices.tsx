@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React, {useEffect,useId,useState} from 'react';
 import { Bell, Check, ShieldAlert } from 'lucide-react';
 import { ThemeToggle, useThemeMode } from './theme';
@@ -6,7 +7,7 @@ type Notice={id:string;title:string;body:string;created_at:string;category:strin
 type Feed={unread_count:number;items:Notice[]};
 const endpoint='/api/account/notifications';
 
-export function AccountNotices({page=false}:{page?:boolean}) {
+export function AccountNotices({page=false,embedded=false}:{page?:boolean;embedded?:boolean}) {
   const id=useId();
   const [feed,setFeed]=useState<Feed|null>(null);
   const [error,setError]=useState('');
@@ -39,7 +40,7 @@ export function AccountNotices({page=false}:{page?:boolean}) {
   const unread=feed?.unread_count ?? 0;
   const content=<>
     <header className="notice-head">
-      {page?<h1>Notifications</h1>:<h2>Notifications</h2>}
+      {page?(embedded?<h2 className="sr-only">Notification list</h2>:<h1>Notifications</h1>):<h2>Notifications</h2>}
       {unread>0 && <span className="chip-soft" data-tone="primary">{unread} unread</span>}
     </header>
     {error && <p className="notice-empty" role="status">{error}</p>}
@@ -59,7 +60,7 @@ export function AccountNotices({page=false}:{page?:boolean}) {
     <footer className="notice-foot">
       {unread>0 && <button type="button" className="ui-button-ghost inline-flex items-center gap-1" disabled={busy} onClick={()=>void mark()}><Check size={15} aria-hidden="true"/> Mark all as read</button>}
       <span className="notice-foot-links">
-        <a className="text-link" href="https://billing.aryuki.com/user?view=settings">Settings</a>
+        <a className="text-link" href={billingUrl('/user?view=settings')}>Settings</a>
         {!page && <a className="text-link" href="/account/notifications">View all</a>}
       </span>
     </footer>

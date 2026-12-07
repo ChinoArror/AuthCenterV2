@@ -175,7 +175,8 @@ async function importAvatar(c: Ctx, uuid: string, source: string | null, provide
     const url = new URL(source);
     const hosts = provider === 'github' ? ['avatars.githubusercontent.com'] : ['googleusercontent.com', 'lh3.googleusercontent.com', 'lh4.googleusercontent.com', 'lh5.googleusercontent.com', 'lh6.googleusercontent.com'];
     if (url.protocol !== 'https:' || !hosts.includes(url.hostname)) return null;
-    const response = await fetch(source, { redirect: 'error' });
+    // 'manual': workerd rejects redirect 'error' without a compatibility flag; a redirect is non-OK and ignored below.
+    const response = await fetch(source, { redirect: 'manual' });
     const contentType = (response.headers.get('content-type') || '').split(';')[0].toLowerCase();
     if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) return null;
     if (Number(response.headers.get('content-length') || 0) > 2_000_000) return null;

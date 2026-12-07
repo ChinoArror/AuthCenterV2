@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { askConfirm } from './ui';
 import { motion } from 'motion/react';
@@ -198,7 +199,7 @@ export default function AdminPasskeyManage() {
         links: [
           { label: 'Admin workspace', href: '/dash' },
           { label: 'Account security', href: '/admin/security' },
-          { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' },
+          { label: 'Billing administration', href: billingUrl('/dash') },
         ],
       }} />
       <div className="mx-auto max-w-5xl p-4 md:p-8">

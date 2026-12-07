@@ -1,3 +1,4 @@
+import { billingUrl } from './billingLink';
 import React from 'react';
 import { Activity, LogOut, Shield } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -139,7 +140,7 @@ export function UserPortalScaffold({
         email: (session as any)?.email,
         links: [
           { label: 'Your account', href: '/user' },
-          { label: 'Billing', href: 'https://billing.aryuki.com/user' },
+          { label: 'Billing', href: billingUrl('/user') },
           { label: 'Security', href: '/user?to=security' },
           { label: 'User guide', href: '/user/docs' },
         ],

@@ -1,8 +1,9 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { adminRequest } from './adminSessionClient';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Fingerprint, Github, KeyRound, LogOut, Mail, Moon, RefreshCw, Shield, ShieldCheck, Smartphone, Sun, UserCog, ArrowRight, LoaderCircle } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { ThemeToggle, useThemeMode } from './theme';
 import { AppTopBar } from './AppTopBar';
@@ -55,9 +56,9 @@ function AuthFrame({ title, children, login = false }: { title: string; children
   return (
     <div data-theme={theme} className="dashboard-theme fixed inset-0 flex flex-col overflow-y-auto">
       <div className="ui-auth-shell ui-auth-shell-with-footer items-start pb-8 pt-20 md:items-center md:py-8" style={{ flex: '1 0 auto' }}>
-        <div className="absolute right-4 top-4 z-10 sm:right-6 sm:top-6">
+        <header className="absolute right-4 top-4 z-10 sm:right-6 sm:top-6">
           <ThemeToggle theme={theme} onChange={setTheme} />
-        </div>
+        </header>
         <motion.main
           initial={{ opacity: 0, scale: 0.98, y: 18 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -90,9 +91,9 @@ function WideFrame({ title, admin = false, user, children }: { title: string; ad
     window.location.href = '/login';
   };
   const links = admin
-    ? [{ label: 'Admin workspace', href: '/dash' }, { label: 'Passkeys', href: '/admin/passkey' }, { label: 'Billing administration', href: 'https://billing.aryuki.com/dash' }]
+    ? [{ label: 'Admin workspace', href: '/dash' }, { label: 'Passkeys', href: '/admin/passkey' }, { label: 'Billing administration', href: billingUrl('/dash') }]
     : [{ label: 'Your account', href: '/user' },
-      { label: 'Billing', href: 'https://billing.aryuki.com/user' }, { label: 'User guide', href: '/user/docs' }];
+      { label: 'Billing', href: billingUrl('/user') }, { label: 'User guide', href: '/user/docs' }];
   return (
     <div data-theme={theme} className="dashboard-theme min-h-dvh bg-[var(--bg)]">
       <AppTopBar account={{
@@ -126,7 +127,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Notice({ children, tone = 'normal' }: { children: React.ReactNode; tone?: 'normal' | 'danger' | 'success' }) {
   const color = tone === 'danger' ? 'text-[var(--danger)]' : tone === 'success' ? 'text-[var(--success)]' : 'text-[var(--text-secondary)]';
-  return <div className={`rounded-[12px] border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3 text-sm ${color}`}>{children}</div>;
+  return <div role={tone === 'danger' ? 'alert' : 'status'} className={`rounded-[12px] border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3 text-sm ${color}`}>{children}</div>;
 }
 
 function useRegistrationRules() {
@@ -437,21 +438,16 @@ export function EmailLoginPage() {
 
       {tab === 'password' ? (
         <form onSubmit={login} className="space-y-4">
-          <Field label="Email or name"><input required value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" /></Field>
-          <AnimatePresence initial={false}>
-            {identifier.trim() ? (
-              <motion.div key="password-fields" className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}>
-                <div className="space-y-4 pt-1">
-                  <Field label="Password"><input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></Field>
-                  <button className="ui-button-primary w-full" disabled={loading}>{loading ? 'Signing in...' : 'Sign in'}</button>
-                  <button className="ac-login-switch" type="button" onClick={() => { setEmail(identifier.includes('@') ? identifier : ''); setTab('code'); }}>Use email code login</button>
-                  <button className="ui-button-secondary flex w-full items-center justify-center gap-2" type="button" onClick={passkeyLogin} disabled={loading}>
-                    <Fingerprint className="h-4 w-4" /> Passkey
-                  </button>
-                </div>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+          {/* Both fields stay in the page so password managers can fill them together and nothing shifts while typing. */}
+          <Field label="Email or username"><input required value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} /></Field>
+          <Field label="Password"><input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></Field>
+          <button className="ui-button-primary w-full" type="submit" disabled={loading} aria-busy={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
+          <div className="ac-login-alt">
+            <button className="ui-button-secondary flex w-full items-center justify-center gap-2" type="button" onClick={passkeyLogin} disabled={loading}>
+              <Fingerprint className="h-4 w-4" aria-hidden="true" /> Sign in with a passkey
+            </button>
+            <button className="ac-login-switch" type="button" onClick={() => { setEmail(identifier.includes('@') ? identifier : ''); setTab('code'); }}>Email me a sign-in code instead</button>
+          </div>
         </form>
       ) : (
         <form onSubmit={verifyOtp} className="space-y-4">
@@ -472,7 +468,7 @@ export function EmailLoginPage() {
               <button className="ui-button-primary w-full" disabled={loading || code.length !== 6}>{loading ? 'Signing in...' : 'Sign in'}</button>
             </>
           )}
-          <button className="ac-login-switch" type="button" onClick={() => setTab('password')}>Use password login</button>
+          <button className="ac-login-switch" type="button" onClick={() => setTab('password')}>Use my password instead</button>
         </form>
       )}
 

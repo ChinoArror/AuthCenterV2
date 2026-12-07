@@ -1,9 +1,12 @@
 @import "tailwindcss";
+@import "./styles/aryuki-tokens.css";
 @import "./uikit.css";
+@import "./styles/aryuki-ui.css";
+@import "./admin/admin.css";
 
 .ac-notice-count {
   position:absolute; inset-block-start:-.25rem; inset-inline-end:-.25rem; min-width:1.2rem;
-  padding-inline:.25rem; border-radius:1rem; background:var(--danger); color:#181012;
+  padding-inline:.25rem; border-radius:1rem; background:var(--danger-solid); color:var(--on-solid);
   font-size:.7rem; line-height:1.2rem; font-weight:700; text-align:center;
 }
 .ac-notice-popup {
@@ -30,52 +33,38 @@
   .ac-drawer.is-open { transform:none; visibility:visible; transition:transform .2s ease; }
 }
 
-:root {
-  --bg: #f5f5f5;
-  --surface: #ffffff;
-  --surface-alt: #f8f8f8;
-  --text-primary: #111111;
-  --text-secondary: #666666;
-  --text-tertiary: #8a8a8a;
-  --border: #e6e6e6;
-  --divider: #efefef;
-  --primary: #1677ff;
-  --primary-hover: #0f67e6;
-  --primary-active: #0b57c4;
-  --success: #18a058;
-  --warning: #f5a623;
-  --danger: #e5484d;
-  --input-bg: #ffffff;
-  --overlay: rgba(17, 17, 17, 0.35);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.04);
-  --shadow-overlay: 0 12px 40px rgba(0, 0, 0, 0.14);
-  --radius-sm: 10px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --focus-ring: color-mix(in srgb, var(--primary) 18%, transparent);
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+/* Legacy Tailwind palette utilities (text-blue-700, bg-red-500/10 …) resolve to the semantic tokens, so older panels
+   follow the Indigo/Slate brand and both themes without per-component colour values. */
+:root, [data-theme] {
+  --color-blue-50: var(--accent-soft); --color-blue-100: var(--accent-soft); --color-blue-200: var(--accent-border); --color-blue-300: var(--accent); --color-blue-400: var(--accent); --color-blue-500: var(--accent); --color-blue-600: var(--accent-solid); --color-blue-700: var(--accent-text); --color-blue-800: var(--accent-text); --color-blue-900: var(--accent-text);
+  --color-indigo-50: var(--accent-soft); --color-indigo-100: var(--accent-soft); --color-indigo-200: var(--accent-border); --color-indigo-300: var(--accent); --color-indigo-400: var(--accent); --color-indigo-500: var(--accent); --color-indigo-600: var(--accent-solid); --color-indigo-700: var(--accent-text); --color-indigo-800: var(--accent-text); --color-indigo-900: var(--accent-text);
+  --color-sky-50: var(--info-soft); --color-sky-100: var(--info-soft); --color-sky-200: var(--info-border); --color-sky-300: var(--info); --color-sky-400: var(--info); --color-sky-500: var(--info); --color-sky-600: var(--info); --color-sky-700: var(--info); --color-sky-800: var(--info); --color-sky-900: var(--info);
+  --color-purple-50: var(--beta-soft); --color-purple-100: var(--beta-soft); --color-purple-200: var(--beta-border); --color-purple-300: var(--beta); --color-purple-400: var(--beta); --color-purple-500: var(--beta); --color-purple-600: var(--beta); --color-purple-700: var(--beta); --color-purple-800: var(--beta); --color-purple-900: var(--beta);
+  --color-violet-50: var(--beta-soft); --color-violet-100: var(--beta-soft); --color-violet-200: var(--beta-border); --color-violet-300: var(--beta); --color-violet-400: var(--beta); --color-violet-500: var(--beta); --color-violet-600: var(--beta); --color-violet-700: var(--beta); --color-violet-800: var(--beta); --color-violet-900: var(--beta);
+  --color-emerald-50: var(--success-soft); --color-emerald-100: var(--success-soft); --color-emerald-200: var(--success-border); --color-emerald-300: var(--success); --color-emerald-400: var(--success); --color-emerald-500: var(--success); --color-emerald-600: var(--success); --color-emerald-700: var(--success); --color-emerald-800: var(--success); --color-emerald-900: var(--success);
+  --color-green-50: var(--success-soft); --color-green-100: var(--success-soft); --color-green-200: var(--success-border); --color-green-300: var(--success); --color-green-400: var(--success); --color-green-500: var(--success); --color-green-600: var(--success); --color-green-700: var(--success); --color-green-800: var(--success); --color-green-900: var(--success);
+  --color-red-50: var(--danger-soft); --color-red-100: var(--danger-soft); --color-red-200: var(--danger-border); --color-red-300: var(--danger); --color-red-400: var(--danger); --color-red-500: var(--danger); --color-red-600: var(--danger-solid); --color-red-700: var(--danger); --color-red-800: var(--danger); --color-red-900: var(--danger);
+  --color-rose-50: var(--danger-soft); --color-rose-100: var(--danger-soft); --color-rose-200: var(--danger-border); --color-rose-300: var(--danger); --color-rose-400: var(--danger); --color-rose-500: var(--danger); --color-rose-600: var(--danger-solid); --color-rose-700: var(--danger); --color-rose-800: var(--danger); --color-rose-900: var(--danger);
+  --color-amber-50: var(--warning-soft); --color-amber-100: var(--warning-soft); --color-amber-200: var(--warning-border); --color-amber-300: var(--warning); --color-amber-400: var(--warning); --color-amber-500: var(--warning); --color-amber-600: var(--warning); --color-amber-700: var(--warning); --color-amber-800: var(--warning); --color-amber-900: var(--warning);
+  --color-yellow-50: var(--warning-soft); --color-yellow-100: var(--warning-soft); --color-yellow-200: var(--warning-border); --color-yellow-300: var(--warning); --color-yellow-400: var(--warning); --color-yellow-500: var(--warning); --color-yellow-600: var(--warning); --color-yellow-700: var(--warning); --color-yellow-800: var(--warning); --color-yellow-900: var(--warning);
+  --color-orange-50: var(--warning-soft); --color-orange-100: var(--warning-soft); --color-orange-200: var(--warning-border); --color-orange-300: var(--warning); --color-orange-400: var(--warning); --color-orange-500: var(--warning); --color-orange-600: var(--warning); --color-orange-700: var(--warning); --color-orange-800: var(--warning); --color-orange-900: var(--warning);
 }
+.text-blue-600, .text-indigo-600 { color: var(--accent-text); }
+.text-red-600, .text-rose-600 { color: var(--danger); }
 
-[data-theme='dark'] {
-  --bg: #0b0b0c;
-  --surface: #141416;
-  --surface-alt: #1a1b1e;
-  --text-primary: #f5f5f5;
-  --text-secondary: #b5b5b8;
-  --text-tertiary: #8c8d91;
-  --border: #2a2b2f;
-  --divider: #232428;
-  --primary: #2f81ff;
-  --primary-hover: #3d8bff;
-  --primary-active: #1f6de3;
-  --success: #2fbf71;
-  --warning: #ffb020;
-  --danger: #ff5d62;
-  --input-bg: #17181b;
-  --overlay: rgba(0, 0, 0, 0.55);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 28px rgba(0, 0, 0, 0.35);
-  --shadow-overlay: 0 12px 44px rgba(0, 0, 0, 0.55);
+/* Legacy AuthCenter variables mapped onto the shared Aryuki tokens (styles/aryuki-tokens.css). */
+:root, [data-theme] {
+  --text-primary: var(--text);
+  --text-secondary: var(--text-2);
+  --text-tertiary: var(--text-3);
+  --surface-alt: var(--surface-2);
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --primary-active: var(--accent-active);
+  --input-bg: var(--surface);
+  --overlay: var(--backdrop);
+  --shadow-card: var(--shadow-sm);
+  --shadow-overlay: var(--shadow-lg);
 }
 
 html,
@@ -118,18 +107,14 @@ body {
   gap: 12px;
 }
 
-.ac-app-details-footer {
-  --bg: #0b0f19;
-  --divider: rgba(255, 255, 255, 0.1);
-  --text-secondary: #c0cadb;
-  --text-tertiary: #9aa7bc;
-}
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
 }
 
 @layer components {
@@ -144,9 +129,7 @@ textarea {
     align-items: center;
     justify-content: center;
     padding: 24px 16px;
-    background:
-      radial-gradient(circle at top, color-mix(in srgb, var(--primary) 8%, transparent), transparent 38%),
-      linear-gradient(180deg, color-mix(in srgb, var(--surface-alt) 88%, var(--bg)) 0%, var(--bg) 100%);
+    background: var(--bg);
   }
 
   .dashboard-theme .ui-auth-shell.ui-auth-shell-with-footer {
@@ -254,12 +237,14 @@ textarea {
     color: var(--text-tertiary) !important;
   }
 
-  .dashboard-theme input:focus,
+  /* Same specificity as the base rule above, so its !important border and box-shadow do not hide focus. */
+  .dashboard-theme .ui-input:focus,
+  .dashboard-theme input:not([type='checkbox']):not([type='radio']):focus,
   .dashboard-theme textarea:focus,
   .dashboard-theme select:focus {
     outline: none;
     border-color: var(--primary) !important;
-    box-shadow: 0 0 0 3px var(--focus-ring) !important;
+    box-shadow: var(--focus-ring) !important;
   }
 
   .dashboard-theme .ui-button-primary {
@@ -267,20 +252,19 @@ textarea {
     border-radius: var(--radius-md);
     border: 1px solid transparent;
     padding: 10px 16px;
-    background: var(--primary);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-solid);
     font-size: 14px;
     font-weight: 600;
-    transition: background-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-    box-shadow: 0 10px 22px color-mix(in srgb, var(--primary) 24%, transparent);
+    transition: background-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .dashboard-theme .ui-button-primary:hover {
-    background: var(--primary-hover);
+    background: var(--accent-solid-hover);
   }
 
   .dashboard-theme .ui-button-primary:active {
-    background: var(--primary-active);
+    background: var(--accent-solid-hover);
   }
 
   .dashboard-theme .ui-button-danger {
@@ -288,8 +272,8 @@ textarea {
     border: 1px solid transparent;
     border-radius: var(--radius-md);
     padding: 10px 16px;
-    background: var(--danger);
-    color: #fff;
+    background: var(--danger-solid);
+    color: var(--on-solid);
     font-size: 14px;
     font-weight: 600;
     transition: filter 180ms ease, transform 120ms ease;
@@ -346,7 +330,7 @@ textarea {
   .dashboard-theme .ui-date-trigger:focus {
     outline: none;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--focus-ring);
+    box-shadow: var(--focus-ring);
   }
 
   .dashboard-theme .ui-theme-toggle {
@@ -471,16 +455,15 @@ textarea {
   .dashboard-theme .to-purple-600,
   .dashboard-theme .to-blue-600,
   .dashboard-theme .to-emerald-600 {
-    background-color: var(--primary) !important;
-    --tw-gradient-from: var(--primary) var(--tw-gradient-from-position) !important;
-    --tw-gradient-to: color-mix(in srgb, var(--primary) 70%, transparent) var(--tw-gradient-to-position) !important;
-    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+    background-color: var(--accent-solid) !important;
+    background-image: none !important;
+    color: var(--on-solid) !important;
   }
 
   .dashboard-theme .hover\:bg-purple-500:hover,
   .dashboard-theme .hover\:bg-blue-500:hover,
   .dashboard-theme .hover\:bg-emerald-500:hover {
-    background: var(--primary-hover) !important;
+    background: var(--accent-solid-hover) !important;
   }
 
   .dashboard-theme .hover\:bg-white\/5:hover,
@@ -527,7 +510,7 @@ textarea {
   .dashboard-theme a:focus-visible,
   .dashboard-theme button:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 3px var(--focus-ring);
+    box-shadow: var(--focus-ring);
   }
 }
 

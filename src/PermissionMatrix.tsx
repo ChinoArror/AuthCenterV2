@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { askConfirm, toast } from './ui';
 import { createPortal } from 'react-dom';
@@ -46,14 +47,16 @@ const STATUS_OPTIONS = [
   ['disabled', 'Disabled'],
 ];
 
-function statusClass(status: string) {
-  if (status === 'exceeded') return 'border-red-500/30 bg-red-500/15 text-red-300';
-  if (status === 'near_limit') return 'border-amber-500/30 bg-amber-500/15 text-amber-300';
-  if (status === 'override') return 'border-blue-500/30 bg-blue-500/15 text-blue-300';
-  if (status === 'on') return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300';
-  if (status === 'disabled') return 'border-zinc-500/30 bg-zinc-500/15 text-zinc-300';
-  return 'border-white/10 bg-white/5 text-white/45';
-}
+// Each relation state has one meaning, colour and icon, shared by the matrix, legend and mobile lists.
+const STATE: Record<string, { label: (cell?: PermissionCell) => string; icon: string }> = {
+  on: { label: () => 'Enabled', icon: '✓' },
+  override: { label: () => 'Custom limit', icon: '✓' },
+  near_limit: { label: (cell) => cell ? `${cell.label} used` : 'Near limit', icon: '!' },
+  exceeded: { label: () => 'Exceeded', icon: '×' },
+  off: { label: () => 'Closed', icon: '–' },
+  disabled: { label: () => 'Disabled', icon: '–' },
+};
+const stateOf = (status: string) => STATE[status] ?? STATE.off;
 
 function formatLimit(value: number | null | undefined) {
   if (value === null || value === undefined) return 'Unlimited';
@@ -66,9 +69,11 @@ function limitPercent(quota: { used: number | null; limit: number | null }) {
 }
 
 function CellBadge({ cell }: { cell: PermissionCell }) {
+  const state = stateOf(cell.status);
   return (
-    <span className={`inline-flex min-w-[58px] justify-center rounded-full border px-2.5 py-1 text-xs font-bold ${statusClass(cell.status)}`}>
-      {cell.label}
+    <span className="perm-tile" data-state={STATE[cell.status] ? cell.status : 'off'}>
+      <span className="perm-tile-icon" aria-hidden="true">{state.icon}</span>
+      <span>{state.label(cell)}</span>
     </span>
   );
 }
@@ -318,8 +323,8 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         ['Near limit', summary.nearLimit, AlertTriangle],
         ['Exceeded', summary.exceeded, XCircle],
       ].map(([label, value, Icon]: any) => (
-        <div key={label} className="ui-card-subtle p-4">
-          <Icon className="mb-3 h-5 w-5 text-[var(--primary)]" />
+        <div key={label} className="perm-stat" data-tone={label === 'Exceeded' && value ? 'danger' : label === 'Near limit' && value ? 'warning' : label === 'Enabled' ? 'success' : 'neutral'}>
+          <Icon className="perm-stat-icon h-5 w-5" aria-hidden="true" />
           <p className="text-2xl font-bold text-[var(--text-primary)]">{value}</p>
           <p className="text-xs text-[var(--text-secondary)]">{label}</p>
         </div>
@@ -335,7 +340,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
       </div>
       {detail.app.app_version === 'v2' ? (
         <p role="note" className="ui-card-subtle p-4 text-sm text-[var(--text-secondary)]">
-          This is a V2 App. Access and limits come from Billing entitlements and are shown here read-only. Manage them in <a className="text-[var(--primary)] underline" href="https://billing.aryuki.com/dash/users" target="_blank" rel="noreferrer">Billing</a>.
+          This is a V2 App. Access and limits come from Billing entitlements and are shown here read-only. Manage them in <a className="text-[var(--primary)] underline" href={billingUrl('/dash/users')} target="_blank" rel="noreferrer">Billing</a>.
         </p>
       ) : null}
       <fieldset disabled={detail.app.app_version === 'v2'} className="space-y-5">
@@ -397,11 +402,11 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
 
   return (
     <div className="space-y-6">
-      <header className="ui-card p-5 md:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <header className="stack">
+        <div className="legacy-head">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text-primary)] md:text-3xl">App permissions and quotas</h1>
-            <p className="mt-2 max-w-3xl text-sm text-[var(--text-secondary)]">Manage app access, app roles, default and per-user quotas, and current usage.</p>
+            <h1>Legacy App access</h1>
+            <p>Which people may use each Legacy App, their role and per-person request limits. V2 Apps decide access through Billing (purchases, plans and gifts), so their columns are read-only.</p>
           </div>
           <button type="button" onClick={load} className="ui-button-secondary inline-flex items-center justify-center gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -410,24 +415,24 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         <div className="mt-5 grid gap-3 lg:grid-cols-6">
           <label className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
-            <input className="pr-10" placeholder="Search user or email" value={filters.user_search} onChange={(event) => setFilters({ ...filters, user_search: event.target.value })} />
+            <input className="pr-10" aria-label="Search people by name or email" placeholder="Search user or email" value={filters.user_search} onChange={(event) => setFilters({ ...filters, user_search: event.target.value })} />
           </label>
           <label className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
-            <input className="pr-10" placeholder="Search app" value={filters.app_search} onChange={(event) => setFilters({ ...filters, app_search: event.target.value })} />
+            <input className="pr-10" aria-label="Search Apps" placeholder="Search app" value={filters.app_search} onChange={(event) => setFilters({ ...filters, app_search: event.target.value })} />
           </label>
-          <select value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value })}>
+          <select aria-label="Filter by role" value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value })}>
             <option value="all">All roles</option>
             {filtersMeta.roles.map((role: string) => <option key={role} value={role}>{role}</option>)}
           </select>
-          <select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>
+          <select aria-label="Filter by status" value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>
             {STATUS_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-          <select value={filters.plan} onChange={(event) => setFilters({ ...filters, plan: event.target.value })}>
+          <select aria-label="Filter by plan" value={filters.plan} onChange={(event) => setFilters({ ...filters, plan: event.target.value })}>
             <option value="all">All plans</option>
             {filtersMeta.plans.map((plan: string) => <option key={plan} value={plan}>{plan}</option>)}
           </select>
-          <select value={filters.app_group} onChange={(event) => setFilters({ ...filters, app_group: event.target.value })}>
+          <select aria-label="Filter by App group" value={filters.app_group} onChange={(event) => setFilters({ ...filters, app_group: event.target.value })}>
             <option value="all">All app groups</option>
             {filtersMeta.app_groups.map((group: string) => <option key={group} value={group}>{group}</option>)}
           </select>
@@ -496,7 +501,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
                         </td>
                         {row.cells.map((cell: PermissionCell) => (
                           <td key={`${cell.user_id}-${cell.app_id}`} className="border-b border-r border-[var(--border)] p-2 text-center">
-                            <button type="button" onClick={() => openDetail(cell.user_id, cell.app_id)} className={`rounded-[12px] border p-2 transition hover:border-[var(--primary)] ${detail?.user?.uuid === cell.user_id && detail?.app?.app_id === cell.app_id ? 'border-[var(--primary)]' : 'border-transparent'}`}>
+                            <button type="button" onClick={() => openDetail(cell.user_id, cell.app_id)} className="perm-cell" aria-pressed={detail?.user?.uuid === cell.user_id && detail?.app?.app_id === cell.app_id} aria-label={`Open access for this person in ${cell.app_id}: ${stateOf(cell.status).label(cell)}`}>
                               <CellBadge cell={cell} />
                             </button>
                           </td>
@@ -511,7 +516,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
           <span>Legend:</span>
-          {['ON', 'ON*', '90%', 'Over limit', 'OFF'].map((item) => <span key={item} className="rounded-full border border-[var(--border)] px-2 py-1">{item}</span>)}
+          {(['on', 'override', 'near_limit', 'exceeded', 'off'] as const).map((key) => <span key={key} className="perm-tile perm-tile--legend" data-state={key}><span className="perm-tile-icon" aria-hidden="true">{STATE[key].icon}</span>{STATE[key].label()}</span>)}
           <span>Selected: {selectedUserIds.length} users / {selectedAppIds.length} apps / {selectedCount} relations</span>
         </div>
       </div>

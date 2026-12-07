@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
@@ -8,7 +9,7 @@ type AppOption = {
   app_name: string;
 };
 
-const BILLING_GIFTS_URL = 'https://billing.aryuki.com/dash/registration-gifts';
+const BILLING_GIFTS_URL = billingUrl('/dash/registration-gifts');
 export type RegisterCodeRecord = {
   code: string;
   template_name: string | null;
@@ -614,7 +615,7 @@ export default function RegisterCodeManager({
         </div>
 
         <div className="flex items-center border-b border-[var(--border)] px-4 text-sm text-[var(--text-secondary)]">
-          <button type="button" onClick={toggleSelectAll} className="mr-4 flex h-12 w-6 items-center justify-center">
+          <button type="button" onClick={toggleSelectAll} aria-pressed={allSelected} aria-label={allSelected ? 'Clear selection' : 'Select all codes'} className="mr-4 flex h-12 w-6 items-center justify-center">
             {allSelected ? <CheckSquare className="h-5 w-5 text-[var(--primary)]" /> : <Square className="h-5 w-5" />}
           </button>
           <div className="flex h-12 flex-1 items-center">Register Code</div>

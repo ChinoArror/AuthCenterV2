@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { startRegistration } from '@simplewebauthn/browser';
@@ -22,7 +23,7 @@ import { VerifyPanel, goVerify, isReauthRequired, safeContinue, userRequester } 
 // The signed-in user area, Google Account style, addressed per account by a session-scoped index: /user/0, /user/1 ...
 // The index is a routing hint only (see accountRouting.ts); every request is authorised by the server.
 
-const BILLING_URL = 'https://billing.aryuki.com/user';
+const BILLING_URL = billingUrl('/user');
 
 /** Destinations that /user?to=... (legacy routes, sign-in redirects) may open. Anything else falls back to Home. */
 const SECTIONS = ['', 'personal-info', 'personal-info/email', 'security', 'security/devices', 'security/activity', 'security/two-step',
@@ -181,7 +182,7 @@ function AccountShell({ index }: { index: number }) {
                 <Route path="security/password" element={<Subpage title="Password" back={`${base}/security`}><PasswordCard hasPassword={me?.has_password !== false} onChanged={() => setMe((m) => m ? { ...m, has_password: true } : m)} /></Subpage>} />
                 <Route path="connections" element={<Connections session={session} setSession={setSession} index={index} base={base} />} />
                 <Route path="verify" element={<VerifyPage index={index} session={session} />} />
-                <Route path="notifications" element={<div className="ua-stack"><header className="ua-page-head"><h1>Notifications</h1><p>Messages about your account, billing and Apps.</p></header><AccountNotices page /></div>} />
+                <Route path="notifications" element={<div className="ua-stack"><header className="ua-page-head"><h1>Notifications</h1><p>Messages about your account, billing and Apps.</p></header><AccountNotices page embedded /></div>} />
                 <Route path="*" element={<Navigate to={base} replace />} />
               </Routes>
             </div>}
@@ -228,7 +229,7 @@ function AccountSearch({ base, compact = false }: { base: string; compact?: bool
   return (
     <div className={`ua-search ${compact ? 'ua-search--compact' : ''}`} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocus(false); }}>
       <Search size={compact ? 18 : 20} aria-hidden="true" />
-      <input type="search" value={query} placeholder="Search Aryuki Account" aria-label="Search Aryuki Account" aria-controls={id} aria-expanded={focus && !!q}
+      <input type="search" role="combobox" aria-autocomplete="list" value={query} placeholder="Search Aryuki Account" aria-label="Search Aryuki Account" aria-controls={id} aria-expanded={focus && !!q}
         onFocus={() => setFocus(true)} onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); go(results[0].to); } if (e.key === 'Escape') setQuery(''); }} />
       {focus && q && (

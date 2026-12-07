@@ -1,0 +1,50 @@
+/* AuthCenter admin console additions. Legacy panels rendered inside the console (permissions, registration codes,
+   test access, risk) get the shared field, card and button styling without being rewritten line by line. */
+@layer components {
+  .admin-shell :where(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not(.input), select:not(.select-native), textarea:not(.textarea)) {
+    inline-size: 100%; min-height: var(--control-h); padding: 0 var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
+    background: var(--surface); color: var(--text); font-size: var(--text-md);
+  }
+  .admin-shell :where(textarea:not(.textarea)) { padding: var(--space-2) var(--space-3); min-height: 84px; }
+  .admin-shell :where(input:not([type=checkbox]):not([type=radio]):not(.input), select:not(.select-native), textarea:not(.textarea)):focus-visible {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  .admin-shell .ui-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: none; }
+  .admin-shell .ui-card-subtle { background: var(--surface-2); border: 0; border-radius: var(--radius-md); }
+  .admin-shell .settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: none; }
+  .admin-shell :where(.ui-button-primary, .ui-button-secondary, .ui-button-danger, .ui-button-ghost) { min-height: var(--control-h); border-radius: var(--radius-sm); font-size: var(--text-md); font-weight: var(--weight-medium); padding: 0 var(--space-4); }
+  .admin-shell .ui-button-primary { background: var(--accent-solid); border: 1px solid var(--accent-solid); color: var(--on-solid); }
+  .admin-shell .ui-button-secondary { background: var(--surface); border: 1px solid var(--border-strong); color: var(--text); }
+  .admin-shell .legacy-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
+  .admin-shell .legacy-head h1 { font-size: var(--text-2xl); }
+  .admin-shell .legacy-head p { color: var(--text-2); font-size: var(--text-md); max-width: 46rem; margin-top: var(--space-1); }
+  .admin-shell .admin-content > * { min-width: 0; }
+}
+
+/* Legacy App access matrix: state tiles (icon + word + tint) so state never depends on colour alone. */
+.perm-cell { display: block; width: 100%; padding: 0; border: 0; background: none; border-radius: 10px; cursor: pointer; }
+.perm-cell:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.perm-cell[aria-pressed="true"] .perm-tile { box-shadow: inset 0 0 0 2px var(--accent); }
+.perm-tile { --tone: var(--text-3); --tint: var(--neutral-soft); display: grid; justify-items: center; gap: 2px; min-width: 84px; padding: 8px 6px; border-radius: 10px; background: var(--tint); color: var(--tone); font-size: 12px; font-weight: 550; line-height: 1.3; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.perm-cell:hover .perm-tile { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+.perm-tile-icon { font-size: 15px; font-weight: 700; line-height: 1; }
+.perm-tile[data-state="on"] { --tone: var(--success); --tint: var(--success-soft); }
+.perm-tile[data-state="override"] { --tone: var(--accent-text); --tint: var(--accent-soft); }
+.perm-tile[data-state="near_limit"] { --tone: var(--warning); --tint: var(--warning-soft); }
+.perm-tile[data-state="exceeded"] { --tone: var(--danger); --tint: var(--danger-soft); }
+.perm-tile[data-state="off"], .perm-tile[data-state="disabled"] { --tone: var(--text-3); --tint: var(--neutral-soft); }
+.perm-tile--legend { display: inline-flex; grid-auto-flow: column; gap: 6px; min-width: 0; padding: 3px 9px; border-radius: 7px; }
+.perm-tile--legend .perm-tile-icon { font-size: 12px; }
+.perm-stat { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.perm-stat p:first-of-type { margin-top: 10px; }
+.perm-stat-icon { color: var(--text-3); }
+.perm-stat[data-tone="success"] .perm-stat-icon { color: var(--success); }
+.perm-stat[data-tone="warning"] .perm-stat-icon { color: var(--warning); }
+.perm-stat[data-tone="danger"] .perm-stat-icon { color: var(--danger); }
+
+/* Top-bar icon buttons in the admin console (bell, account): at least 36 px targets, matching Billing. */
+.admin-shell .ui-icon-button { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; }
+.admin-shell .ui-icon-button:hover { background: var(--surface-2); color: var(--text); }
+.admin-shell .ui-icon-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.admin-shell .ac-avatar { border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: var(--weight-semibold); overflow: hidden; }
+.admin-shell .ac-avatar img { width: 100%; height: 100%; object-fit: cover; }

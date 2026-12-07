@@ -20,6 +20,7 @@ export default function AppDetails() {
     const [permissions, setPermissions] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [savedCheck, setSavedCheck] = useState({ appId: '', revision: 0 });
+    const [denied, setDenied] = useState(false);
 
     // Edit form state
     const [displayName, setDisplayName] = useState('');
@@ -34,7 +35,8 @@ export default function AppDetails() {
 
     const authFetch = async (path: string, options: any = {}) => {
         const response = await adminRequest(path, options);
-        if (response.status === 401) navigate('/login', { replace: true });
+        // A signed-in person without an administrator session sees an explanation, not a second sign-in page.
+        if (response.status === 401 || response.status === 403) setDenied(true);
         return response;
     };
 
@@ -146,25 +148,27 @@ export default function AppDetails() {
         return { data: arr, userIds: Array.from(uids) };
     }, [statsData, selectedUser]);
 
-    if (loading) {
-        return <div className="p-8 text-white">Loading...</div>;
-    }
-
-    if (!appData) {
-        return <div className="p-8 text-white">App not found.</div>;
-    }
+    const stateCard = (title: string, body: React.ReactNode) => <main className="app-details-state" data-theme={theme}>
+        <section className="panel" style={{ maxWidth: 520, margin: '12vh auto', padding: 28 }} aria-live="polite">
+            <h1 style={{ fontSize: 'var(--text-xl)', marginBottom: 8 }}>{title}</h1>
+            <div className="subtle-text">{body}</div>
+        </section>
+    </main>;
+    if (denied) return stateCard('Administrators only', <>App configuration is available to Aryuki Account administrators. <a className="text-link" href={`/login?return_to=${encodeURIComponent(location.pathname)}`}>Sign in as an administrator</a> or <a className="text-link" href="/user">go to your account</a>.</>);
+    if (loading) return stateCard('Loading App…', <div className="skeleton" style={{ height: 80 }} aria-hidden="true" />);
+    if (!appData) return stateCard('App not found', <>No App is registered with the ID <code>{appId}</code>. <a className="text-link" href="/dash?tab=apps">Back to Applications</a></>);
 
     const useLimit = appData.use_agent_limit === 1;
     const legacy = appData.app_version === 'legacy';
 
     // Add random colors for chart lines
-    const colors = ['#8b5cf6', '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4'];
+    const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)'];
 
     return (
         <div data-theme={theme} className="dashboard-theme app-details-page min-h-screen bg-[var(--bg)] text-[var(--text-primary)] p-4 md:p-8 lg:p-12 overflow-y-auto w-full relative">
             <div className="max-w-6xl mx-auto relative z-10 space-y-8">
-                <button type="button" onClick={() => navigate('/dash')} className="text-link inline-flex items-center gap-2">
-                    <ArrowLeft className="w-5 h-5" /> Back to Dashboard
+                <button type="button" onClick={() => navigate('/dash?tab=apps')} className="text-link inline-flex items-center gap-2">
+                    <ArrowLeft className="w-5 h-5" aria-hidden="true" /> Back to Applications
                 </button>
 
                 <header className="ui-card p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -264,11 +268,11 @@ export default function AppDetails() {
                                 <div className="h-80 w-full mt-4">
                                     <ResponsiveContainer width="100%" height="100%">
                                         <LineChart data={chartData.data}>
-                                            <CartesianGrid strokeDasharray="3 3" stroke="#ffffff15" vertical={false} />
-                                            <XAxis dataKey="date" stroke="#ffffff50" tick={{ fill: '#ffffff80', fontSize: 13 }} tickMargin={12} />
-                                            <YAxis stroke="#ffffff50" tick={{ fill: '#ffffff80', fontSize: 13 }} tickMargin={12} />
+                                            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                                            <XAxis dataKey="date" stroke="var(--border-strong)" tick={{ fill: 'var(--text-3)', fontSize: 12 }} tickMargin={12} />
+                                            <YAxis stroke="var(--border-strong)" tick={{ fill: 'var(--text-3)', fontSize: 12 }} tickMargin={12} />
                                             <RechartsTooltip
-                                                contentStyle={{ backgroundColor: '#0B0F19', borderColor: '#ffffff20', borderRadius: '12px' }}
+                                                contentStyle={{ backgroundColor: 'var(--surface-raised)', borderColor: 'var(--border)', borderRadius: '10px', color: 'var(--text)' }}
                                                 itemStyle={{ color: '#fff' }}
                                             />
                                             <Legend wrapperStyle={{ paddingTop: '20px' }} />
@@ -280,7 +284,7 @@ export default function AppDetails() {
                                                     return <Line key={uid} type="monotone" dataKey={uid} name={name} stroke={colors[idx % colors.length]} strokeWidth={3} dot={{ r: 4, strokeWidth: 2 }} activeDot={{ r: 6 }} />
                                                 })
                                             ) : (
-                                                <Line type="monotone" dataKey={selectedUser} name={selectedUser === 'admin' ? 'Admin' : users.find((u: any) => u.uuid === selectedUser)?.name || selectedUser} stroke="#10b981" strokeWidth={3} dot={{ r: 4, strokeWidth: 2 }} activeDot={{ r: 6 }} />
+                                                <Line type="monotone" dataKey={selectedUser} name={selectedUser === 'admin' ? 'Admin' : users.find((u: any) => u.uuid === selectedUser)?.name || selectedUser} stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 4, strokeWidth: 2 }} activeDot={{ r: 6 }} />
                                             )}
                                         </LineChart>
                                     </ResponsiveContainer>

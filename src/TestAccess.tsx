@@ -238,8 +238,8 @@ function ModalShell({
   );
 }
 
-function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <label className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">{children}</label>;
+function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
+  return <label htmlFor={htmlFor} className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">{children}</label>;
 }
 
 function AppPicker({
@@ -281,7 +281,7 @@ function AppPicker({
         )) : <span className="text-sm text-[var(--text-tertiary)]">Choose an app</span>}
       </div>
       <div className="relative">
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" className="ui-input w-full pr-9" />
+        <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search Apps" placeholder="Search apps" className="ui-input w-full pr-9" />
         <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -483,15 +483,15 @@ function EditAccessDialog({
           />
         </div>
         <div className="space-y-2">
-          <FieldLabel>Data Scope</FieldLabel>
-          <select value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
+          <FieldLabel htmlFor="ta-data-scope-485">Data Scope</FieldLabel>
+          <select id="ta-data-scope-485" value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
             {DATA_SCOPE_OPTIONS.map((scope) => <option key={scope} value={scope}>{DATA_SCOPE_LABELS[scope]}</option>)}
           </select>
           <p className="text-xs text-[var(--text-tertiary)]">{DATA_SCOPE_HINTS[form.data_scope]}</p>
         </div>
         <div className="space-y-2">
-          <FieldLabel>API per session</FieldLabel>
-          <input
+          <FieldLabel htmlFor="ta-api-per-session-492">API per session</FieldLabel>
+          <input id="ta-api-per-session-492"
             value={form.max_api_calls_per_session}
             onChange={(event) => setForm({ ...form, max_api_calls_per_session: event.target.value })}
             className="ui-input w-full"
@@ -659,15 +659,15 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
 
   return (
     <div className="space-y-8 pb-10">
-      <header className="ui-card p-4 md:p-7">
-        <div className="flex flex-row items-center justify-between gap-3">
+      <header>
+        <div className="legacy-head">
           <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-500">Test Access</p>
-            <h1 className="mt-1 truncate text-2xl font-bold text-[var(--text-primary)] md:text-3xl">Test identities</h1>
+            <h1>Test access</h1>
+            <p>Separate test identities for App developers, with their own quotas and expiry. They never mix with real accounts and can’t buy or own anything.</p>
           </div>
           <div className="flex shrink-0 items-center gap-2 md:gap-3">
             {refreshing ? <span className="text-xs text-[var(--text-tertiary)]">Refreshing...</span> : null}
-            <Link to="/dev/docs?doc=%E6%B5%8B%E8%AF%95%E8%BA%AB%E4%BB%BD%E9%80%82%E9%85%8D%E6%8C%87%E5%8D%97.md" className="ui-button-secondary whitespace-nowrap">Docs View</Link>
+            <Link to="/dev/docs/en/test-identity-integration" className="ui-button-secondary whitespace-nowrap">Test access guide</Link>
           </div>
         </div>
       </header>
@@ -679,23 +679,23 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
           </h2>
           <div className="space-y-4">
             <div className="space-y-2">
-              <FieldLabel>Name</FieldLabel>
-              <input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="ui-input w-full" />
+              <FieldLabel htmlFor="ta-name-681">Name</FieldLabel>
+              <input id="ta-name-681" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="ui-input w-full" />
             </div>
             <div className="space-y-2">
-              <FieldLabel>Display Name</FieldLabel>
-              <input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} className="ui-input w-full" />
+              <FieldLabel htmlFor="ta-display-name-685">Display Name</FieldLabel>
+              <input id="ta-display-name-685" value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} className="ui-input w-full" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                <FieldLabel>Role</FieldLabel>
-                <select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} className="ui-input w-full">
+                <FieldLabel htmlFor="ta-role-690">Role</FieldLabel>
+                <select id="ta-role-690" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} className="ui-input w-full">
                   {ROLE_OPTIONS.map((role) => <option key={role} value={role}>{role}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
-                <FieldLabel>Data Scope</FieldLabel>
-                <select value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
+                <FieldLabel htmlFor="ta-data-scope-696">Data Scope</FieldLabel>
+                <select id="ta-data-scope-696" value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
                   {DATA_SCOPE_OPTIONS.map((scope) => <option key={scope} value={scope}>{DATA_SCOPE_LABELS[scope]}</option>)}
                 </select>
                 <p className="text-xs text-[var(--text-tertiary)]">{DATA_SCOPE_HINTS[form.data_scope]}</p>
@@ -716,8 +716,8 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
               />
             </div>
             <div className="space-y-2">
-              <FieldLabel>Default target app</FieldLabel>
-              <select value={form.target_default_subapp} onChange={(event) => setForm({ ...form, target_default_subapp: event.target.value })} className="ui-input w-full">
+              <FieldLabel htmlFor="ta-default-target-app-718">Default target app</FieldLabel>
+              <select id="ta-default-target-app-718" value={form.target_default_subapp} onChange={(event) => setForm({ ...form, target_default_subapp: event.target.value })} className="ui-input w-full">
                 <option value="">No default</option>
                 {selectedTargetApps.map((app) => <option key={app.app_id} value={app.app_id}>{app.app_id}</option>)}
               </select>
@@ -729,20 +729,20 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
                 <DatePicker value={form.expires_at} onChange={(value) => setForm({ ...form, expires_at: value })} placeholder="Choose a date" />
               </div>
               <div className="space-y-2">
-                <FieldLabel>Session</FieldLabel>
-                <select value={form.session_ttl_minutes} onChange={(event) => setForm({ ...form, session_ttl_minutes: Number(event.target.value) })} className="ui-input w-full">
+                <FieldLabel htmlFor="ta-session-731">Session</FieldLabel>
+                <select id="ta-session-731" value={form.session_ttl_minutes} onChange={(event) => setForm({ ...form, session_ttl_minutes: Number(event.target.value) })} className="ui-input w-full">
                   {[5, 15, 30, 60, 120].map((ttl) => <option key={ttl} value={ttl}>{ttl} minutes</option>)}
                 </select>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
-                <FieldLabel>URL lifetime in seconds</FieldLabel>
-                <input value={form.one_time_token_ttl_seconds} onChange={(event) => setForm({ ...form, one_time_token_ttl_seconds: event.target.value })} className="ui-input w-full" />
+                <FieldLabel htmlFor="ta-url-lifetime-in-seconds-739">URL lifetime in seconds</FieldLabel>
+                <input id="ta-url-lifetime-in-seconds-739" value={form.one_time_token_ttl_seconds} onChange={(event) => setForm({ ...form, one_time_token_ttl_seconds: event.target.value })} className="ui-input w-full" />
               </div>
               <div className="space-y-2">
-                <FieldLabel>API per session</FieldLabel>
-                <input value={form.max_api_calls_per_session} onChange={(event) => setForm({ ...form, max_api_calls_per_session: event.target.value })} className="ui-input w-full" />
+                <FieldLabel htmlFor="ta-api-per-session-743">API per session</FieldLabel>
+                <input id="ta-api-per-session-743" value={form.max_api_calls_per_session} onChange={(event) => setForm({ ...form, max_api_calls_per_session: event.target.value })} className="ui-input w-full" />
               </div>
             </div>
             <div className="space-y-2">
@@ -751,8 +751,8 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
             </div>
             <p className="-mt-2 text-xs text-[var(--text-tertiary)]">Leave API calls per session blank for unlimited usage.</p>
             <div className="space-y-2">
-              <FieldLabel>Notes</FieldLabel>
-              <textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} className="ui-input min-h-[88px] w-full" />
+              <FieldLabel htmlFor="ta-notes-753">Notes</FieldLabel>
+              <textarea id="ta-notes-753" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} className="ui-input min-h-[88px] w-full" />
             </div>
             <button type="submit" className="ui-button-primary w-full">Create test identity</button>
           </div>

@@ -1,3 +1,4 @@
+import { billingOrigin, billingUrl } from './billingLink';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, RefreshCw, Rocket } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
@@ -17,7 +18,7 @@ export type Pricing = {
   stripe_configured: boolean; auto_provision: boolean;
 };
 
-const BILLING = 'https://billing.aryuki.com';
+const BILLING = billingOrigin();
 const digits = (currency: string) => new Intl.NumberFormat('en', { style: 'currency', currency: currency.toUpperCase() }).resolvedOptions().maximumFractionDigits ?? 2;
 export function formatMoney(value: Money | null | undefined) {
   if (!value) return 'Not set';

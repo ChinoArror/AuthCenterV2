@@ -60,7 +60,8 @@ export function AccountMenu({ name, subtitle, avatarUrl, links, theme, onTheme, 
   const manageHref = self ? `/user/${self.index}` : '/user';
 
   return <>
-    <button type="button" className="ui-icon-button ac-avatar" popoverTarget={id} aria-label={name ? `Account menu, ${name}` : 'Account menu'} onClick={() => void load()}>
+    <button type="button" className="ui-icon-button ac-avatar" popoverTarget={id} onClick={() => void load()}>
+      <span className="sr-only">{name ? `Account menu, ${name}` : 'Account menu'}</span>
       {avatarUrl && !imageFailed
         ? <img src={avatarUrl} alt="" width={40} height={40} onError={() => setImageFailed(true)} />
         : initials ? <span aria-hidden="true">{initials}</span> : <UserRound size={20} aria-hidden="true" />}
