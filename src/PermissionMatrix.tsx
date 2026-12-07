@@ -1,4 +1,5 @@
 import { billingOrigin, billingUrl } from './billingLink';
+import { Select } from './admin/kit';
 import React from 'react';
 import { askConfirm, toast } from './ui';
 import { createPortal } from 'react-dom';
@@ -349,11 +350,8 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         <input type="checkbox" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} />
       </label>
       <Field label="App role">
-        <select value={form.role_in_app} onChange={(event) => setForm({ ...form, role_in_app: event.target.value })}>
-          <option value="user">user</option>
-          <option value="moderator">moderator</option>
-          <option value="admin">admin</option>
-        </select>
+        <Select label="App role" value={form.role_in_app} onChange={(value) => setForm({ ...form, role_in_app: String(value) })}
+          options={[{ value: 'user', label: 'User' }, { value: 'moderator', label: 'Moderator' }, { value: 'admin', label: 'Administrator' }]} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="RPM limit">
@@ -421,21 +419,14 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
             <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-tertiary)]" />
             <input className="pr-10" aria-label="Search Apps" placeholder="Search app" value={filters.app_search} onChange={(event) => setFilters({ ...filters, app_search: event.target.value })} />
           </label>
-          <select aria-label="Filter by role" value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value })}>
-            <option value="all">All roles</option>
-            {filtersMeta.roles.map((role: string) => <option key={role} value={role}>{role}</option>)}
-          </select>
-          <select aria-label="Filter by status" value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>
-            {STATUS_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <select aria-label="Filter by plan" value={filters.plan} onChange={(event) => setFilters({ ...filters, plan: event.target.value })}>
-            <option value="all">All plans</option>
-            {filtersMeta.plans.map((plan: string) => <option key={plan} value={plan}>{plan}</option>)}
-          </select>
-          <select aria-label="Filter by App group" value={filters.app_group} onChange={(event) => setFilters({ ...filters, app_group: event.target.value })}>
-            <option value="all">All app groups</option>
-            {filtersMeta.app_groups.map((group: string) => <option key={group} value={group}>{group}</option>)}
-          </select>
+          <Select label="Filter by role" value={filters.role} onChange={(value) => setFilters({ ...filters, role: String(value) })}
+            options={[{ value: 'all', label: 'All roles' }, ...filtersMeta.roles.map((role: string) => ({ value: role, label: role }))]} />
+          <Select label="Filter by status" value={filters.status} onChange={(value) => setFilters({ ...filters, status: String(value) })}
+            options={STATUS_OPTIONS.map(([value, label]) => ({ value, label }))} />
+          <Select label="Filter by plan" value={filters.plan} onChange={(value) => setFilters({ ...filters, plan: String(value) })}
+            options={[{ value: 'all', label: 'All plans' }, ...filtersMeta.plans.map((plan: string) => ({ value: plan, label: plan }))]} />
+          <Select label="Filter by App group" value={filters.app_group} onChange={(value) => setFilters({ ...filters, app_group: String(value) })}
+            options={[{ value: 'all', label: 'All App groups' }, ...filtersMeta.app_groups.map((group: string) => ({ value: group, label: group }))]} />
           <button type="button" className="ui-button-secondary hidden md:inline-flex md:items-center md:justify-center" onClick={() => bulkUpdate('enable')}>Batch enable</button>
           <button type="button" className="ui-button-secondary hidden md:inline-flex md:items-center md:justify-center" onClick={() => bulkUpdate('disable')}>Batch close</button>
           <button type="button" className="ui-button-secondary hidden md:inline-flex md:items-center md:justify-center" onClick={() => bulkUpdate('apply_quota')}>Batch quota</button>

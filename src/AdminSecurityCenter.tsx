@@ -1,4 +1,5 @@
 import React from 'react';
+import { Select } from './admin/kit';
 import { startRegistration } from '@simplewebauthn/browser';
 import { AlertTriangle, Bot, Fingerprint, KeyRound, LaptopMinimal, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
@@ -70,10 +71,10 @@ export function AdminRiskCenter() {
   const counts = data?.counts || { high: 0, elevated: 0, restricted: 0, alerts: 0 };
   return (
     <div className="space-y-6">
-      <header className="settings-card p-6">
-        <h1 className="text-2xl font-bold">Risk & alerts</h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">Risk scores from sign-ins and security changes in the last {data?.window_days ?? 7} days. Scores are shown only to administrators; users see a warning (orange) or critical (red) alert without a score.</p>
-      </header>
+      <header className="page-head"><div className="page-head-copy">
+        <h1>Risk and alerts</h1>
+        <p>Risk scores from sign-ins and security changes in the last {data?.window_days ?? 7} days. Scores are shown only to administrators; people see a warning or critical alert without a score.</p>
+      </div></header>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {([['high', 'High risk', counts.high, 'danger'], ['elevated', 'Elevated', counts.elevated, 'warning'], ['restricted', 'Paused accounts', counts.restricted, 'primary'], ['all', 'Unreviewed high alerts', counts.alerts, 'danger']] as const).map(([key, label, n, tone]) => (
@@ -88,13 +89,14 @@ export function AdminRiskCenter() {
       <section className="settings-card" aria-labelledby="risk-users">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <h2 id="risk-users" className="text-lg font-semibold">Accounts</h2>
-          <div className="risk-filters">
-            <label className="ua-search ua-search--compact"><Search size={16} aria-hidden="true" />
-              <input type="search" placeholder="Search name or email" aria-label="Search accounts" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-            <select aria-label="Filter by level" value={filter} onChange={(e) => setFilter(e.target.value as any)}>
-              <option value="all">All levels</option><option value="high">High</option><option value="elevated">Elevated</option><option value="restricted">Paused</option>
-            </select>
-            <button type="button" className="ui-icon-button" aria-label="Refresh" onClick={() => void load()}><RefreshCw size={16} aria-hidden="true" /></button>
+          <div className="toolbar risk-toolbar">
+            <label className="search"><span className="sr-only">Search accounts</span><Search size={16} aria-hidden="true" />
+              <input className="input" type="search" placeholder="Search name or email" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+            <div className="segmented" role="group" aria-label="Filter by level">
+              {([['all', 'All'], ['high', 'High'], ['elevated', 'Elevated'], ['restricted', 'Paused']] as const).map(([value, label]) =>
+                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value as any)}>{label}</button>)}
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" />Refresh</button>
           </div>
         </div>
         {error ? <p className="p-4 field-error" role="alert">{error}</p> : !data ? <p className="p-4" role="status">Loading…</p>
@@ -119,10 +121,9 @@ export function AdminRiskCenter() {
         <h2 id="risk-ai" className="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />AI review</h2>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">An AI model can review risky events through the Billing AI gateway (administrator quota). It can only raise a score, never lower it. Map the alias to a model in Billing → AI models.</p>
         <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" onSubmit={saveSettings}>
-          <label className="grid gap-1 text-sm font-medium">When to use AI review
-            <select value={settings.ai_mode} onChange={(e) => setSettings({ ...settings, ai_mode: e.target.value })}>
-              <option value="off">Off (internal scoring only)</option><option value="elevated">Elevated and high-risk events</option><option value="all">Every scored event</option>
-            </select></label>
+          <div className="grid gap-1 text-sm font-medium"><span id="ai-mode-label">When to use AI review</span>
+            <Select label="When to use AI review" value={settings.ai_mode} onChange={(value) => setSettings({ ...settings, ai_mode: String(value) })}
+              options={[{ value: 'off', label: 'Off', hint: 'Internal scoring only' }, { value: 'elevated', label: 'Elevated and high-risk events' }, { value: 'all', label: 'Every scored event' }]} /></div>
           <label className="grid gap-1 text-sm font-medium">Billing model alias
             <input value={settings.ai_model} onChange={(e) => setSettings({ ...settings, ai_model: e.target.value.toLowerCase() })} placeholder="risk-review" maxLength={64} pattern="[a-z][a-z0-9_.\-]{0,63}" required /></label>
           <button className="ui-button-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>

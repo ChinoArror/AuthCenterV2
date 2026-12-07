@@ -24,26 +24,35 @@ import DatePicker from './DatePicker';
 
 const API_BASE = '';
 
-const DATA_SCOPE_LABELS: Record<string, string> = {
+export const DATA_SCOPE_LABELS: Record<string, string> = {
   public_read: 'Public read',
   public_write: 'Public write',
   private_read: 'Private read',
   private_write: 'Private write',
 };
 
-const DATA_SCOPE_HINTS: Record<string, string> = {
-  public_read: 'Includes private_read',
-  public_write: 'Includes private_read / private_write',
-  private_read: 'Private read only',
-  private_write: 'Includes private_read',
+// What each scope grants, as expanded by the server (data_scope_permissions). A public scope includes the
+// matching private scope, so "Public read" can also read real users' private data.
+export const DATA_SCOPE_GRANTS: Record<string, string[]> = {
+  public_read: ['public_read', 'private_read'],
+  public_write: ['public_read', 'public_write', 'private_read', 'private_write'],
+  private_read: ['private_read'],
+  private_write: ['private_read', 'private_write'],
 };
 
-const ROLE_OPTIONS = ['user', 'admin'];
-const DATA_SCOPE_OPTIONS = ['public_read', 'public_write', 'private_read', 'private_write'];
+export const DATA_SCOPE_HINTS: Record<string, string> = {
+  public_read: 'Reads public data and real users’ private data. Grants public_read and private_read.',
+  public_write: 'Reads and writes public data and real users’ private data. Grants all four permissions.',
+  private_read: 'Reads real users’ private data only, not public data. Grants private_read.',
+  private_write: 'Reads and writes real users’ private data, not public data. Grants private_read and private_write.',
+};
+
+export const ROLE_OPTIONS = ['user', 'admin'];
+export const DATA_SCOPE_OPTIONS = ['public_read', 'public_write', 'private_read', 'private_write'];
 
 type AuthFetch = (path: string, options?: any) => Promise<Response>;
 
-type TestIdentityForm = {
+export type TestIdentityForm = {
   name: string;
   display_name: string;
   role: string;
@@ -63,7 +72,7 @@ function defaultExpiresDate() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function dateToEndOfDayIso(value: string) {
+export function dateToEndOfDayIso(value: string) {
   const date = new Date(`${value}T23:59:59`);
   return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 }
@@ -80,7 +89,7 @@ function formatDate(value?: string | null) {
   }).format(date);
 }
 
-function emptyForm(apps: any[]): TestIdentityForm {
+export function emptyForm(apps: any[]): TestIdentityForm {
   const firstApp = apps[0]?.app_id || '';
   return {
     name: '',
@@ -98,7 +107,7 @@ function emptyForm(apps: any[]): TestIdentityForm {
   };
 }
 
-function formFromIdentity(identity: any): TestIdentityForm {
+export function formFromIdentity(identity: any): TestIdentityForm {
   return {
     name: identity?.name || '',
     display_name: identity?.display_name || '',
@@ -115,11 +124,12 @@ function formFromIdentity(identity: any): TestIdentityForm {
   };
 }
 
-function riskReasons(form: Pick<TestIdentityForm, 'data_scope' | 'role' | 'session_ttl_minutes' | 'allowed_subapps' | 'expires_at' | 'preview_enabled'>) {
+export function riskReasons(form: Pick<TestIdentityForm, 'data_scope' | 'role' | 'session_ttl_minutes' | 'allowed_subapps' | 'expires_at' | 'preview_enabled'>) {
   const reasons: string[] = [];
-  if (form.data_scope === 'public_write') reasons.push('public_write can modify public resources.');
-  if (form.data_scope === 'private_read') reasons.push('private_read can read real user content.');
-  if (form.data_scope === 'private_write') reasons.push('private_write can modify real app data.');
+  const grants = DATA_SCOPE_GRANTS[form.data_scope] ?? [];
+  if (grants.includes('private_write')) reasons.push(`${DATA_SCOPE_LABELS[form.data_scope]} can read and change real users’ data (private_write).`);
+  else if (grants.includes('private_read')) reasons.push(`${DATA_SCOPE_LABELS[form.data_scope]} can read real users’ content, files and settings (private_read).`);
+  if (grants.includes('public_write')) reasons.push('Public write can change shared configuration, templates and caches.');
   if (form.role === 'admin') reasons.push('SubApps treat role=admin as an administrator.');
   if (form.preview_enabled) reasons.push('The preview link contains a long-lived test secret that can start a browser session.');
   if (Number(form.session_ttl_minutes) > 60) reasons.push('The test session lasts longer than 60 minutes.');
@@ -242,7 +252,7 @@ function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?
   return <label htmlFor={htmlFor} className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-tertiary)]">{children}</label>;
 }
 
-function AppPicker({
+export function AppPicker({
   apps,
   value,
   onChange,
@@ -349,7 +359,7 @@ function PreviewSwitch({ enabled, onChange }: { enabled: boolean; onChange: (nex
   );
 }
 
-function SecretPanel({ result, onClose }: { result: any; onClose: () => void }) {
+export function SecretPanel({ result, onClose }: { result: any; onClose: () => void }) {
   if (!result) return null;
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-5xl">
@@ -396,7 +406,7 @@ function SecretPanel({ result, onClose }: { result: any; onClose: () => void }) 
   );
 }
 
-function RiskDialog({ reasons, onCancel, onConfirm }: { reasons: string[]; onCancel: () => void; onConfirm: () => void }) {
+export function RiskDialog({ reasons, onCancel, onConfirm }: { reasons: string[]; onCancel: () => void; onConfirm: () => void }) {
   return (
     <ModalShell onClose={onCancel} maxWidth="max-w-xl">
       <div className="space-y-5">

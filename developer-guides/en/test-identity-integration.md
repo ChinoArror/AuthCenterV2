@@ -60,12 +60,15 @@ Ordinary JWTs do not have `test_session=true`. To let older subapps be tested, l
 
 `data_scope_permissions` contains Auth Center's expanded permissions. A public permission includes its equivalent private permission: `public_read` includes `private_read`, but not `private_write`. New subapps should use the array; older subapps may still inspect `data_scope`.
 
-| Scope | Access |
-| --- | --- |
-| `public_read` | Read public and private data; write neither. Expanded: `public_read`, `private_read`. |
-| `public_write` | Read and write public and private data. Expanded: all four permissions. Use only briefly and audit sensitive actions. |
-| `private_read` | Read public and private data; write neither. |
-| `private_write` | Read and write public and private data. Highest risk; use only for necessary, short-lived production tests. |
+| Scope | `data_scope_permissions` | Access |
+| --- | --- | --- |
+| `public_read` (default) | `public_read`, `private_read` | Read public data and real users' private data; write neither. |
+| `public_write` | `public_read`, `public_write`, `private_read`, `private_write` | Read and write public and private data. Highest risk; use only briefly and audit sensitive actions. |
+| `private_read` | `private_read` | Read real users' private data only. No public permission. |
+| `private_write` | `private_read`, `private_write` | Read and write real users' private data. No public permission. |
+
+> [!WARNING]
+> The default scope, `public_read`, already includes `private_read`, so a default test identity can read real users' private data in any App that honours `private_read`. Choose the narrowest scope the test needs, keep expiry short, and enforce `data_scope_permissions` on every backend API.
 
 Public data includes global and public-page settings, templates, resources, lists, statistics, public status, and non-user-private system information. Private data includes real user content, files, mail, paste or OCR records, API-key lists, personal settings, and usage details.
 

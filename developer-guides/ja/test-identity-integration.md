@@ -60,12 +60,15 @@ https://accounts.aryuki.com/preview#name=<name>&secret=<secret>
 
 `data_scope_permissions` はAuth Centerの拡張権限を含む。公開権限には同等のプライベート権限が含まれる：`public_read` は `private_read` を含むが、`private_write` は含まない。新規サブアプリは配列を使用すべきであり、旧版サブアプリは `data_scope` を依然として参照できる。
 
-| スコープ | アクセス |
-| --- | --- |
-| `public_read` | 公開およびプライベートデータを読み取り、書き込みは行わない。拡張：`public_read`、`private_read`。 |
-| `public_write` | 公開およびプライベートデータを読み書きできる。拡張：すべての4つの権限。敏感な操作は短時間で使用し、監査を実施する。 |
-| `private_read` | 公開およびプライベートデータを読み取り、書き込みは行わない。 |
-| `private_write` | 公開およびプライベートデータを読み書きできる。最高リスク；必要かつ一時的な生産テストのみに使用する。 |
+| スコープ | `data_scope_permissions` | アクセス |
+| --- | --- | --- |
+| `public_read`（既定） | `public_read`、`private_read` | 公開データと実ユーザーのプライベートデータを読み取れます。書き込みはできません。 |
+| `public_write` | `public_read`、`public_write`、`private_read`、`private_write` | 公開データとプライベートデータを読み書きできます。最もリスクが高いため、短時間だけ使い、重要な操作は監査してください。 |
+| `private_read` | `private_read` | 実ユーザーのプライベートデータだけを読み取れます。公開データの権限はありません。 |
+| `private_write` | `private_read`、`private_write` | 実ユーザーのプライベートデータを読み書きできます。公開データの権限はありません。 |
+
+> [!WARNING]
+> 既定のスコープ `public_read` には `private_read` が含まれます。そのため、既定のテスト ID でも、`private_read` を受け入れる App では実ユーザーのプライベートデータを読み取れます。テストに必要な最小限のスコープを選び、有効期限を短くし、すべてのバックエンド API で `data_scope_permissions` を確認してください。
 
 公開データにはグローバルおよび公開ページ設定、テンプレート、リソース、リスト、統計、公開ステータス、およびユーザー以外のプライベートシステム情報が含まれる。プライベートデータには実ユーザーのコンテンツ、ファイル、メール、ペーストまたはOCR記録、APIキー一覧、個人設定、および使用履歴が含まれる。
 

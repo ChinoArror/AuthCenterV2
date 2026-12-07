@@ -12,8 +12,8 @@ import { AccountMenu } from '../AppTopBar';
 import { AccountNotices } from '../AccountNotices';
 import LegalFooter from '../LegalFooter';
 import PermissionMatrix from '../PermissionMatrix';
-import RegisterCodeManager from '../RegisterCodeManager';
-import { TestAccess } from '../TestAccess';
+import Registration from './Registration';
+import TestAccessAdmin from './TestAccessAdmin';
 import { AdminOwnSecurity, AdminRiskCenter } from '../AdminSecurityCenter';
 import { PageHeader } from './kit';
 import { billingOrigin } from '../billingLink';
@@ -28,7 +28,7 @@ const API_BASE = '';
 // Administration console for AuthCenter: wide, compact and grouped by task. Identity is established only by the
 // server session (session/continue); this component never trusts URL parameters or stored state for identity.
 const groups: Array<{ id: string; label: string; items: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number }> }> }> = [
-  { id: 'identity', label: 'Identity', items: [{ id: 'users', label: 'Users', icon: Users }, { id: 'register', label: 'Registration codes', icon: Ticket }] },
+  { id: 'identity', label: 'Identity', items: [{ id: 'users', label: 'Users', icon: Users }, { id: 'register', label: 'Registration', icon: Ticket }] },
   { id: 'apps', label: 'Applications', items: [{ id: 'apps', label: 'Applications', icon: LayoutGrid }, { id: 'permissions', label: 'Legacy App access', icon: KeyRound }, { id: 'test-access', label: 'Test access', icon: Shield }] },
   { id: 'security', label: 'Security', items: [{ id: 'risk', label: 'Risk and alerts', icon: ShieldAlert }, { id: 'my-security', label: 'My sign-in and security', icon: ShieldCheck }] },
   { id: 'insights', label: 'Insights', items: [{ id: 'statistics', label: 'Statistics', icon: BarChart3 }] },
@@ -164,8 +164,8 @@ export default function AdminConsole() {
         {tab === 'users' && <AdminUsers authFetch={authFetch} />}
         {tab === 'apps' && <AdminApps authFetch={authFetch} apps={apps} reload={loadApps} />}
         {tab === 'permissions' && <PermissionMatrix authFetch={authFetch as any} />}
-        {tab === 'register' && <><PageHeader title="Registration codes" description="While public sign-up is closed, people can create an account with a code you issue. Codes can be limited by count, time and App." /><RegisterCodeManager authFetch={authFetch as any} apps={apps} /></>}
-        {tab === 'test-access' && <TestAccess authFetch={authFetch as any} apps={apps} />}
+        {tab === 'register' && <Registration authFetch={authFetch as any} />}
+        {tab === 'test-access' && <TestAccessAdmin authFetch={authFetch as any} apps={apps} />}
         {tab === 'risk' && <AdminRiskCenter />}
         {tab === 'my-security' && <AdminOwnSecurity />}
         {tab === 'statistics' && <AdminStatistics authFetch={authFetch} apps={apps} />}

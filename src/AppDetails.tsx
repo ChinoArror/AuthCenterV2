@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Select } from './admin/kit';
 import { toast } from './ui';
 import { motion } from 'motion/react';
 import { ArrowLeft, Save, Activity, Settings, User } from 'lucide-react';
@@ -246,17 +247,8 @@ export default function AppDetails() {
 
                                 <div className="flex items-center gap-3">
                                     <span className="text-sm text-white/50">Filter user:</span>
-                                    <select
-                                        className="bg-black/30 border border-white/10 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500"
-                                        value={selectedUser}
-                                        onChange={(e) => setSelectedUser(e.target.value)}
-                                    >
-                                        <option value="all">All Users</option>
-                                        {users.map((u: any) => (
-                                            <option key={u.uuid} value={u.uuid}>{u.name} (@{u.username})</option>
-                                        ))}
-                                        <option value="admin">Admin</option>
-                                    </select>
+                                    <Select label="Filter user" value={selectedUser} onChange={(value) => setSelectedUser(String(value))}
+                                        options={[{ value: 'all', label: 'All users' }, ...users.map((u: any) => ({ value: u.uuid, label: u.name, hint: '@' + u.username })), { value: 'admin', label: 'Administrator' }]} />
                                 </div>
                             </div>
 

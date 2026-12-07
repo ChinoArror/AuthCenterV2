@@ -1,8 +1,10 @@
 import {useEffect,useState} from 'react';
+import { Select } from './admin/kit';
 import {Activity,HardDrive} from 'lucide-react';
 import {CartesianGrid,Legend,Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import {adminRequest} from './adminSessionClient';
-
+
+
 import DatePicker from './DatePicker';
 type Row={ [key:string]: number|string|null };
 type Report={started_at:number;period:number;stats:Row;points:Array<Row & {at:number}>;users:Array<Row & {id:string}>;models:Array<Row & {id:string}>};
@@ -63,19 +65,16 @@ export default function AppUsageAnalytics({appId,kind}:{appId:string;kind:'ai'|'
     <h2 className="flex items-center gap-2 text-lg font-semibold"><Icon size={19} aria-hidden="true" /> {ai?'AI Usage Analytics':'Storage Usage Analytics'}</h2>
     {!ai && <p className="mt-1 text-sm text-[var(--text-secondary)]">Values track logical allocations. Bucket bytes and temporary upload parts are outside this view.</p>}
     <div className="my-4 flex flex-wrap items-end gap-3">
-      <label>Period<select className="ui-input ml-2" value={range} onChange={event=>setRange(event.target.value as Window)}>
-        <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="custom">Custom dates</option>
-      </select></label>
+      <div className="grid gap-1 text-sm"><span>Period</span><Select label="Period" value={range} onChange={value=>setRange(value as Window)}
+        options={[{ value: '24h', label: 'Last 24 hours' }, { value: '7d', label: 'Last 7 days' }, { value: '30d', label: 'Last 30 days' }, { value: 'custom', label: 'Custom dates' }]} /></div>
       {range==='custom' && <>
         <span className="inline-flex items-center gap-2">From (UTC)<DatePicker value={from} onChange={setFrom} label="From (UTC)" max={to || undefined} /></span>
         <span className="inline-flex items-center gap-2">Through (UTC)<DatePicker value={to} onChange={setTo} label="Through (UTC)" min={from || undefined} /></span>
       </>}
-      <label>User<select className="ui-input ml-2" value={user} onChange={event=>setUser(event.target.value)}>
-        <option value="">All Users</option>{[...new Set([...users,...(user?[user]:[])])].map(value=><option key={value}>{value}</option>)}
-      </select></label>
-      {ai && <label>Model<select className="ui-input ml-2" value={model} onChange={event=>setModel(event.target.value)}>
-        <option value="">All Models</option>{[...new Set([...models,...(model?[model]:[])])].map(value=><option key={value}>{value}</option>)}
-      </select></label>}
+      <div className="grid gap-1 text-sm"><span>User</span><Select label="User" value={user} onChange={value=>setUser(String(value))}
+        options={[{ value: '', label: 'All users' }, ...[...new Set([...users,...(user?[user]:[])])].map(value=>({ value, label: value }))]} /></div>
+      {ai && <div className="grid gap-1 text-sm"><span>Model</span><Select label="Model" value={model} onChange={value=>setModel(String(value))}
+        options={[{ value: '', label: 'All models' }, ...[...new Set([...models,...(model?[model]:[])])].map(value=>({ value, label: value }))]} /></div>}
     </div>
     {!report && <p role="status">{error || 'Loading usage…'}</p>}
     {report && <>

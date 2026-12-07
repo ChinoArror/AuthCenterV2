@@ -1,4 +1,5 @@
 import { billingOrigin, billingUrl } from './billingLink';
+import { Select } from './admin/kit';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, RefreshCw, Rocket } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
@@ -186,10 +187,9 @@ export default function AppPricingPanel({ appId, model, onLoaded }: { appId: str
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-medium">Price ({pricing.checkout_currency.toUpperCase()})
               <input className="ui-input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-describedby="price-error" required /></label>
-            <label className="grid gap-1 text-sm font-medium">Tax
-              <select className="ui-input" value={tax} onChange={(e) => setTax(e.target.value)}>
-                <option value="inclusive">Tax included</option><option value="exclusive">Tax added at checkout</option><option value="unspecified">Not specified</option>
-              </select></label>
+            <div className="grid gap-1 text-sm font-medium"><span>Tax</span>
+              <Select label="Tax" value={tax} onChange={(value) => setTax(String(value))}
+                options={[{ value: 'inclusive', label: 'Tax included' }, { value: 'exclusive', label: 'Tax added at checkout' }, { value: 'unspecified', label: 'Not specified' }]} /></div>
           </div>
           <label className="grid gap-1 text-sm font-medium">Reason for the change
             <input className="ui-input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="Owner-approved launch price" aria-describedby="price-error" required /></label>

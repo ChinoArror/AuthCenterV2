@@ -682,9 +682,11 @@ function normalizeTestIdentityInput(body: any) {
 
 function getTestIdentityRiskReasons(input: any) {
   const reasons: string[] = [];
-  if (input.data_scope === 'public_write') reasons.push('public_write can open sensitive public config, template, and cache APIs');
-  if (input.data_scope === 'private_read') reasons.push('private_read can read real user content, files, records, or settings');
-  if (input.data_scope === 'private_write') reasons.push('private_write can read and modify real app data');
+  // Reasons follow the expanded permissions: a public scope includes the matching private scope.
+  const granted = getEffectiveTestDataScopes(input.data_scope || 'public_read');
+  if (granted.includes('public_write')) reasons.push('public_write can open sensitive public config, template, and cache APIs');
+  if (granted.includes('private_write')) reasons.push(`${input.data_scope} grants private_write: it can read and modify real app data`);
+  else if (granted.includes('private_read')) reasons.push(`${input.data_scope} grants private_read: it can read real user content, files, records, or settings`);
   if (input.role === 'admin') reasons.push('Simulated administrator role=admin');
   if (input.preview_enabled) reasons.push('Preview links can exchange a long-lived test secret for a browser session');
   if (Number(input.session_ttl_minutes) > 60) reasons.push('Test session lasts longer than 60 minutes');

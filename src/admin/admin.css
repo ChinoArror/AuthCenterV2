@@ -48,3 +48,28 @@
 .admin-shell .ui-icon-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .admin-shell .ac-avatar { border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: var(--weight-semibold); overflow: hidden; }
 .admin-shell .ac-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Test access: data scope choices show exactly which permissions each grants. */
+.scope-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--space-2); }
+.scope-option { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; }
+.scope-option:hover { border-color: var(--border-strong); }
+.scope-option[data-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.scope-option:has(input:focus-visible) { box-shadow: var(--focus-ring); }
+.scope-option input { margin-top: 3px; }
+.scope-option-body { display: grid; gap: 4px; min-width: 0; }
+.scope-option-body > span { color: var(--text-2); font-size: var(--text-sm); line-height: 1.45; }
+.scope-grants { display: flex; flex-wrap: wrap; gap: 4px; }
+.scope-grants code { padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); font: 11px var(--font-mono); }
+.scope-option[data-checked="true"] .scope-grants code { background: var(--surface); }
+.chip-list { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* Registration: where each decision lives. */
+.reg-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: var(--space-3); }
+.reg-map > div { display: grid; gap: 2px; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.reg-map strong { font-size: var(--text-md); }
+.reg-map span { color: var(--text-2); font-size: var(--text-sm); }
+.kv-grid { display: grid; gap: 0; }
+.check-col { width: 36px; }
+.risk-toolbar { flex-wrap: wrap; justify-content: flex-end; }
+.risk-toolbar .search { min-width: 14rem; flex: 1 1 16rem; max-width: 22rem; }
+@media (min-width: 900px) { .risk-toolbar { flex: 1 1 auto; flex-wrap: nowrap; } }

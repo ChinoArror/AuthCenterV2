@@ -1225,13 +1225,8 @@ export function AdminSecurityPage() {
 
       {section === 'codes' ? (
         <section className="space-y-5">
-          <form onSubmit={createCode} className="ui-card grid gap-3 p-4 md:grid-cols-5">
-            <input name="label" placeholder="Label" />
-            <select name="role" defaultValue="user"><option value="user">User</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select>
-            <input name="max_uses" type="number" min="1" placeholder="Max uses" />
-            <DateTimePicker name="expires_at" label="Expires" min={new Date().toISOString().slice(0, 10)} />
-            <button className="ui-button-primary">Create</button>
-          </form>
+          {/* Creating codes here was retired (the endpoint answers 410): new sign-up codes and gifts live in Billing. */}
+          <p className="callout" data-tone="neutral">New registration codes are created in Billing Registration gifts. Existing codes are listed here and in <a href="/dash?tab=register">Administration → Registration</a>.</p>
           {(data.codes || []).map((code: any) => (
             <div key={code.id || code.code} className="ui-card-subtle flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0">

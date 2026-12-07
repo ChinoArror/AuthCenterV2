@@ -1,4 +1,5 @@
 import React from 'react';
+import { Select } from './admin/kit';
 import { Activity, AppWindow, ChevronDown, Globe, KeyRound, LaptopMinimal, LogOut, MonitorSmartphone, ShieldAlert, ShieldCheck, Smartphone, Tablet } from 'lucide-react';
 import { Modal, toast } from './ui';
 
@@ -300,11 +301,9 @@ export function AdminUserSecurity({ uuid, username, onDone }: { uuid: string; us
           {dialog === 'mfa' ? <p>This removes the authenticator, passkey and email-code factors and every recovery code, and signs the person out everywhere. Only do this after you have verified their identity outside Auth Center. The person is notified by email.</p>
             : <p>Every session and App connection for this account ends now. The person is notified by email.</p>}
           {dialog === 'mfa' && <label className="grid gap-1 text-sm font-medium text-[var(--text-primary)]">How did you verify their identity?
-            <select className="ui-input" required value={form.verification_method} aria-invalid={!!err('verification_method')} aria-describedby="vm-error"
-              onChange={(e) => setForm({ ...form, verification_method: e.target.value })}>
-              <option value="">Choose a method</option>
-              {(data.verification_methods || []).map((m: string) => <option key={m} value={m}>{verificationLabels[m] || m}</option>)}
-            </select>
+            <Select label="How did you verify their identity?" value={form.verification_method || null} invalid={!!err('verification_method')} describedBy="vm-error" placeholder="Choose a method"
+              onChange={(value) => setForm({ ...form, verification_method: String(value) })}
+              options={(data.verification_methods || []).map((m: string) => ({ value: m, label: verificationLabels[m] || m }))} />
             <FieldErrorInline id="vm-error" message={err('verification_method')} /></label>}
           <label className="grid gap-1 text-sm font-medium text-[var(--text-primary)]">Reason (kept in the audit log)
             <textarea className="ui-input" required minLength={10} maxLength={500} rows={3} value={form.reason} aria-invalid={!!err('reason')} aria-describedby="reason-error"
