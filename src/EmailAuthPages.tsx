@@ -125,6 +125,22 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+// Readable text for the error codes sign-in redirects carry (never show the raw code).
+const signInErrors: Record<string, string> = {
+  account_paused: 'This account is paused or disabled.',
+  account_unavailable: 'This account can’t be used to sign in right now.',
+  no_permission: 'You do not have permission to access this application.',
+  oauth_cancelled: 'Sign-in with the provider was cancelled. Choose another way to sign in or try again.',
+  oauth_state: 'That sign-in link expired or was already used. Start again.',
+  oauth_profile: 'The provider didn’t share the account details needed to sign in. Try again or use another method.',
+  oauth_target: 'The account this sign-in was for is no longer available. Sign in again.',
+  oauth_bind: 'Sign in to the account you want to link first, then link the provider from Connections.',
+  oauth_bound: 'That provider account is already linked to another Aryuki account.',
+  verified_email_required: 'The provider account needs a verified email address.',
+  github_unavailable: 'GitHub sign-in isn’t available right now. Use another method.',
+  google_unavailable: 'Google sign-in isn’t available right now. Use another method.',
+};
+
 function Notice({ children, tone = 'normal' }: { children: React.ReactNode; tone?: 'normal' | 'danger' | 'success' }) {
   const color = tone === 'danger' ? 'text-[var(--danger)]' : tone === 'success' ? 'text-[var(--success)]' : 'text-[var(--text-secondary)]';
   return <div role={tone === 'danger' ? 'alert' : 'status'} className={`rounded-[12px] border border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3 text-sm ${color}`}>{children}</div>;
@@ -290,6 +306,9 @@ export function EmailLoginPage() {
   const [turnstile, setTurnstile] = React.useState('');
   const [turnstileReset, setTurnstileReset] = React.useState(0);
   const [message, setMessage] = React.useState('');
+  // Failures are shown as alerts (danger tone); informational notes (for example "code sent") as status.
+  const [messageTone, setMessageTone] = React.useState<'normal' | 'danger'>('normal');
+  const showError = (text: string) => { setMessageTone('danger'); setMessage(text); };
   const [loading, setLoading] = React.useState(false);
   const redirectUri = searchParams.get('redirect') || searchParams.get('redirect_uri') || '';
   const appId = searchParams.get('app_id') || searchParams.get('client_id') || 'auth-center';
@@ -313,14 +332,14 @@ export function EmailLoginPage() {
     }).then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => ({})) })).then(({ ok, data }) => {
       if (controller.signal.aborted) return;
       if (ok && data?.redirect_to) window.location.replace(data.redirect_to);
-      else if (!ok && typeof data?.error === 'string' && data.error.toLowerCase().includes('permission')) setMessage(data.error);
+      else if (!ok && typeof data?.error === 'string' && data.error.toLowerCase().includes('permission')) showError(data.error);
     }).catch(() => null);
     return () => controller.abort();
   }, [redirectUri, appId, returnTo, addAccount, searchParams]);
 
   React.useEffect(() => {
     const error = searchParams.get('error');
-    if (error) setMessage(error === 'account_paused' ? 'This account is paused or disabled.' : error === 'no_permission' ? 'You do not have permission to access this application.' : error.replace(/_/g, ' '));
+    if (error) showError(signInErrors[error] ?? 'Sign-in could not be completed. Try again.');
   }, [searchParams]);
 
   React.useEffect(() => {
@@ -342,7 +361,7 @@ export function EmailLoginPage() {
       else localStorage.removeItem('sso_admin_auth');
       window.location.href = returnTo || data.redirect_to || target;
     } catch (error: any) {
-      setMessage(error.message);
+      showError(error.message);
       if (turnstile) {
         setTurnstile('');
         setTurnstileReset((value) => value + 1);
@@ -357,13 +376,13 @@ export function EmailLoginPage() {
     setMessage('');
     try {
       const data = await apiPost('/api/auth/login/otp/send', { email, turnstile_token: turnstile });
-      setMessage(data.message);
+      (setMessageTone('normal'), setMessage(data.message));
       setCodeSent(true);
       setResendCooldown(60);
       setTurnstile('');
       setTurnstileReset((value) => value + 1);
     } catch (error: any) {
-      setMessage(error.message);
+      showError(error.message);
       setTurnstile('');
       setTurnstileReset((value) => value + 1);
     } finally {
@@ -382,7 +401,7 @@ export function EmailLoginPage() {
       else localStorage.removeItem('sso_admin_auth');
       window.location.href = returnTo || data.redirect_to || target;
     } catch (error: any) {
-      setMessage(error.message);
+      showError(error.message);
     } finally {
       setLoading(false);
     }
@@ -413,7 +432,7 @@ export function EmailLoginPage() {
         ? `${redirectUri}${redirectUri.includes('?') ? '&' : '?'}token=${encodeURIComponent(data.token)}`
         : target);
     } catch (error: any) {
-      setMessage(error.message || 'Passkey login failed');
+      showError(error.message || 'Passkey login failed');
     } finally {
       setLoading(false);
     }
@@ -472,7 +491,7 @@ export function EmailLoginPage() {
         </form>
       )}
 
-      {message ? <div className="mt-4"><Notice>{message}</Notice></div> : null}
+      {message ? <div className="mt-4"><Notice tone={messageTone}>{message}</Notice></div> : null}
       <div className="mt-5 flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm">
         <Link to="/forgot-password" className="font-semibold text-[var(--primary)] no-underline">Forgot password</Link>
         <Link to="/register" className="font-semibold text-[var(--primary)] no-underline">Create account</Link>
