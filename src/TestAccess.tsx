@@ -263,6 +263,8 @@ export function AppPicker({
 }) {
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState(false);
+  // App lists from the admin API carry app_name; show it, with the ID as secondary text.
+  apps = apps.map((app) => ({ ...app, name: app.name || app.app_name || '' }));
   const allSelected = value.includes('*');
   const selectedApps = allSelected ? [{ app_id: '*', name: 'All apps' }] : apps.filter((app) => value.includes(app.app_id));
   const filteredApps = apps.filter((app) => `${app.app_id || ''} ${app.name || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -282,9 +284,9 @@ export function AppPicker({
     <div className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-soft)] p-3">
       <div className="flex flex-wrap gap-2">
         {selectedApps.length ? selectedApps.map((app) => (
-          <span key={app.app_id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
-            <span className="truncate">{app.app_id === '*' ? 'All apps' : app.app_id}</span>
-            <button type="button" onClick={() => toggleApp(app.app_id)} className="rounded-full p-0.5 hover:bg-blue-200" aria-label="Remove app">
+          <span key={app.app_id} title={app.app_id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--primary-border)] bg-[var(--primary-soft)] px-3 py-1 text-xs font-semibold text-[var(--primary-active)]">
+            <span className="truncate">{app.app_id === '*' ? 'All apps' : app.name || app.app_id}</span>
+            <button type="button" onClick={() => toggleApp(app.app_id)} className="rounded-full p-0.5 hover:bg-[var(--primary-border)]" aria-label={`Remove ${app.app_id === '*' ? 'All apps' : app.name || app.app_id}`} title="Remove">
               <X className="h-3 w-3" />
             </button>
           </span>
@@ -297,9 +299,10 @@ export function AppPicker({
       <div className="grid gap-2 sm:grid-cols-2">
         <button
           type="button"
+          aria-pressed={allSelected}
           onClick={() => toggleApp('*')}
           className={`flex items-center justify-between rounded-[var(--radius-md)] border px-3 py-2 text-sm font-semibold ${
-            allSelected ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
+            allSelected ? 'border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--primary-active)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
           }`}
         >
           All apps
@@ -311,19 +314,20 @@ export function AppPicker({
             <button
               key={app.app_id}
               type="button"
+              aria-pressed={checked}
               onClick={() => toggleApp(app.app_id)}
               className={`flex min-w-0 items-center justify-between gap-2 rounded-[var(--radius-md)] border px-3 py-2 text-left text-sm font-semibold ${
-                checked ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
+                checked ? 'border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--primary-active)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
               }`}
             >
-              <span className="min-w-0 break-all">{app.app_id}</span>
+              <span className="min-w-0"><span className="block truncate">{app.name || app.app_id}</span>{app.name && app.name !== app.app_id ? <span className="block break-all text-xs font-normal text-[var(--text-tertiary)]">{app.app_id}</span> : null}</span>
               {checked ? <Check className="h-4 w-4 shrink-0" /> : null}
             </button>
           );
         })}
       </div>
       {filteredApps.length > 6 ? (
-        <button type="button" onClick={() => setExpanded((current) => !current)} className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600">
+        <button type="button" onClick={() => setExpanded((current) => !current)} className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--primary)]">
           {expanded ? 'Show fewer' : `Show ${filteredApps.length - 6} more`}
           {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </button>

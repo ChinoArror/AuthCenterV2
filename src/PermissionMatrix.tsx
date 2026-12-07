@@ -176,9 +176,15 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
         }),
       });
       if (res.ok) {
+        toast(form.enabled ? 'Access and limits saved.' : 'Access closed.');
         await load();
         await openDetail(detail.user.uuid, detail.app.app_id);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || data.message || 'The change could not be saved. Try again.');
       }
+    } catch {
+      toast.error('The change could not be saved. Check your connection and try again.');
     } finally {
       setSaving(false);
     }
@@ -191,9 +197,10 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
       body: JSON.stringify({ user_id: detail.user.uuid, app_id: detail.app.app_id }),
     });
     if (res.ok) {
+      toast('Default limits restored.');
       await load();
       await openDetail(detail.user.uuid, detail.app.app_id);
-    }
+    } else toast.error('The default limits could not be restored. Try again.');
   };
 
   const selectedUserIds = Object.entries(selectedUsers).filter(([, enabled]) => enabled).map(([id]) => id);

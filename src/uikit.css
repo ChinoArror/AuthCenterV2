@@ -231,7 +231,8 @@ button[aria-busy='true'] { cursor: progress; }
 
 
 /* ---------- Modal (destructive and important confirmations) ---------- */
-dialog.ui-modal { padding: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); inline-size: min(32rem, calc(100vw - 2rem));
+/* margin: auto restores the centring that the Tailwind base reset removes from modal dialogs. */
+dialog.ui-modal { position: fixed; inset: 0; margin: auto; block-size: fit-content; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); inline-size: min(32rem, calc(100vw - 2rem));
   max-block-size: calc(100dvh - 2rem); background: var(--surface); color: var(--text-primary); box-shadow: var(--shadow-overlay); }
 dialog.ui-modal::backdrop { background: var(--overlay); backdrop-filter: blur(2px); }
 .ui-modal-inner { display: grid; grid-template-rows: auto 1fr auto; max-block-size: calc(100dvh - 2rem); }
