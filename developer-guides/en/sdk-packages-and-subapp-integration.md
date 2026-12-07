@@ -8,7 +8,7 @@ Existing Apps remain Legacy until an administrator converts them. Adapt the SubA
 
 App IDs, user UUIDs, historical permissions and verified permanent entitlements survive conversion. A historical permission alone does not establish a paid entitlement. Billing authorizes V2 commercial access and meters usage. Verify ordinary sign-in, grandfathered access, session revocation and background renewal during each App cutover.
 
-The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin Auth, Billing and Storage to `0.1.0-alpha.2`. Pin the other four packages to `0.1.0-alpha.1`.
+The seven packages use the private `aryuki-dev` GitHub Packages registry, `https://npm.pkg.github.com`. Pin Auth, Billing and Storage to `0.1.0-alpha.3`, AI to `0.1.0-alpha.2`, and Shared Types, Transfer Client and Storage Vue to `0.1.0-alpha.1`.
 
 | Package | Use | Aryuki dependencies |
 | --- | --- | --- |
@@ -34,14 +34,14 @@ PowerShell:
 
 ```powershell
 npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.3 @aryuki-dev/billing-sdk@0.1.0-alpha.3
 ```
 
 Git Bash:
 
 ```bash
 npm login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
+npm install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.3 @aryuki-dev/billing-sdk@0.1.0-alpha.3
 ```
 
 For Cloudflare Workers Builds, add the build secret `GITHUB_PACKAGES_TOKEN` with value `<READ_PACKAGES_PAT>` and commit the lockfile and the following variable reference in `.npmrc`.
@@ -53,18 +53,18 @@ For Cloudflare Workers Builds, add the build secret `GITHUB_PACKAGES_TOKEN` with
 
 ## Connect a SubApp
 
-1. Register the App ID, exact HTTPS callbacks and audience. Provision an independent service credential in the SubApp Worker.
+1. Register the App ID, exact HTTPS callbacks and audience. Provision an independent service credential in the SubApp Worker. An App with storage stays **Waiting for Billing** until the Billing storage policy its registration names exists: create it in Billing under **Storage → Create policy**, then choose **Retry Billing sync** on the App's page in AuthCenter.
 2. Use `AuthClient.authorizeUrl(origin,{redirectUri,state,challenge})` with PKCE S256. Validate state before calling `exchange({code,verifier,redirectUri},options)`. The BFF stores the returned `SessionGrant` server-side and sets a Secure, HttpOnly host-only cookie.
 3. Use `refresh(refreshToken,requestId,options)` with the same request ID for concurrent retries and `revoke({scope},options)` for logout. Read `verifyUserToken(options,scope?)` and `getAppConfig(options)` for scope and audience evidence. CLI Test Access uses `exchangeTestAccess({name,secret,targetSubapp?},options)` and legacy clients can call `verifyLegacy(token,options)`.
-4. Pass a service credential and the matching user access token to Billing. `usage(options)` returns `UsageSummary`; `entitlements(options)` and `listModels(options,capability?)` return `{items}`. On the Billing browser origin, `BillingBrowserClient.checkout({price_code,quantity,operation_id},signal?)` returns an order ID and hosted URL. `BillingBrowserClient.portal(signal?)` returns a hosted URL. Availability depends on the environment. `AiClient.generate({input,model_code?,operation_id},options)` returns `{request_id,text}`; `stream(input,options)` yields typed SSE events.
-5. For files, call `storagePolicy(appId,options)`, then `reserveAttachment`, `commitAttachment`, `renewAttachment` or `releaseAttachment` with the operation ID. The SubApp Worker uses `createStorageHandler({appId,db,adapter,billing,authenticate})` and its own bucket. The browser can use `TransferClient` and optionally `StorageUploader` with `UploadController` and `@aryuki-dev/storage-vue/style.css`.
+4. Billing account data belongs to the person's Billing session. `usage(options)`, `entitlements(options)` and `subscriptions(options)` accept the Billing browser session or a token issued to the Billing client, and refuse an App's user token with `authentication_required`, even with the App's service credential. Show this data on Billing and link to it (see **Billing links** below). On the Billing browser origin, `BillingBrowserClient.checkout({price_code,quantity,operation_id},signal?)` returns an order ID and hosted URL, and `BillingBrowserClient.portal(signal?)` returns a hosted URL; availability depends on the environment. For App metering, call `meterBalance`, `reserveMeter`, `commitMeter` and `releaseMeter` with the App service credential and the user's App token (scope `meter:report`). For App AI, `listModels(options,capability?)`, `AiClient.generate({input,model_code?,operation_id},options)` (returns `{request_id,text}`) and `stream(input,options)` (typed SSE events) are authorized for the App only when the request carries the header `x-aryuki-app-id: <App ID>` and the App has the `ai:generate` scope. The alpha SDKs do not send this header: pass `HttpTransport` a fetch function that adds it. Without the header the call is treated as a Billing account call and an App token is refused.
+5. For files, call `storagePolicy(appId,options)`, then `reserveAttachment`, `commitAttachment`, `renewAttachment` or `releaseAttachment` with the operation ID. Operation IDs use letters, digits, `-` and `_` (up to 96 characters). The person needs storage capacity, bought or gifted in Billing; otherwise `reserveAttachment` returns `storage_quota_exceeded`. Billing applies commits and releases immediately (`storageBreakdown` shows them); the administrator's usage totals are updated by Billing's scheduled job and can lag by a few minutes. The SubApp Worker uses `createStorageHandler({appId,db,adapter,billing,authenticate})` and its own bucket. The browser can use `TransferClient` and optionally `StorageUploader` with `UploadController` and `@aryuki-dev/storage-vue/style.css`.
 6. As administrator, run a same-origin `POST /admin/apps/{id}/integration-check`, then use GET to read the last report. The Billing internal binding provides Registry and policy evidence at `GET /v1/internal/apps/{id}/catalog-status`. Review unknown or failed checks with the App owner. Reports are advisory and leave deployment and App state under owner control.
 
 Use `HttpTransport('https://accounts.aryuki.com')` for an HTTP Auth client, or pass a Worker binding as `ServiceBindingTransport(env.AUTH_SERVICE, 'https://accounts.aryuki.com')`. Both accept `RequestOptions` with optional access and service tokens, idempotency and correlation IDs, and an abort signal. TypeScript signatures ship with each package. `ApiError` includes `status`, `code`, `requestId`, `retryable` and `retryAfter`. Common codes include `invalid_client`, `invalid_grant`, `authentication_required`, `STORAGE_QUOTA_EXCEEDED`, `UPLOAD_SESSION_EXPIRED`, `IDEMPOTENCY_CONFLICT`, `BILLING_UNAVAILABLE` and `portal_unavailable`. Reauthenticate on 401, check authorization on 403, reconcile a conflict on 409, and respect retry details on 429 and 503.
 
 ## Run a local integration
 
-Install shared-types, auth-sdk and billing-sdk from the commands above. Save the following as `example.mjs` and run `node example.mjs`. Both transports operate on synthetic data.
+Install shared-types, auth-sdk and billing-sdk from the commands above. Save the following as `example.mjs` and run `node example.mjs`. It exchanges a code and reads the person's storage the way a SubApp does, through both transports, against a stand-in that checks the headers; no network is used.
 
 ```js
 import assert from 'node:assert/strict';
@@ -72,14 +72,18 @@ import { HttpTransport, ServiceBindingTransport } from '@aryuki-dev/shared-types
 import { AuthClient } from '@aryuki-dev/auth-sdk';
 import { BillingClient } from '@aryuki-dev/billing-sdk';
 
+// A stand-in for Auth Center and Billing: it checks the headers a SubApp must send.
 async function fetchFixture(request) {
   const { pathname } = new URL(request.url);
-  if (pathname === '/v2/auth/token') return Response.json({
+  const service = request.headers.get('x-aryuki-service-authorization');
+  if (pathname === '/v2/auth/token' && service === 'Bearer fixture-service') return Response.json({
     access_token: 'fixture-access', refresh_token: 'fixture-refresh',
     token_type: 'Bearer', expires_in: 900,
   });
-  if (pathname === '/v1/me/entitlements' && request.headers.get('authorization') === 'Bearer fixture-access') {
-    return Response.json({ items: [{ app_id: 'demo', access: true }] });
+  if (pathname === '/v1/storage/breakdown' && service === 'Bearer fixture-service'
+      && request.headers.get('authorization') === 'Bearer fixture-access') {
+    return Response.json({ used_bytes: 1040, reserved_bytes: 0, limit_bytes: 1073741824,
+      available_bytes: 1073740784, overage_bytes: 0, overage_with_reservations_bytes: 0 });
   }
   return Response.json({ code: 'not_found' }, { status: 404 });
 }
@@ -91,8 +95,9 @@ for (const transport of [
     { code: 'fixture-code', verifier: 'fixture-verifier', redirectUri: 'https://app.example.invalid/callback' },
     { serviceToken: 'fixture-service' },
   );
-  const { items } = await new BillingClient(transport).entitlements({ accessToken: grant.access_token });
-  assert.equal(items[0].access, true);
+  const usage = await new BillingClient(transport).storageBreakdown('demo',
+    { serviceToken: 'fixture-service', accessToken: grant.access_token });
+  assert.equal(usage.used_bytes, 1040);
 }
 console.log('Both transports passed');
 ```
@@ -100,6 +105,7 @@ console.log('Both transports passed');
 ## Updating and publishing
 
 Pin a compatible package set and test persisted sessions, idempotent operations, HTTP and binding integration before upgrading. Use SemVer and keep existing published versions. Obtain authorization for each new release. Build, test, pack and inspect the archives, then publish shared-types first, followed by its consumers in dependency order. For this alpha series, use `npm publish ./artifacts/<tarball>.tgz --registry=https://npm.pkg.github.com --access=restricted --tag=alpha`. Verify each version with an independent install from GitHub Packages.
+
 ## Billing links, callbacks and App versions
 
 Use `https://billing.aryuki.com/user` for billing, subscription, usage and purchase links. Named workspace targets include `?view=usage`, `?view=subscriptions`, `?view=transactions`, `?view=apps` and `?view=storage`. Billing resolves the workspace using its own administrator grants. Its public home and store are `/` and `/store`.

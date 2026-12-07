@@ -200,6 +200,7 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
           <td className="num">{item.api_call_count || 0}{item.max_api_calls_per_session ? <span className="subtle-text"> / {item.max_api_calls_per_session} per session</span> : null}</td>
           <td className="nowrap"><span title={formatDate(item.expires_at)}>{formatDate(item.expires_at, false)}</span><span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>{relativeTime(item.expires_at)}</span></td>
           <td className="actions"><span className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+            <a className="btn btn-ghost btn-sm" href={`/dev/@${encodeURIComponent(item.name)}`} aria-label={`Activity and secret for ${item.name}`}>Activity</a>
             <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy === item.id} onClick={() => open('edit', item)}>Edit</button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy === item.id} onClick={() => void act(item, 'rotate')}>Rotate secret</button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={rowBusy === item.id || !item.active_session_count} title={item.active_session_count ? undefined : 'No active sessions'} onClick={() => void act(item, 'revoke')}>Sign out</button>

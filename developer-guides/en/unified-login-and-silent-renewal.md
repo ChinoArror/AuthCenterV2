@@ -32,7 +32,7 @@ Signing out or forcibly revoking a device revokes its D1 session; `/api/verify` 
 
 Google and GitHub are always offered on the sign-in page. Linked identities sign in directly; new identities enter Auth Center's external-registration flow. Existing users should choose a provider in **Bind other account** from their profile; an admin can start a binding for a selected user from the user detail page. Do not construct, store, or forward obsolete `/:uuid/ssoconnect`, `/sso-binding`, or copied binding links.
 
-The sign-in form now expands password controls after entering an email or username. This changes only Auth Center's UI, not the subapp callback, JWT verification, or silent-renewal contract. Unlinking Google or GitHub removes only that provider association, not the Auth Center email. Continue to key business data by UUID.
+The sign-in form shows the email-or-username and password fields together, with passkey and email-code sign-in always available. This changes only Auth Center's UI, not the subapp callback, JWT verification, or silent-renewal contract. Unlinking Google or GitHub removes only that provider association, not the Auth Center email. Continue to key business data by UUID.
 
 On 2026-09-30, legacy Google/GitHub bindings, including old `github_id` relations, were cleared. Affected users must link their accounts again; UUIDs, permissions, and existing assets are unchanged. **Do not rerun the legacy OAuth migration SQL that repopulates GitHub bindings in production.**
 

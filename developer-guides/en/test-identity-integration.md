@@ -33,7 +33,7 @@ Human testers can open it, press **START**, and choose from the identity's actua
 
 ## Dashboard controls
 
-Use Dashboard > Test Access to create, enable, disable, delete, or edit identities. The detail route is `/dev/@name`; it shows allowed apps, data permissions, API per session, a secret-copy control, and real activity. Dashboard > Register opens a register-code detail dialog with its app permissions, cookie duration, use state, and user. Sensitive-confirmation and edit dialogs sit above the dashboard header; on mobile, only the dialog scrolls.
+Dashboard > Test Access lists every identity with its apps, data scope and granted permissions, status, active sessions, API calls and expiry, with search and filters (active, disabled, expiring within a day). Create or edit an identity in the side sheet; choosing a scope shows the permissions it grants, and any scope that includes private data needs an explicit acknowledgement. Row actions are **Activity** (the `/dev/@name` page with allowed apps, data permissions, API calls per session, a secret-copy control and real activity), **Edit**, **Rotate secret**, **Sign out** (ends its active sessions), **Enable**/**Disable** and **Delete**; rotating and deleting ask for confirmation. The new secret is shown once after creation or rotation.
 
 ## JWT fields and legacy compatibility
 
