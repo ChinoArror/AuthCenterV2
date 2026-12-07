@@ -26,11 +26,11 @@ const roleOptions = ROLE_OPTIONS.map(value => ({ value, label: value === 'admin'
 function validate(form: TestIdentityForm, creating: boolean) {
   const e: Record<string, string> = {};
   if (creating) {
-    if (!/^[a-z0-9][a-z0-9_-]{2,39}$/.test(form.name)) e.name = '3–40 lowercase letters, digits, - or _, for example demo-tester.';
+    if (!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(form.name)) e.name = '2–63 lowercase letters, digits, - or _, for example demo-tester.';
     if (!form.expires_at) e.expires = 'Choose when the identity stops working.';
     else if (new Date(`${form.expires_at}T23:59:59`).getTime() <= Date.now()) e.expires = 'Choose a date in the future.';
     const ttl = Number(form.one_time_token_ttl_seconds);
-    if (!(Number.isInteger(ttl) && ttl >= 10 && ttl <= 600)) e.url_ttl = 'Enter 10–600 seconds.';
+    if (!(Number.isInteger(ttl) && ttl >= 15 && ttl <= 600)) e.url_ttl = 'Enter 15–600 seconds.';
   }
   if (!form.allowed_subapps.length) e.apps = 'Choose at least one App.';
   if (form.max_api_calls_per_session !== '' && !(Number.isInteger(Number(form.max_api_calls_per_session)) && Number(form.max_api_calls_per_session) > 0)) e.api = 'Enter a whole number greater than 0, or leave empty for no limit.';
@@ -80,8 +80,8 @@ function IdentityForm({ form, setForm, apps, errors, creating }: { form: TestIde
         <Field label="Session length" hint={creating ? 'How long one test sign-in lasts.' : 'Fixed at creation.'} required>{({ id }) =>
           creating ? <Select id={id} label="Session length" value={form.session_ttl_minutes} onChange={value => setForm({ ...form, session_ttl_minutes: Number(value) })} options={sessionOptions} />
             : <input id={id} className="input" readOnly value={`${form.session_ttl_minutes} minutes`} />}</Field>
-        <Field label="Sign-in link lifetime (seconds)" hint={creating ? 'How long a one-time sign-in link stays valid. 10–600.' : 'Fixed at creation.'} required error={errors.url_ttl}>{({ id, describedBy, invalid }) =>
-          <input id={id} className="input" type="number" min={10} max={600} readOnly={!creating} value={form.one_time_token_ttl_seconds} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, one_time_token_ttl_seconds: e.target.value })} />}</Field>
+        <Field label="Sign-in link lifetime (seconds)" hint={creating ? 'How long a one-time sign-in link stays valid. 15–600.' : 'Fixed at creation.'} required error={errors.url_ttl}>{({ id, describedBy, invalid }) =>
+          <input id={id} className="input" type="number" min={15} max={600} readOnly={!creating} value={form.one_time_token_ttl_seconds} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, one_time_token_ttl_seconds: e.target.value })} />}</Field>
         <Field label="API calls per session" hint="Leave empty for no limit." optional error={errors.api}>{({ id, describedBy, invalid }) =>
           <input id={id} className="input" type="number" min={1} value={form.max_api_calls_per_session} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, max_api_calls_per_session: e.target.value })} />}</Field>
       </div>
@@ -118,6 +118,16 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
   const open = (mode: 'create' | 'edit', target?: Identity) => {
     const next = mode === 'create' ? emptyForm(apps) : formFromIdentity(target);
     setForm(next); setInitial(JSON.stringify(next)); setErrors({}); setAcknowledged(false); setSheet({ mode, target });
+  };
+  // Corrected fields lose their error at once; errors that still apply stay until the next save attempt.
+  const updateForm = (next: TestIdentityForm) => {
+    setForm(next);
+    setErrors(prev => {
+      const keys = Object.keys(prev).filter(k => k !== 'form' && k !== 'risk');
+      if (!keys.length) return prev;
+      const fresh = validate(next, sheet?.mode === 'create');
+      return { ...Object.fromEntries(keys.filter(k => fresh[k]).map(k => [k, fresh[k]])), ...(prev.risk ? { risk: prev.risk } : {}) };
+    });
   };
   const risks = riskReasons(form);
   const save = async () => {
@@ -205,11 +215,11 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setSheet(null)}>Cancel</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : sheet?.mode === 'edit' ? 'Save changes' : 'Create test identity'}</button></>}>
       {errors.form && <p className="callout" data-tone="danger" role="alert">{errors.form}</p>}
-      <IdentityForm form={form} setForm={setForm} apps={apps} errors={errors} creating={sheet?.mode === 'create'} />
+      <IdentityForm form={form} setForm={updateForm} apps={apps} errors={errors} creating={sheet?.mode === 'create'} />
       {risks.length > 0 && <section className="callout" data-tone="warning" aria-labelledby="risk-title">
         <div className="callout-body"><strong id="risk-title">Review these risks</strong>
           <ul style={{ margin: '4px 0 8px', paddingLeft: 18 }}>{risks.map(reason => <li key={reason}>{reason}</li>)}</ul>
-          <label className="check risk-ack"><input type="checkbox" checked={acknowledged} aria-invalid={Boolean(errors.risk)} onChange={e => setAcknowledged(e.target.checked)} /><span>I understand and this test needs these permissions.</span></label>
+          <label className="check risk-ack"><input type="checkbox" checked={acknowledged} aria-invalid={Boolean(errors.risk)} onChange={e => { setAcknowledged(e.target.checked); setErrors(({ risk: _risk, ...rest }) => rest); }} /><span>I understand and this test needs these permissions.</span></label>
           {errors.risk && <span className="field-error" role="alert">{errors.risk}</span>}</div></section>}
     </Sheet>
     <AnimatePresence>{secret ? <SecretPanel result={secret} onClose={() => setSecret(null)} /> : null}</AnimatePresence>

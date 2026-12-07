@@ -91,7 +91,7 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
     <PageHeader title="Registration" description="Who can create an account, how long new accounts stay signed in, and how sign-up is protected from abuse." />
     {error && <p className="callout" data-tone="warning" role="status">{error} <button type="button" className="link-button" onClick={() => void load()}>Try again</button></p>}
     <div className="reg-map" aria-label="Where registration is decided">
-      <div><strong>Who can sign up</strong><span>Deployment rules plus the public sign-up switch below.</span></div>
+      <div><strong>Who can sign up</strong><span>Deployment rules, the public sign-up switch, and emailed invitations.</span></div>
       <div><strong>Session length</strong><span>How long a new account stays signed in by default.</span></div>
       <div><strong>Abuse protection</strong><span>Limits per network and the conditional “Confirm you’re human” step.</span></div>
       <div><strong>What new accounts receive</strong><span>Billing Registration gifts. <a href={billingUrl('/dash/registration-gifts')}>Open in Billing <ExternalLink size={12} aria-hidden="true" /></a></span></div>
@@ -103,10 +103,10 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
           <div className="kv-grid">
             <div className="kv-row"><span>Registration mode</span><span>{modeLabel[rules.mode] ?? rules.mode}{rules.mode === 'time_window' && <> · {rules.start_at ? formatDate(rules.start_at) : 'now'} – {rules.end_at ? formatDate(rules.end_at) : 'no end'}</>}</span></div>
             <div className="kv-row"><span>Allowed email domains</span><span className="mono">{rules.allowed_email_domains_hint || 'Any'}</span></div>
-            <div className="kv-row"><span>Sign-up with a code when closed</span><span>{rules.invite_registration_allowed ? 'Allowed' : 'Not allowed'}</span></div>
-            <div className="kv-row"><span>Right now</span><StatusBadge status={rules.email_registration_allowed && settings.external ? 'active' : 'paused'} label={rules.email_registration_allowed && settings.external ? 'Anyone with an allowed email can sign up' : 'Only codes and invitations'} /></div>
+            <div className="kv-row"><span>Sign-up with an emailed invitation when closed</span><span>{rules.invite_registration_allowed ? 'Allowed' : 'Not allowed'}</span></div>
+            <div className="kv-row"><span>Right now</span><StatusBadge status={rules.email_registration_allowed && settings.external ? 'active' : 'paused'} label={rules.email_registration_allowed && settings.external ? 'Anyone with an allowed email can sign up' : 'Only people you invite'} /></div>
           </div>
-          <label className="switch-row"><span className="switch-row-copy"><strong>Public sign-up</strong><span>When off, only people with a registration code or an invitation can create an account, even if the deployment allows open registration.{!rules.email_registration_allowed && settings.external ? ' The deployment currently keeps registration closed, so this switch has no effect until it opens.' : ''}</span></span>
+          <label className="switch-row"><span className="switch-row-copy"><strong>Public sign-up</strong><span>When off, only people you invite by email can create an account, even if the deployment allows open registration.{!rules.email_registration_allowed && settings.external ? ' The deployment currently keeps registration closed, so this switch has no effect until it opens.' : ''}</span></span>
             <input type="checkbox" role="switch" className="switch" checked={settings.external} onChange={e => setSettings({ ...settings, external: e.target.checked })} /></label>
         </div>
       </section>
@@ -115,14 +115,14 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
           <div className="panel-head"><div><h2>Session length</h2><p>Applies to accounts created from now on.</p></div></div>
           <div className="panel-body">
             <Field label="New accounts stay signed in for (days)" hint="1–365. Existing accounts keep their own setting; administrators can change it per person in Users." required error={fieldErrors.days}>{({ id, describedBy, invalid }) =>
-              <input id={id} className="input" type="number" min={1} max={365} style={{ maxWidth: '8rem' }} value={settings.days} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setSettings({ ...settings, days: Number(e.target.value) })} />}</Field>
+              <input id={id} className="input" type="number" min={1} max={365} style={{ maxWidth: '8rem' }} value={settings.days} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => { setSettings({ ...settings, days: Number(e.target.value) }); setFieldErrors(({ days: _days, ...rest }) => rest); }} />}</Field>
           </div>
         </section>
         <section className="panel">
           <div className="panel-head"><div><h2>Abuse protection</h2><p>{rules.turnstile_site_key ? 'Human verification is configured.' : 'Human verification is not configured for this deployment, so no human check can be asked for.'}</p></div></div>
           <div className="panel-body stack-sm">
             <Field label="Google and GitHub sign-ups before a human check (per network, per hour)" hint="0 asks every time. Email sign-up always allows a few attempts per network before asking." required error={fieldErrors.threshold}>{({ id, describedBy, invalid }) =>
-              <input id={id} className="input" type="number" min={0} max={1000} style={{ maxWidth: '8rem' }} value={settings.threshold} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setSettings({ ...settings, threshold: Number(e.target.value) })} />}</Field>
+              <input id={id} className="input" type="number" min={0} max={1000} style={{ maxWidth: '8rem' }} value={settings.threshold} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => { setSettings({ ...settings, threshold: Number(e.target.value) }); setFieldErrors(({ threshold: _threshold, ...rest }) => rest); }} />}</Field>
             <p className="subtle-text">Deployment limits: {rules.limits.max_registrations_per_ip_per_hour} sign-ups per network per hour, {rules.limits.max_registrations_per_ip_per_day} per day, {rules.limits.max_global_registrations_per_day} in total per day, {rules.limits.max_verify_emails_per_email_per_day} verification emails per address per day.</p>
           </div>
         </section>
@@ -134,7 +134,7 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
       </div>
     </>}
     <section className="panel">
-      <div className="panel-head"><div><h2>Registration codes (legacy)</h2><p>Codes issued before Registration gifts moved to Billing. They still let someone sign up while public sign-up is off, but no longer grant App access. New codes are created in Billing.</p></div>
+      <div className="panel-head"><div><h2>Registration codes (legacy)</h2><p>Codes issued before Registration gifts moved to Billing. While public sign-up is off, a code works only through an emailed invitation (Invite). Codes no longer grant App access; new codes are created in Billing.</p></div>
         <a className="btn btn-secondary btn-sm" href={billingUrl('/dash/registration-gifts')}>Create codes in Billing <ExternalLink size={13} aria-hidden="true" /></a></div>
       <div className="panel-body stack-sm">
         <div className="toolbar">

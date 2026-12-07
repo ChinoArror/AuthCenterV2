@@ -22,9 +22,19 @@ Aryuki Account administration opens at `accounts.aryuki.com/dash` for administra
 
 Select **Create user**, enter the full name, username and an initial password, choose how long the person stays signed in, and save. The person signs in with the username and password and can add an email address and passkeys later.
 
-## Registration codes {#registration-codes}
+## Registration {#registration-codes}
 
-While public sign-up is closed, people can create an account with a code you issue. Open **Registration codes** to create codes limited by number of uses, time and App, and to see how often each was used.
+Open **Registration** to see who can sign up and to change the settings you control:
+
+| Setting | Where it is decided |
+| --- | --- |
+| Registration mode, allowed email domains, per-network limits | The deployment configuration (read-only here) |
+| Public sign-up | The **Public sign-up** switch on this page |
+| How long new accounts stay signed in | **Session length** on this page |
+| Google and GitHub sign-ups before a human check | **Abuse protection** on this page |
+| What a new account receives | **Registration gifts** in Billing |
+
+While sign-up is closed, a person can only create an account from an emailed invitation: choose **Invite** next to an available legacy registration code and enter their email. The invitation reserves the code for 7 days. Legacy codes can also be paused, resumed or deleted. New codes are not created here any more; use Registration gifts in Billing.
 
 > [!NOTE]
 > New accounts no longer receive App permissions from Aryuki Account. Gifts for new accounts are set up under **Registration gifts** in Billing. Legacy App permissions already granted are unchanged.
