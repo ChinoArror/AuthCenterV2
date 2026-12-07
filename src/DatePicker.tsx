@@ -47,6 +47,9 @@ export default function DatePicker({
     if (!controlled) setInternal(next);
     onChange?.(next);
   };
+  // Disabled days can't take focus: keep the focused day within min/max (opening on a disabled today, or arrowing onto a
+  // disabled day, otherwise left keyboard focus on the trigger).
+  const clamp = (d: Date) => (min && iso(d) < min ? parseDateValue(min) || d : max && iso(d) > max ? parseDateValue(max) || d : d);
   const focusDay = (d: Date) => requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>(`[data-date="${iso(d)}"]`)?.focus());
   const place = () => {
     const rect = trigger.current?.getBoundingClientRect();
@@ -61,7 +64,7 @@ export default function DatePicker({
     if (!el) return;
     const onToggle = (event: Event) => {
       if ((event as ToggleEvent).newState === 'open') {
-        const start = parseDateValue(selected) || new Date();
+        const start = clamp(parseDateValue(selected) || new Date());
         setFocus(start); place(); focusDay(start);
       }
     };
@@ -72,7 +75,8 @@ export default function DatePicker({
   const move = (byDays: number, byMonths = 0) => {
     const d = new Date(focus);
     if (byMonths) d.setMonth(d.getMonth() + byMonths); else d.setDate(d.getDate() + byDays);
-    setFocus(d); focusDay(d);
+    const next = clamp(d);
+    setFocus(next); focusDay(next);
   };
   const choose = (d: Date) => {
     if (disabled(d)) return;
