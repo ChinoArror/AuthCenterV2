@@ -1582,9 +1582,12 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const meta: any = safeJson(record.metadata);
     const newEmail = normalizeEmail(record.email || meta.new_email);
     if (!newEmail) return c.redirect('/account/security?email_change=failed');
-    await c.env.DB.prepare('UPDATE users SET email = ?, email_verified = 1, updated_at = ? WHERE uuid = ? OR id = ?').bind(newEmail, nowIso(), record.user_id, record.user_id).run();
+    // The notice goes to the previous address: that owner is the one who must learn about the change (it may be a
+    // takeover). Read the account before updating it; the new address has just proven control through this link.
     const user: any = await findUserByUuid(c, record.user_id);
-    if (user?.email) await enqueueEmail(c, user.email, 'email_changed', { username: user.username, new_email: newEmail, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
+    const previousEmail = normalizeEmail(user?.email || meta.old_email || '');
+    await c.env.DB.prepare('UPDATE users SET email = ?, email_verified = 1, updated_at = ? WHERE uuid = ? OR id = ?').bind(newEmail, nowIso(), record.user_id, record.user_id).run();
+    if (previousEmail && previousEmail !== newEmail) await enqueueEmail(c, previousEmail, 'email_changed', { username: user.username, new_email: newEmail, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     await logAudit(c, 'email_change_success', true, { new_email_domain: emailDomain(newEmail) }, record.user_id);
     return c.redirect('/account/security?email_change=success');
   });
