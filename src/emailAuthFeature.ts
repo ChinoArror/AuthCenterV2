@@ -296,12 +296,16 @@ export async function releaseExpiredRegisterInvites(env: any) {
 
 async function findRegisterCode(c: Ctx, plainCode: string) {
   await releaseExpiredRegisterInvites(c.env);
-  const codeHash = await hashSecret(c, plainCode);
+  // New codes are stored as 8 upper-case characters and shown as XXXX-XXXX; accept them typed in any case, with or
+  // without the dash. Older codes are matched exactly as before.
+  const raw = String(plainCode || '').trim();
+  const compact = raw.toUpperCase().replace(/[\s-]/g, '');
+  const codeHash = await hashSecret(c, raw);
   return c.env.DB.prepare(`
     SELECT * FROM register_codes
-    WHERE code_hash = ? OR code = ?
+    WHERE code_hash = ? OR code = ? OR (length(?) = 8 AND code = ?)
     LIMIT 1
-  `).bind(codeHash, plainCode).first();
+  `).bind(codeHash, raw, compact, compact).first();
 }
 
 export function registerCodeUnavailable(record: any) {
@@ -1326,7 +1330,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const email = normalizeEmail(identifier);
     const password = String(body.password || '');
     const generic = 'The email address or password is incorrect.';
-    if (!identifier || !password) return c.json({ ok: false, message: generic }, 401);
+    if (!identifier || !password) return c.json({ ok: false, code: 'invalid_credentials', message: generic }, 401);
     const adminEmail = normalizeEmail(c.env.ADMIN_EMAIL || '');
     const isAdminIdentifier =
       identifier.toLowerCase() === String(c.env.ADMIN_USERNAME || 'admin').toLowerCase()
@@ -1350,9 +1354,9 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (!user) {
       await recordFailure(c, 'login');
       await logAudit(c, 'login_failed', false, { method: 'email' }, userId);
-      return c.json({ ok: false, message: generic }, 401);
+      return c.json({ ok: false, code: 'invalid_credentials', message: generic }, 401);
     }
-    if (credential?.locked_until && Date.parse(credential.locked_until) > Date.now()) return c.json({ ok: false, message: 'Too many failed sign-in attempts. Try again later.' }, 423);
+    if (credential?.locked_until && Date.parse(credential.locked_until) > Date.now()) return c.json({ ok: false, code: 'account_locked', message: 'Too many failed sign-in attempts. For your security, sign-in is paused for this account for a while. Try again later or reset your password.', locked_until: credential.locked_until }, 423);
     const valid = await verifyPasswordV2(c, password, credential?.password_hash, user.password_salt, user.password_hash);
     if (!valid) {
       const failedCount = Number(credential?.failed_login_count || 0) + 1;
@@ -1361,17 +1365,18 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       await logAudit(c, failedCount >= 5 ? 'account_locked' : 'login_failed', false, { method: 'email', failed_count: failedCount }, user.uuid || user.id);
       await recordFailure(c, 'login');
       if (failedCount >= 5) await assessRisk(c, user.uuid || user.id, null, 'signin_failed');
-      return c.json({ ok: false, message: generic }, 401);
+      return c.json({ ok: false, code: 'invalid_credentials', message: generic }, 401);
     }
     if (user.status !== 'active') {
       const message = user.status === 'paused' || user.status === 'disabled' ? 'This account is paused or disabled.' : user.status === 'pending' ? 'Please verify your email before signing in.' : 'This account is unavailable.';
+      const code = user.status === 'paused' || user.status === 'disabled' ? 'account_paused' : user.status === 'pending' ? 'email_unverified' : 'account_unavailable';
       await logAudit(c, 'login_failed', false, { method: 'email', reason: user.status }, userId);
-      return c.json({ ok: false, message }, 403);
+      return c.json({ ok: false, code, message }, 403);
     }
-    if (email && !user.email_verified) return c.json({ ok: false, message: 'Please verify your email before signing in.' }, 403);
+    if (email && !user.email_verified) return c.json({ ok: false, code: 'email_unverified', message: 'Please verify your email before signing in.' }, 403);
     if (body.app_id && body.app_id !== 'auth-center' && user.role !== 'admin') {
       const permission = await c.env.DB.prepare('SELECT 1 FROM user_apps WHERE uuid = ? AND app_id = ? AND COALESCE(enabled, 1) = 1').bind(user.uuid || user.id, body.app_id).first();
-      if (!permission) return c.json({ ok: false, message: 'You do not have permission to access this application.' }, 403);
+      if (!permission) return c.json({ ok: false, code: 'no_permission', message: 'You do not have permission to access this application.' }, 403);
     }
     await c.env.DB.prepare('UPDATE user_credentials SET failed_login_count = 0, locked_until = NULL WHERE user_id = ?').bind(user.uuid || user.id).run();
     markSignInProof(c, 'password');
@@ -1891,20 +1896,34 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     return c.json({ ok: true, message: 'Invitation sent.', expires_at: expiresAt, expires_at_display: formatInviteExpiry(expiresAt) });
   });
 
+  // Registration codes create accounts and nothing else (gifts are Billing gift codes). Short, unambiguous codes
+  // (8 characters, shown as XXXX-XXXX); several at once; optional label and expiry.
   app.post('/admin/auth/register-codes', async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    return c.json({ ok: false, code: 'registration_codes_moved_to_billing', billing_url: billingRegistrationGiftsUrl(c) }, 410);
     const body: any = await c.req.json().catch(() => ({}));
-    const plain = crypto.randomUUID().replace(/-/g, '');
-    const id = crypto.randomUUID();
-    const role = ['admin', 'moderator', 'user'].includes(body.role) ? body.role : 'user';
-    await c.env.DB.prepare(`
-      INSERT INTO register_codes (id, code, code_hash, label, role, max_uses, used_count, expires_at, created_by, created_at, status, config_json)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'unused', ?)
-    `).bind(id, id, await hashSecret(c, plain), String(body.label || '').trim() || null, role, 1, body.expires_at || null, admin.user.uuid || admin.user.id, nowIso(), JSON.stringify({ role })).run();
-    await logAudit(c, 'admin_create_register_code', true, { code_id: id, role }, admin.user.uuid || admin.user.id);
-    return c.json({ ok: true, code: plain, record: { id, label: body.label || null, role, max_uses: 1, expires_at: body.expires_at || null } });
+    const count = Number(body.count ?? 1);
+    if (!Number.isInteger(count) || count < 1 || count > 50) return c.json({ ok: false, field: 'count', message: 'Create between 1 and 50 codes at a time.' }, 400);
+    const label = String(body.label || '').trim().slice(0, 80) || null;
+    const expiresAt = body.expires_at ? String(body.expires_at) : null;
+    if (expiresAt && (Number.isNaN(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now() + 7 * 86400_000)) {
+      return c.json({ ok: false, field: 'expires_at', message: 'Choose an expiry at least 8 days away, so an invitation (valid 7 days) can be used in full.' }, 400);
+    }
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const actor = admin.user.uuid || admin.user.id;
+    const created: string[] = [];
+    for (let attempt = 0; created.length < count && attempt < count * 5; attempt++) {
+      const bytes = crypto.getRandomValues(new Uint8Array(8));
+      const code = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+      const id = crypto.randomUUID();
+      const inserted = await c.env.DB.prepare(`
+        INSERT OR IGNORE INTO register_codes (id, code, code_hash, label, role, max_uses, used_count, expires_at, created_by, created_at, status, config_json)
+        VALUES (?, ?, ?, ?, 'user', 1, 0, ?, ?, ?, 'unused', '{}')
+      `).bind(id, code, await hashSecret(c, code), label, expiresAt, actor, nowIso()).run();
+      if (inserted.meta?.changes) created.push(code);
+    }
+    await logAudit(c, 'admin_create_register_code', true, { count: created.length, label }, actor);
+    return c.json({ ok: true, codes: created.map((code) => `${code.slice(0, 4)}-${code.slice(4)}`) });
   });
 
   app.post('/admin/auth/register-codes/:id/disable', async (c) => {

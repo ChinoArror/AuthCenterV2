@@ -12,6 +12,8 @@ import { signedInAccountCount } from '../multiAccount';
 
 // App access also stops while an administrator has paused the account's App access (risk console).
 async function appCommercialAccess(env: any, appId: string, userId: string) {
+  // The platform administrator has default access to every App (authorize, code exchange, refresh, introspection).
+  if (userId === 'admin') return true;
   if (['apps', 'all'].includes(await restrictionFor(env.DB, userId))) return false;
   return commercialAccess(env, appId, userId);
 }
@@ -44,9 +46,10 @@ const activeDeviceJoins = `
   JOIN apps a ON a.app_id = v.app_id AND a.status = 'active'
   LEFT JOIN user_apps p ON p.uuid = u.uuid AND p.app_id = a.app_id
 `;
+// The platform administrator's device may use Billing and every active V2 App (default access to all Apps).
 const activeDeviceChecks = `v.enabled = 1 AND s.revoked_at IS NULL
   AND unixepoch(s.expires_at) > unixepoch()
-  AND ((s.device_kind='admin' AND v.app_id='billing' AND v.access_mode='system')
+  AND ((s.device_kind='admin' AND ((v.app_id='billing' AND v.access_mode='system') OR a.app_version='v2'))
     OR (s.device_kind='user' AND u.status='active' AND unixepoch(d.expires_at)>unixepoch()
       AND (v.access_mode = 'system' OR a.app_version='v2' OR p.enabled = 1)))`;
 const deviceExpiry = `CASE WHEN s.device_kind='admin' THEN unixepoch(s.expires_at)
@@ -54,6 +57,15 @@ const deviceExpiry = `CASE WHEN s.device_kind='admin' THEN unixepoch(s.expires_a
 
 function bearer(value?: string) {
   return /^Bearer ([A-Za-z0-9._~-]{1,4096})$/.exec(value || '')?.[1];
+}
+
+/** A person may not open this App: explain why on Auth Center's access page (purchase, plan, invitation or a hold). */
+async function accessDenied(c: Context, appId: string, userId: string) {
+  const restricted = ['apps', 'all'].includes(await restrictionFor(c.env.DB, userId));
+  const app: any = await c.env.DB.prepare(`SELECT a.app_name, (SELECT json_extract(v.config_json,'$.access_model') FROM app_version_commands v
+    WHERE v.app_id=a.app_id AND v.state='applied') AS access_model FROM apps a WHERE a.app_id=?`).bind(appId).first().catch(() => null);
+  const reason = restricted ? 'restricted' : ({ lifetime: 'purchase_required', subscription: 'subscription_required', restricted: 'invitation_only' } as Record<string, string>)[app?.access_model] ?? 'not_allowed';
+  return c.redirect('/app-access?' + new URLSearchParams({ app: appId, name: String(app?.app_name || appId).slice(0, 120), reason }), 302);
 }
 
 function error(c: Context, code: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
@@ -170,8 +182,8 @@ async function authorize(c: Context) {
     await createLoginIntent(c, resumePath);
     return c.redirect(session ? '/login?add_account=1' : '/login');
   }
-  if (!await appCommercialAccess(c.env,client_id,session.userId)) return error(c,'access_denied',403);
-  if (session.kind==='admin' && client_id!=='billing') return error(c,'access_denied',403);
+  // The platform administrator has default access to every App; SubApps recognise it by role=admin (introspection).
+  if (session.kind!=='admin' && !await appCommercialAccess(c.env,client_id,session.userId)) return accessDenied(c, client_id, session.userId);
   const code = randomToken();
   const now = nowSeconds();
   const result = await c.env.DB.prepare(`
@@ -428,10 +440,14 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       if (operation === 'introspect') {
         if (body.required_scope === undefined) {
           const adminSession=grant.device_kind==='admin'
-            ? await c.env.DB.prepare('SELECT unixepoch(created_at) AS authenticated_at FROM admin_auth_sessions WHERE id=? AND revoked_at IS NULL').bind(grant.device_id).first()
+            // Recent authentication = the later of signing in and the last "Verify it's you" on this admin session.
+            ? await c.env.DB.prepare(`SELECT max(unixepoch(s.created_at), COALESCE((SELECT v.verified_at FROM auth_session_verifications v
+                WHERE v.session_id=s.id AND v.user_id='admin'),0)) AS authenticated_at FROM admin_auth_sessions s WHERE s.id=? AND s.revoked_at IS NULL`).bind(grant.device_id).first()
             : null;
           const context = await assurance(c, grant);
-          return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id, acr:context.acr, amr:context.amr,
+          const role = grant.device_kind==='admin' ? 'admin'
+            : ((await c.env.DB.prepare('SELECT role FROM users WHERE uuid=?').bind(grant.user_id).first())?.role === 'admin' ? 'admin' : 'user');
+          return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id, role, acr:context.acr, amr:context.amr,
             ...(grant.device_kind==='admin' ? {identity_type:'admin',authenticated_at:adminSession?.authenticated_at ?? null} : {}) },200,headers);
         }
         if (body.required_scope==='ai:generate') {

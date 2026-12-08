@@ -61,7 +61,7 @@ export function isKnownPrivatePath(pathname: string): boolean {
   const path = normalizedPath(pathname);
   if (path === '/mfa/challenge') return true;
   if (new Set([
-    '/dash', '/login', '/register', '/register/code', '/register/email', '/welcomenewuser',
+    '/dash', '/dash/verify', '/app-access', '/login', '/register', '/register/code', '/register/email', '/welcomenewuser',
     '/verify-email', '/forgot-password', '/reset-password', '/account/security', '/account/notifications', '/user',
     '/session', '/preview', '/admin/passkey', '/admin/security', '/logout', '/accounts/choose',
   ]).has(path)) return true;

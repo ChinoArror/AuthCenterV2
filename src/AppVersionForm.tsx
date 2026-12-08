@@ -5,6 +5,7 @@ import { alternateCnCallback } from './appCallback';
 import AppUsageAnalytics from './AppUsageAnalytics';
 import AppPricingPanel, { formatMoney, type Pricing } from './AppPricingPanel';
 import { enterToNext, toast } from './ui';
+import { billingUrl } from './billingLink';
 
 const models = ['free','lifetime','subscription','restricted'] as const;
 const meters = ['ai','storage','agent','compute','items','custom'];
@@ -235,6 +236,7 @@ export default function AppVersionForm({existing,onChanged}:Props) {
     {state && <p role="status" className="text-sm">{state}</p>}
     {error && <p role="alert" className="field-error">{error}</p>}
     {open && details?.pending ? <button className={secondary+' justify-self-start'} type="button" disabled={busy} onClick={()=>void apply(true)}>Retry Billing sync</button> : null}
+    {open && details?.pending && details.config?.policy_id && existing ? <p className="settings-row-hint">This App waits for the Billing storage policy <code>{details.config.policy_id}</code>. <a className="text-link" style={{textDecoration:'underline'}} href={billingUrl('/dash/storage?app_id='+encodeURIComponent(existing.app_id))} target="_blank" rel="noopener">Create the storage policy in Billing</a>, then retry the sync.</p> : null}
     {open && !details?.pending && step==='configure' && <form key={existing ? (details?'loaded':'initial') : 'new'} onSubmit={preview} onKeyDown={enterToNext} className="grid gap-5">
       <fieldset className="grid gap-3">
         <legend className="mb-1 font-semibold">App identity</legend>

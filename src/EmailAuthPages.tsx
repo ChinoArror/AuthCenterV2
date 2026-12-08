@@ -1,3 +1,4 @@
+import { SupportContact } from './SupportContact';
 import { billingOrigin, billingUrl } from './billingLink';
 import React from 'react';
 import { adminRequest } from './adminSessionClient';
@@ -225,7 +226,11 @@ async function apiPost(path: string, body: Record<string, unknown>, attempt = 0)
     return apiPost(path, { ...body, turnstile_token: token }, attempt + 1);
   }
   if (isReauthRequired(res.status, data) && goVerify()) throw new Error('Verify it’s you to continue.');
-  if (!res.ok || data.ok === false) throw new Error(data.message || data.error || 'Request failed');
+  if (!res.ok || data.ok === false) {
+    const failure: Error & { code?: string } = new Error(data.message || data.error || 'Request failed');
+    failure.code = typeof data.code === 'string' ? data.code : undefined;
+    throw failure;
+  }
   return data;
 }
 
@@ -308,7 +313,10 @@ export function EmailLoginPage() {
   const [message, setMessage] = React.useState('');
   // Failures are shown as alerts (danger tone); informational notes (for example "code sent") as status.
   const [messageTone, setMessageTone] = React.useState<'normal' | 'danger'>('normal');
-  const showError = (text: string) => { setMessageTone('danger'); setMessage(text); };
+  const showError = (text: string, code?: string) => { setMessageTone('danger'); setMessage(text); setOutcome(code ?? null); };
+  // The kind of failure decides what else is offered: administrator contact (paused, restricted, unavailable) or a
+  // password reset (locked after repeated failures).
+  const [outcome, setOutcome] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const redirectUri = searchParams.get('redirect') || searchParams.get('redirect_uri') || '';
   const appId = searchParams.get('app_id') || searchParams.get('client_id') || 'auth-center';
@@ -339,7 +347,7 @@ export function EmailLoginPage() {
 
   React.useEffect(() => {
     const error = searchParams.get('error');
-    if (error) showError(signInErrors[error] ?? 'Sign-in could not be completed. Try again.');
+    if (error) showError(signInErrors[error] ?? 'Sign-in could not be completed. Try again.', error);
   }, [searchParams]);
 
   React.useEffect(() => {
@@ -361,7 +369,7 @@ export function EmailLoginPage() {
       else localStorage.removeItem('sso_admin_auth');
       window.location.href = returnTo || data.redirect_to || target;
     } catch (error: any) {
-      showError(error.message);
+      showError(error.message, error.code);
       if (turnstile) {
         setTurnstile('');
         setTurnstileReset((value) => value + 1);
@@ -491,7 +499,10 @@ export function EmailLoginPage() {
         </form>
       )}
 
-      {message ? <div className="mt-4"><Notice tone={messageTone}>{message}</Notice></div> : null}
+      {message ? <div className="mt-4"><Notice tone={messageTone}>{message}</Notice>
+        {outcome && ['account_paused', 'account_restricted', 'account_unavailable', 'no_permission'].includes(outcome) ? <SupportContact /> : null}
+        {outcome === 'account_locked' ? <p className="mt-2 text-sm"><Link className="text-link" style={{ textDecoration: 'underline' }} to="/forgot-password">Reset your password</Link> to sign in sooner.</p> : null}
+      </div> : null}
       <div className="mt-5 flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm">
         <Link to="/forgot-password" className="font-semibold text-[var(--primary)] no-underline">Forgot password</Link>
         <Link to="/register" className="font-semibold text-[var(--primary)] no-underline">Create account</Link>

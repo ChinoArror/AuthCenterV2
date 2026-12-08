@@ -1,3 +1,4 @@
+import { registerSupportContact } from './supportContactRoute';
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { identityAvailable } from './v2/identityAuthority';
@@ -1240,7 +1241,7 @@ app.get('/logout', async (c) => {
   const query = new URLSearchParams({ confirmed: '1' });
   if (redirect) query.set('redirect', redirect);
   const action = '/api/logout?' + query.toString().replaceAll('&', '&amp;');
-  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign out · Aryuki</title>
+  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><title>Sign out · Aryuki</title>
     <main><h1>Sign out of Aryuki?</h1><form method="post" action="${action}"><button type="submit">Sign out</button> <a href="/">Cancel</a></form></main></html>`, 200, {
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -2680,6 +2681,7 @@ registerTrust(app, {
   rpOrigin: (c) => verifiedAccountsOrigin(c),
   audit: (c, actor, event, detail, success) => securityAudit(c, actor, event, detail, success),
 });
+registerSupportContact(app);
 registerRisk(app, {
   sendEmail: (c, to, template, payload) => enqueueEmail(c, to, template, payload),
   adminEmail: (c) => c.env.ADMIN_EMAIL || null,

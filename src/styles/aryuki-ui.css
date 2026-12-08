@@ -395,6 +395,15 @@ p a:not(.btn), .panel-foot a:not(.btn), .callout a:not(.btn), .subtle-text a:not
 .status-steps strong { font-size: var(--text-md); }
 .status-steps > li > span:last-child { color: var(--text-2); font-size: var(--text-sm); }
 
+/* iOS zooms the page when a focused field's text is smaller than 16 px; keep fields at 16 px on phones. */
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px; }
+}
+
+/* Form beside its live preview (Support contact). */
+.split-2 { display: grid; gap: var(--space-4, 16px); grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 900px) { .split-2 { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- Shared top bar ---------- */
 .topbar { position: sticky; top: 0; z-index: var(--z-header); display: flex; align-items: center; gap: var(--space-3); height: 56px; padding: 0 var(--space-4);
   background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }

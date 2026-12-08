@@ -1,3 +1,5 @@
+import AdminVerifyPage from './admin/AdminVerifyPage';
+import AppAccessPage from './AppAccessPage';
 import React, { useEffect } from 'react';
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import UserProfile from './UserProfile';
@@ -58,6 +60,8 @@ export default function App() {
   const routes = (
     <Routes>
       <Route path="/" element={<LandingPage />} />
+      <Route path="/dash/verify" element={<AdminVerifyPage />} />
+      <Route path="/app-access" element={<AppAccessPage />} />
       <Route path="/dash" element={<AdminConsole />} />
       <Route path="/dev/docs" element={<DocsLanguageRedirect />} />
       <Route path="/dev/docs/en" element={<SubappDocsPage />} />

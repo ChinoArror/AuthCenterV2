@@ -29,6 +29,8 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
   const [query, setQuery] = React.useState('');
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [invite, setInvite] = React.useState<{ code: string; email: string; error?: string } | null>(null);
+  // Create codes: count, optional label and expiry; the new codes are shown once the request succeeds.
+  const [create, setCreate] = React.useState<{ count: string; label: string; expires: string; errors: Record<string, string>; created?: string[] } | null>(null);
 
   const load = React.useCallback(async () => {
     setError('');
@@ -85,6 +87,24 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
     toast(`Invitation sent to ${invite.email.trim()}. The code is reserved for 7 days.`); setInvite(null); await load();
   };
 
+  const createCodes = async () => {
+    if (!create) return;
+    const count = Number(create.count);
+    const errors: Record<string, string> = {};
+    if (!Number.isInteger(count) || count < 1 || count > 50) errors.count = 'Enter a number from 1 to 50.';
+    if (create.expires && Date.parse(create.expires + 'T23:59:59Z') <= Date.now() + 7 * 86400_000) errors.expires = 'Choose a date at least 8 days away, so an invitation (valid 7 days) can be used in full.';
+    if (Object.keys(errors).length) { setCreate({ ...create, errors }); return; }
+    setBusy(true);
+    const res = await authFetch('/admin/auth/register-codes', { method: 'POST', body: JSON.stringify({ count, label: create.label.trim() || undefined, expires_at: create.expires ? create.expires + 'T23:59:59Z' : undefined }) });
+    const body = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) { setCreate({ ...create, errors: { [body.field === 'expires_at' ? 'expires' : 'count']: body.message || 'The codes could not be created.' } }); return; }
+    setCreate({ ...create, errors: {}, created: body.codes });
+    toast(`${body.codes.length} registration code${body.codes.length === 1 ? '' : 's'} created.`);
+    await load();
+  };
+  const display = (code: string) => /^[A-Z0-9]{8}$/.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+
   const rows = (codes ?? []).filter(row => !query.trim() || [row.code, row.template_name, row.used_by_username, row.invited_email].some(v => v?.toLowerCase().includes(query.trim().toLowerCase())));
   const dirty = settings && JSON.stringify(settings) !== saved;
   return <>
@@ -94,7 +114,7 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
       <div><strong>Who can sign up</strong><span>Deployment rules, the public sign-up switch, and emailed invitations.</span></div>
       <div><strong>Session length</strong><span>How long a new account stays signed in by default.</span></div>
       <div><strong>Abuse protection</strong><span>Limits per network and the conditional “Confirm you’re human” step.</span></div>
-      <div><strong>What new accounts receive</strong><span>Billing Registration gifts. <a className="text-link" style={{ textDecoration: 'underline' }} href={billingUrl('/dash/registration-gifts')}>Open in Billing <ExternalLink size={12} aria-hidden="true" /></a></span></div>
+      <div><strong>What new accounts receive</strong><span>Billing Gift codes. <a className="text-link" style={{ textDecoration: 'underline' }} href={billingUrl('/dash/registration-gifts')}>Open in Billing <ExternalLink size={12} aria-hidden="true" /></a></span></div>
     </div>
     {!rules || !settings ? <Skeleton rows={4} height={56} /> : <>
       <section className="panel">
@@ -134,8 +154,8 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
       </div>
     </>}
     <section className="panel">
-      <div className="panel-head"><div><h2>Registration codes (legacy)</h2><p>Codes issued before Registration gifts moved to Billing. While public sign-up is off, a code works only through an emailed invitation (Invite). Codes no longer grant App access; new codes are created in Billing.</p></div>
-        <a className="btn btn-secondary btn-sm" href={billingUrl('/dash/registration-gifts')}>Create codes in Billing <ExternalLink size={13} aria-hidden="true" /></a></div>
+      <div className="panel-head"><div><h2>Registration codes</h2><p>A code creates an account and nothing else (gifts are Billing gift codes). Send one with Invite: it is reserved for that email address for 7 days and released automatically if it isn’t used.</p></div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setCreate({ count: '5', label: '', expires: '', errors: {} })}>Create codes</button></div>
       <div className="panel-body stack-sm">
         <div className="toolbar">
           <label className="search"><span className="sr-only">Search codes</span><Search size={16} aria-hidden="true" /><input className="input" type="search" placeholder="Search code, label, person or email" value={query} onChange={e => setQuery(e.target.value)} /></label>
@@ -145,15 +165,15 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
             <button type="button" className="btn btn-danger-ghost btn-sm" disabled={busy} onClick={() => void bulk('delete', [...selected])}>Delete</button></span>}
         </div>
         {codes === null ? <Skeleton rows={3} />
-          : !codes.length ? <EmptyState icon={Ticket} title="No legacy registration codes" description="New sign-up codes and gifts are managed in Billing." />
+          : !codes.length ? <EmptyState icon={Ticket} title="No registration codes yet" description="Create codes to invite people while public sign-up is off." />
           : !rows.length ? <EmptyState title="No codes match" description="Clear the search." />
           : <div className="table-wrap flush"><table className="table">
             <thead><tr><th className="check-col"><input type="checkbox" aria-label="Select all shown codes" checked={rows.every(r => selected.has(r.code))} onChange={e => setSelected(e.target.checked ? new Set(rows.map(r => r.code)) : new Set())} /></th><th>Code</th><th>Status</th><th>Used by / invited</th><th>Created</th><th className="actions"><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{rows.map(row => { const [tone, label] = codeStatus[row.status] ?? ['neutral', row.status]; return <tr key={row.code}>
               <td className="check-col"><input type="checkbox" aria-label={`Select code ${row.code}`} checked={selected.has(row.code)} onChange={e => { const next = new Set(selected); e.target.checked ? next.add(row.code) : next.delete(row.code); setSelected(next); }} /></td>
-              <td><span className="mono">{row.code}</span>{row.template_name && <span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>{row.template_name}</span>}</td>
+              <td><span className="mono">{display(row.code)}</span>{row.template_name && <span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>{row.template_name}</span>}</td>
               <td><StatusBadge status={tone} label={label} /></td>
-              <td>{row.used_by_username ? <>@{row.used_by_username}<span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>{formatDate(row.used_at)}</span></> : row.invited_email ? <>{row.invited_email}<span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>until {formatDate(row.invite_expires_at)}</span></> : <span className="subtle-text">—</span>}</td>
+              <td>{row.used_by_username ? <>@{row.used_by_username}<span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>{formatDate(row.used_at)}</span></> : row.invited_email ? <>{row.invited_email}<span className="subtle-text" style={{ display: 'block', fontSize: 11 }}>reserved until {formatDate(row.invite_expires_at)}; released automatically if unused</span></> : <span className="subtle-text">—</span>}</td>
               <td className="nowrap subtle-text">{formatDate(row.created_at, false)}</td>
               <td className="actions"><span className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                 {row.status === 'unused' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInvite({ code: row.code, email: '' })}><Mail size={14} aria-hidden="true" />Invite</button>}
@@ -163,6 +183,22 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
               </span></td></tr>; })}</tbody></table></div>}
       </div>
     </section>
+    <Sheet open={Boolean(create)} title="Create registration codes" description="Codes create an account only. Share them yourself or send each one by email with Invite." busy={busy} dirty={Boolean(create && !create.created && (create.label || create.expires))} onClose={() => setCreate(null)}
+      footer={create?.created ? <button type="button" className="btn btn-primary" onClick={() => setCreate(null)}>Done</button>
+        : <><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setCreate(null)}>Cancel</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void createCodes()}>{busy ? 'Creating…' : 'Create codes'}</button></>}>
+      {create && (create.created ? <div className="stack-sm">
+          <p role="status">{create.created.length} new code{create.created.length === 1 ? '' : 's'}:</p>
+          <pre className="mono" style={{ whiteSpace: 'pre-wrap' }}>{create.created.join(String.fromCharCode(10))}</pre>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void navigator.clipboard.writeText(create.created!.join(String.fromCharCode(10))).then(() => toast('Codes copied.'), () => toast('Copy failed. Select the codes and copy them.', 'error')); }}>Copy all</button>
+        </div> : <>
+        <Field label="How many" hint="1–50" required error={create.errors.count}>{({ id, describedBy, invalid }) =>
+          <input id={id} className="input" type="number" min={1} max={50} value={create.count} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setCreate({ ...create, count: e.target.value, errors: {} })} />}</Field>
+        <Field label="Label" hint="For your own reference, for example “Spring beta”." optional>{({ id }) =>
+          <input id={id} className="input" maxLength={80} value={create.label} onChange={e => setCreate({ ...create, label: e.target.value })} />}</Field>
+        <Field label="Expires on" hint="Leave empty for no expiry. At least 8 days away (an invitation is valid for 7 days)." optional error={create.errors.expires}>{({ id, describedBy, invalid }) =>
+          <input id={id} className="input" type="date" value={create.expires} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setCreate({ ...create, expires: e.target.value, errors: {} })} />}</Field>
+      </>)}
+    </Sheet>
     <Sheet open={Boolean(invite)} title="Send an invitation" description="The person gets an email with a link that fills in this code. The code is reserved for them for 7 days." busy={busy} dirty={Boolean(invite?.email)} onClose={() => setInvite(null)}
       footer={<><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setInvite(null)}>Cancel</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void sendInvite()}>{busy ? 'Sending…' : 'Send invitation'}</button></>}>
       {invite && <>

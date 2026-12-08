@@ -88,7 +88,7 @@ try {
     await writeFile(path.join(outputDir, `${page.asset}.html`), renderPage(page, body));
   }
   await writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(pages));
-  await writeFile(path.join(outputDir, '404.html'), `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Page not found | Aryuki Auth Center</title><style>body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f8fb;color:#1b2430}main{padding:2rem;text-align:center}h1{font-size:2.4rem}a{color:#2464bd}</style></head><body><main><h1>Page not found</h1><p>This address does not exist.</p><a href="/">Return to Auth Center</a></main></body></html>`);
+  await writeFile(path.join(outputDir, '404.html'), `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><meta name="robots" content="noindex,nofollow"><title>Page not found | Aryuki Auth Center</title><style>body{font:16px system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f8fb;color:#1b2430}main{padding:2rem;text-align:center}h1{font-size:2.4rem}a{color:#2464bd}</style></head><body><main><h1>Page not found</h1><p>This address does not exist.</p><a href="/">Return to Auth Center</a></main></body></html>`);
   console.log(`Generated ${pages.length} public SEO pages`);
 } finally {
   await vite.close();
