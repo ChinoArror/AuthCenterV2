@@ -9,6 +9,8 @@ import { readStorageApp } from './storageApp';
 import { appCommercialAccess as commercialAccess } from './appVersions';
 import { restrictionFor } from '../risk';
 import { signedInAccountCount } from '../multiAccount';
+import { bump } from '../humanCheck';
+import { giftArrival } from './billingAccountEvents';
 
 // App access also stops while an administrator has paused the account's App access (risk console).
 async function appCommercialAccess(env: any, appId: string, userId: string) {
@@ -60,15 +62,18 @@ function bearer(value?: string) {
 }
 
 /** A person may not open this App: explain why on Auth Center's access page (purchase, plan, invitation or a hold). */
-async function accessDenied(c: Context, appId: string, userId: string) {
+async function accessDenied(c: Context, appId: string, userId: string, resumePath?: string) {
   const restricted = ['apps', 'all'].includes(await restrictionFor(c.env.DB, userId));
   const app: any = await c.env.DB.prepare(`SELECT a.app_name, (SELECT json_extract(v.config_json,'$.access_model') FROM app_version_commands v
     WHERE v.app_id=a.app_id AND v.state='applied') AS access_model FROM apps a WHERE a.app_id=?`).bind(appId).first().catch(() => null);
   const reason = restricted ? 'restricted' : ({ lifetime: 'purchase_required', subscription: 'subscription_required', restricted: 'invitation_only' } as Record<string, string>)[app?.access_model] ?? 'not_allowed';
-  return c.redirect('/app-access?' + new URLSearchParams({ app: appId, name: String(app?.app_name || appId).slice(0, 120), reason }), 302);
+  // continue: the same authorize request, so the access page can open the App once a gift has given access.
+  const query = new URLSearchParams({ app: appId, name: String(app?.app_name || appId).slice(0, 120), reason });
+  if (reason === 'purchase_required' && resumePath && validAuthorizeResume(resumePath)) query.set('continue', resumePath);
+  return c.redirect('/app-access?' + query, 302);
 }
 
-function error(c: Context, code: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
+function error(c: Context, code: string, status: 400 | 401 | 403 | 409 | 429 | 503 = 400) {
   return c.json({ code }, status, headers);
 }
 
@@ -183,7 +188,7 @@ async function authorize(c: Context) {
     return c.redirect(session ? '/login?add_account=1' : '/login');
   }
   // The platform administrator has default access to every App; SubApps recognise it by role=admin (introspection).
-  if (session.kind!=='admin' && !await appCommercialAccess(c.env,client_id,session.userId)) return accessDenied(c, client_id, session.userId);
+  if (session.kind!=='admin' && !await appCommercialAccess(c.env,client_id,session.userId)) return accessDenied(c, client_id, session.userId, resumePath);
   const code = randomToken();
   const now = nowSeconds();
   const result = await c.env.DB.prepare(`
@@ -198,6 +203,28 @@ async function authorize(c: Context) {
   next.searchParams.set('code', code);
   next.searchParams.set('state', state);
   return c.redirect(next.href);
+}
+
+/**
+ * ready    the person can open the App now (gift: true when a gift gave it within the last hour)
+ * pending  a gift with this App is on its way (the page waits and asks again)
+ * none     nothing is on the way (the page offers the purchase)
+ */
+async function appAccessStatus(c: Context) {
+  const appId = c.req.query('app') || '';
+  if (!/^[A-Za-z0-9_.-]{1,100}$/.test(appId)) return error(c, 'invalid_request');
+  const session = await centralSession(c);
+  if (!session) return error(c, 'login_required', 401);
+  // The page asks at growing intervals; this caps a page left open or a script (per account, per minute).
+  if (await bump(c.env.DB, 'app_access_status:' + session.userId, 60).catch(() => 0) > 30) return error(c, 'rate_limited', 429);
+  if (session.kind === 'admin' || await appCommercialAccess(c.env, appId, session.userId)) {
+    const arrival = session.kind === 'admin' ? null : await giftArrival(c.env, session.userId, appId);
+    return c.json({ state: 'ready', gift: arrival?.recent === true });
+  }
+  const arrival = await giftArrival(c.env, session.userId, appId);
+  // Reporting a new account can give its gift right away: check access again once a gift has just arrived.
+  if (arrival?.recent && await appCommercialAccess(c.env, appId, session.userId)) return c.json({ state: 'ready', gift: true });
+  return c.json({ state: arrival?.pending ? 'pending' : 'none' });
 }
 
 export function validAuthorizeResume(path: unknown): path is string {
@@ -409,6 +436,11 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.get('/.well-known/jwks.json', async (c) => {
     try { return c.json({ keys: [(await keys(config(c))).jwk] }, 200, { 'Cache-Control': 'public, max-age=60' }); }
+    catch { return error(c, 'auth_v2_unavailable', 503); }
+  });
+  // The App access page asks whether a gift is giving this App to the signed-in person (identity from the session only).
+  app.get(`${root}/app-access-status`, async (c) => {
+    try { return await appAccessStatus(c); }
     catch { return error(c, 'auth_v2_unavailable', 503); }
   });
   app.get(`${root}/authorize`, async (c) => {
