@@ -1,6 +1,7 @@
 // Reports new active accounts to Billing (automatic gifts for new accounts), once each, from the scheduled job. Every way
 // an account is created (email sign-up, Google, GitHub, invitations, administrators) is covered because the job looks at
-// accounts rather than sign-up paths. Only accounts created after the feature went live are reported.
+// accounts rather than sign-up paths. Only accounts created after the feature went live are reported. Each account carries
+// how it was created and its email, so Billing rules can choose who qualifies.
 type Env = {
   DB: any;
   BILLING_SERVICE?: { fetch(url: string, init: RequestInit): Promise<Response> };
@@ -11,14 +12,19 @@ export async function reportNewAccounts(env: Env, limit = 50) {
   if (!env.BILLING_SERVICE || (env.SIGNUP_GIFT_SERVICE_TOKEN?.length ?? 0) < 32) return 0;
   const cursor = await env.DB.prepare('SELECT since FROM auth_billing_event_cursor WHERE singleton = 1').first().catch(() => null);
   if (!cursor?.since) return 0;
-  const { results } = await env.DB.prepare(`SELECT u.uuid FROM users u WHERE u.status = 'active' AND u.uuid IS NOT NULL
+  // method: admin (creation_source), invite_code (a register or invitation code was used), google, github, email.
+  const { results } = await env.DB.prepare(`SELECT u.uuid, lower(u.email) AS email,
+      CASE WHEN u.creation_source = 'admin' THEN 'admin'
+        WHEN u.auth_provider = 'code' OR EXISTS (SELECT 1 FROM register_code_uses r WHERE r.user_id = u.uuid) THEN 'invite_code'
+        WHEN u.auth_provider IN ('google', 'github', 'email') THEN u.auth_provider ELSE NULL END AS method
+    FROM users u WHERE u.status = 'active' AND u.uuid IS NOT NULL
       AND julianday(u.created_at) >= julianday(?) AND NOT EXISTS (SELECT 1 FROM auth_billing_account_events e WHERE e.user_uuid = u.uuid)
     ORDER BY u.created_at LIMIT ?`).bind(cursor.since, limit).all();
   if (!results.length) return 0;
   const response = await env.BILLING_SERVICE.fetch('https://billing-signup.internal/account-created', {
     method: 'POST', redirect: 'manual',
     headers: { authorization: 'Bearer ' + env.SIGNUP_GIFT_SERVICE_TOKEN, 'content-type': 'application/json' },
-    body: JSON.stringify({ accounts: results.map((row: any) => ({ user_uuid: row.uuid })) }),
+    body: JSON.stringify({ accounts: results.map((row: any) => ({ user_uuid: row.uuid, method: row.method ?? undefined, email: row.email || undefined })) }),
   }).catch(() => null);
   if (!response?.ok) return 0;
   const now = Math.floor(Date.now() / 1000);
