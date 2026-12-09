@@ -114,7 +114,7 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
       <div><strong>Who can sign up</strong><span>Deployment rules, the public sign-up switch, and emailed invitations.</span></div>
       <div><strong>Session length</strong><span>How long a new account stays signed in by default.</span></div>
       <div><strong>Abuse protection</strong><span>Limits per network and the conditional “Confirm you’re human” step.</span></div>
-      <div><strong>What new accounts receive</strong><span>Billing Gift codes. <a className="text-link" style={{ textDecoration: 'underline' }} href={billingUrl('/dash/registration-gifts')}>Open in Billing <ExternalLink size={12} aria-hidden="true" /></a></span></div>
+      <div><strong>What new accounts receive</strong><span>Billing gifts: codes people redeem after signing in, and automatic gifts for new accounts. <a className="text-link" style={{ textDecoration: 'underline' }} href={billingUrl('/dash/gifts')}>Open in Billing <ExternalLink size={12} aria-hidden="true" /></a></span></div>
     </div>
     {!rules || !settings ? <Skeleton rows={4} height={56} /> : <>
       <section className="panel">

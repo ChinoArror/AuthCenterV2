@@ -10,7 +10,6 @@ import { createVersionedPasswordHash, verifyVersionedPassword } from './password
 import { humanCheck, recordFailure } from './humanCheck';
 import { identityFromSession, markSignInProof, requireTrust } from './trust';
 import { assessRisk } from './risk';
-import { deliverSignupGift, mayReserveSignupGift, reserveSignupGift, signupGiftCode } from './v2/signupGifts';
 
 type Ctx = any;
 
@@ -369,17 +368,6 @@ async function deletePendingRegistration(env: any, userId: string) {
   `).bind(userId).first();
   if (!user) return false;
 
-  const gift = await env.DB.prepare('SELECT 1 FROM auth_signup_gifts WHERE signup_id=?').bind(userId).first();
-  if (gift) {
-    const deleted = await env.DB.prepare(`DELETE FROM users WHERE uuid=? AND status='pending' AND COALESCE(email_verified,0)=0
-      RETURNING uuid`).bind(userId).first();
-    if (!deleted) return false;
-    if (env.AVATAR_BUCKET) {
-      await Promise.all([user.avatar_key,user.avatar_original_key].filter(Boolean)
-        .map((key: string) => env.AVATAR_BUCKET.delete(key).catch(() => null)));
-    }
-    return true;
-  }
 
   const { results: codeUses } = await env.DB.prepare(
     'SELECT DISTINCT code_id FROM register_code_uses WHERE user_id = ?'
@@ -1015,8 +1003,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (existing?.email && normalizeEmail(existing.email) === email) return c.json({ ok: false, message: 'Email is already in use.' }, 409);
     if (existing) return c.json({ ok: false, message: 'Username is already in use.' }, 409);
     const registerCode = invitation?.code || String(body.register_code || '').trim();
-    if (registerCode && !invitation && !(mayReserveSignupGift(c.env) && signupGiftCode.test(registerCode))
-        && registerCodeUnavailable(await findRegisterCode(c, registerCode))) {
+    if (registerCode && !invitation && registerCodeUnavailable(await findRegisterCode(c, registerCode))) {
       return c.json({ ok: false, message: 'Register code is invalid.' }, 400);
     }
     return c.json({ ok: true });
@@ -1084,9 +1071,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     let config = await defaultRegistrationConfig(c);
     let role = 'user';
     let codeRecord: any = null;
-    const isGift = !invitation && mayReserveSignupGift(c.env) && signupGiftCode.test(registerCode);
-    if (isGift) config = { cookie_expiry_days: 7, permissions: [] };
-    if (registerCode && !isGift) {
+    // Gift codes are redeemed in Billing after signing in; a register code only creates an account.
+    if (registerCode) {
       codeRecord = invitation?.record || await findRegisterCode(c, registerCode);
       if (!invitation && registerCodeUnavailable(codeRecord)) return c.json({ ok: false, message: 'Register code is invalid.' }, 400);
       config = normalizePermissionConfig(safeJson(codeRecord.config_json));
@@ -1097,10 +1083,6 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     let codeUseId = '';
     try {
       const passwordHash = await createPasswordHash(c, password);
-      if (isGift) {
-        const reservation = await reserveSignupGift(c.env, uuid, registerCode);
-        if (reservation !== 'reserved') return c.json({ ok: false, message: 'This registration gift is unavailable.' }, reservation === 'invalid' ? 409 : 503);
-      }
       const createUser = c.env.DB.prepare(`
         INSERT INTO users (id, uuid, username, name, email, email_verified, role, status, auth_provider, password_hash, password_salt, password_plain, cookie_expiry_days, birthday, avatar_data, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?, ?)
@@ -1185,13 +1167,8 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       } else {
         await deletePendingRegistration(c.env, uuid).catch(() => null);
       }
-      if (isGift) {
-        await c.env.DB.prepare("UPDATE auth_signup_gifts SET state='aborted' WHERE signup_id=? AND state IN ('reserving','reserved')")
-          .bind(uuid).run().catch(() => null);
-        await deliverSignupGift(c.env, uuid).catch(() => null);
-      }
       const reason = String(error?.message || error);
-      await logAudit(c, 'register_email_failed', false, { reason: isGift ? 'signup_failed' : reason.slice(0, 240), email_domain: emailDomain(email) });
+      await logAudit(c, 'register_email_failed', false, { reason: reason.slice(0, 240), email_domain: emailDomain(email) });
       if (/UNIQUE constraint failed:\s*users\.email/i.test(reason)) {
         return c.json({ ok: false, message: 'Email is already in use.' }, 409);
       }
@@ -1308,7 +1285,6 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       WHERE (uuid = ? OR id = ?) AND COALESCE(email_verified, 0) = 0
     `).bind(nowIso(), record.user_id, record.user_id).run();
     const user: any = await findUserByUuid(c, record.user_id);
-    if (verified?.meta?.changes && mayReserveSignupGift(c.env)) await deliverSignupGift(c.env, record.user_id).catch(() => null);
     if (verified?.meta?.changes && user?.email) {
       await enqueueEmail(c, user.email, 'welcome', {
         username: user.username,

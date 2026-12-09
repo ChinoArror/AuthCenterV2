@@ -8,7 +8,6 @@ import { markSecurityAlertsRead, registerRisk, securityAlertFeed } from './risk'
 import { registerAccountSecurity, revokeStatements, securityAudit } from './accountSecurity';
 import { deviceLabel, parseClientEnv } from './clientEnv';
 import { accountIndexGuard, forgetSignedOutAccounts, registerMultiAccount } from './multiAccount';
-import { drainSignupGifts } from './v2/signupGifts';
 import { registerStorageAppAdmin, syncStorageAppRegistry } from './v2/storageApp';
 import { appVersionColumns, registerAppVersions, retryAppVersionCommands } from './v2/appVersions';
 import { HTTPException } from 'hono/http-exception';
@@ -4040,7 +4039,6 @@ app.get('*', async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
-    await drainSignupGifts(env);
     if (!await identityAvailable(env)) return;
     await retryAppVersionCommands(env);
     await syncStorageAppRegistry(env);

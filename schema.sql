@@ -436,5 +436,6 @@ ALTER TABLE email_jobs ADD COLUMN dispatched_at TEXT;
 ALTER TABLE email_jobs ADD COLUMN dead_lettered_at TEXT;
 ALTER TABLE email_jobs ADD COLUMN dedupe_key TEXT;
 ALTER TABLE email_jobs ADD COLUMN sender_name TEXT;
+ALTER TABLE email_jobs ADD COLUMN sender_email TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_email_jobs_dedupe ON email_jobs(dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_email_jobs_due ON email_jobs(status, next_attempt_at);

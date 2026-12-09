@@ -32,12 +32,12 @@ Open **Registration** to see who can sign up and to change the settings you cont
 | Public sign-up | The **Public sign-up** switch on this page |
 | How long new accounts stay signed in | **Session length** on this page |
 | Google and GitHub sign-ups before a human check | **Abuse protection** on this page |
-| What a new account receives | **Registration gifts** in Billing |
+| What a new account receives | Gifts in Billing (gift codes people redeem after signing in) |
 
 While sign-up is closed, a person can only create an account from an emailed invitation: choose **Invite** next to an available legacy registration code and enter their email. The invitation reserves the code for 7 days. Legacy codes can also be paused, resumed or deleted. New codes are not created here any more; use Registration gifts in Billing.
 
 > [!NOTE]
-> New accounts no longer receive App permissions from Aryuki Account. Gifts for new accounts are set up under **Registration gifts** in Billing. Legacy App permissions already granted are unchanged.
+> New accounts no longer receive App permissions from Aryuki Account. Gifts are set up under **Gifts** in Billing; gift codes are redeemed in Billing after signing in, not entered at sign-up. Legacy App permissions already granted are unchanged.
 
 ## Apps {#apps}
 

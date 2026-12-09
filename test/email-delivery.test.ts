@@ -8,7 +8,7 @@ import { undeliverableRecipient } from '../src/emailDelivery';
 // Isolated adapter only: these tests never reach a real mail provider.
 function fixture(fail?: (to: string) => string | undefined) {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0001_auth_base.sql', '0013_email_delivery.sql']) sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+  for (const file of ['0001_auth_base.sql', '0013_email_delivery.sql', '0017_email_sender.sql']) sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   const db = {
     prepare(sql: string) {
       let args: any[] = [];
