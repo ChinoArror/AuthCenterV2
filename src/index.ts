@@ -25,6 +25,7 @@ import { authenticateAdministrator, clearSessionCookies, durableSessionActive, e
 import { buildRegistrationSeries, parseRegistrationRange } from './registrationStats';
 import { passwordProblem } from './passwordPolicy';
 import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, docsAlias, normalizedPath, type SeoPage } from './seo';
+import { reportNewAccounts } from './v2/billingAccountEvents';
 
 type D1Database = any;
 type AnalyticsEngineDataset = any;
@@ -4040,6 +4041,7 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
     if (!await identityAvailable(env)) return;
+    await reportNewAccounts(env).catch(() => 0);
     await retryAppVersionCommands(env);
     await syncStorageAppRegistry(env);
     await cleanupExpiredAvatarDeletes(env);

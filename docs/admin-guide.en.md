@@ -32,7 +32,7 @@ Open **Registration** to see who can sign up and to change the settings you cont
 | Public sign-up | The **Public sign-up** switch on this page |
 | How long new accounts stay signed in | **Session length** on this page |
 | Google and GitHub sign-ups before a human check | **Abuse protection** on this page |
-| What a new account receives | Gifts in Billing (gift codes people redeem after signing in) |
+| What a new account receives | Gifts in Billing: automatic gifts for new accounts, and gift codes people redeem after signing in |
 
 While sign-up is closed, a person can only create an account from an emailed invitation: choose **Invite** next to an available legacy registration code and enter their email. The invitation reserves the code for 7 days. Legacy codes can also be paused, resumed or deleted. New codes are not created here any more; use Registration gifts in Billing.
 
