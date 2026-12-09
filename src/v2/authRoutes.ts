@@ -345,8 +345,41 @@ async function authenticatedGrant(c: Context, clientId: string) {
       && await appCommercialAccess(c.env,clientId,grant.user_id) ? grant : null;
 }
 
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Account IDs: standard UUIDs, and the older IDs kept for migrated accounts (same safe format as billing-directory).
+const uuidPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const emailPattern = /^[^\s@<>"']{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
+const receiptLinkHosts = /^(pay\.stripe\.com|invoice\.stripe\.com|([a-z0-9-]+\.)*aryuki\.com)$/;
+
+// Billing receipts: sent from payment@billing.aryuki.com to the account's verified email, and also to the email the
+// customer gave at Stripe Checkout when it differs (or when the account has no verified email). One job per address.
+async function sendReceipt(c: Context, body: Record<string, unknown>) {
+  const { user_uuid, receipt_id, item, amount, paid_at, reference, receipt_url, order_kind, extra_recipient } = body;
+  const text = (value: unknown, max: number) => typeof value === 'string' && value.trim() && value.length <= max;
+  if (typeof user_uuid !== 'string' || !uuidPattern.test(user_uuid) || typeof receipt_id !== 'string' || !/^[A-Za-z0-9_.:-]{8,160}$/.test(receipt_id)
+      || !text(item, 160) || !text(amount, 40) || !text(paid_at, 80) || !text(reference, 160)
+      || (extra_recipient !== undefined && extra_recipient !== null && (typeof extra_recipient !== 'string' || !emailPattern.test(extra_recipient)))) return error(c, 'invalid_request');
+  let link = '';
+  try { const url = typeof receipt_url === 'string' ? new URL(receipt_url) : null; if (url && url.protocol === 'https:' && receiptLinkHosts.test(url.hostname)) link = url.href; } catch { link = ''; }
+  const user: any = await c.env.DB.prepare(`SELECT email, username, name FROM users WHERE uuid = ? AND status = 'active'`).bind(user_uuid).first();
+  if (!user) return c.json({ status: 'no_account' }, 200, headers);
+  const verified: any = await c.env.DB.prepare(`SELECT email FROM users WHERE uuid = ? AND email IS NOT NULL AND email_verified = 1`).bind(user_uuid).first();
+  const recipients = [verified?.email, extra_recipient].filter((value, index, all): value is string => typeof value === 'string' && !!value
+    && all.findIndex(other => typeof other === 'string' && other.toLowerCase() === value.toLowerCase()) === index);
+  if (!recipients.length) return c.json({ status: 'no_recipient' }, 200, headers);
+  const payload = { username: user.name || user.username, kind: order_kind === 'subscription' ? 'subscription' : 'purchase', item, amount, paid_at, reference,
+    action_url: link || `https://${c.env.BILLING_PUBLIC_HOST || 'billing.aryuki.com'}/user?view=transactions`, action_label: link ? 'View receipt' : 'Open Billing' };
+  const statuses: string[] = [];
+  for (const [index, to] of recipients.entries()) {
+    const id = await enqueueEmail(c as any, to, 'billing_receipt', payload, '', { dedupeKey: `billing:receipt:${receipt_id}:${index}`,
+      senderName: 'Aryuki Billing', senderEmail: 'payment@billing.aryuki.com' });
+    const job: any = await c.env.DB.prepare('SELECT status FROM email_jobs WHERE id = ?').bind(id).first();
+    statuses.push(job?.status === 'suppressed' ? 'suppressed' : 'queued');
+  }
+  return c.json({ status: statuses.includes('queued') ? 'queued' : 'suppressed', recipients: recipients.length }, 200, headers);
+}
+
 async function notifyEmail(c: Context, body: Record<string, unknown>) {
+  if (body.kind === 'receipt') return sendReceipt(c, body);
   const { user_uuid, title, message, action_url, dedupe_key } = body;
   if (typeof user_uuid !== 'string' || !uuidPattern.test(user_uuid) || typeof title !== 'string' || !title.trim() || title.length > 120
       || typeof message !== 'string' || !message.trim() || message.length > 1000 || typeof dedupe_key !== 'string'
@@ -384,7 +417,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.post(`${root}/:operation`, bodyLimit({ maxSize: 4096 }), async (c) => {
     const operation = c.req.param('operation');
-    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile','billing-directory','notify-email'].includes(operation)) return c.notFound();
+    if (!['introspect', 'token', 'revoke', 'app-config','billing-profile','billing-directory','notify-email','billing-email'].includes(operation)) return c.notFound();
     if (!/^application\/json(?:;|$)/i.test(c.req.header('content-type') || '')) return error(c, 'invalid_request');
     const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return error(c, 'invalid_request');
@@ -395,6 +428,13 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       if (operation === 'app-config') {
         const storage = await readStorageApp(c,client.app_id);
         return c.json({ app_id:client.app_id, scopes:storage ? ['storage:meter'] : [], storage },200,headers);
+      }
+      if (operation === 'billing-email') {
+        // The account's verified email, so Billing can put it on the Stripe customer (Checkout then shows it pre-filled).
+        if (client.app_id !== 'billing') return error(c, 'insufficient_scope', 403);
+        if (typeof body.user_uuid !== 'string' || !uuidPattern.test(body.user_uuid)) return error(c, 'invalid_request');
+        const row: any = await c.env.DB.prepare(`SELECT email FROM users WHERE uuid = ? AND status = 'active' AND email IS NOT NULL AND email_verified = 1`).bind(body.user_uuid).first();
+        return c.json({ email: row?.email ?? null }, 200, headers);
       }
       if (operation === 'notify-email') {
         // Billing notification emails: Billing decides who opted in; AuthCenter owns addresses and suppression.

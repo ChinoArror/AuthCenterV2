@@ -697,15 +697,34 @@ It expires in ${expire} minutes and can be used once. Never share it.${security}
     templates.app_notice = { subject: `${title} - ${String(payload.product || 'Aryuki Billing')}`, heading: title,
       intro: `Hello ${username}, ${String(payload.body || '')}`, action: String(payload.action_label || 'Open Billing') };
   }
+  // Purchase confirmation and receipt from Billing. The layout escapes heading and intro; the details table is built here
+  // from escaped values. Amounts and dates arrive already formatted by Billing.
+  let detailsHtml = '';
+  let detailsText = '';
+  if (templateName === 'billing_receipt') {
+    const rows = [['Item', payload.item], ['Amount paid', payload.amount], ['Date paid', payload.paid_at], ['Order number', payload.reference]]
+      .filter(([, value]) => value).map(([label, value]) => [String(label), String(value).slice(0, 200)]);
+    detailsHtml = `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#111827;">`
+      + rows.map(([label, value]) => `<tr><td style="padding:4px 20px 4px 0;color:#6b7280;">${escapeHtml(label)}</td><td style="padding:4px 0;font-weight:600;">${escapeHtml(value)}</td></tr>`).join('')
+      + `</table><p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">Your purchase is listed in Billing under Transactions. Keep this email for your records.</p>`;
+    detailsText = rows.map(([label, value]) => `${label}: ${value}`).join('\n') + '\n\nYour purchase is listed in Billing under Transactions. Keep this email for your records.';
+    const item = String(payload.item || 'your purchase').slice(0, 80);
+    templates.billing_receipt = { subject: `Receipt for ${item} - Aryuki Billing`,
+      heading: payload.kind === 'subscription' ? 'Subscription payment received' : 'Purchase confirmed',
+      intro: `Hello ${username}, thank you. Your payment was received.`, action: String(payload.action_label || 'View receipt') };
+  }
   const item = templates[templateName] || templates.new_device_login;
   // Only verification, reset and confirmation links expire; notices must not claim an expiry.
   const expires = ['verify_email', 'password_reset', 'email_change'].includes(templateName);
   const expiryHtml = expires ? `<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#6b7280;">Expires in ${escapeHtml(expire)} minutes. Keep the link private.</p>` : '';
-  const html = buildEmailLayout(item.subject, item.heading, item.intro, expiryHtml, appUrl, item.action);
-  return { subject: item.subject, html, text: `${item.intro}\n\n${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}${expires ? `Expires in ${expire} minutes.` : ''}${templateName === 'app_notice' ? '' : security}` };
+  const html = buildEmailLayout(item.subject, item.heading, item.intro, detailsHtml + expiryHtml, appUrl, item.action);
+  return { subject: item.subject, html, text: `${item.intro}\n\n${detailsText ? detailsText + '\n\n' : ''}${appUrl ? `${item.action}: ${appUrl}\n\n` : ''}${expires ? `Expires in ${expire} minutes.` : ''}${['app_notice', 'billing_receipt'].includes(templateName) ? '' : security}` };
 }
 
-export type EnqueueOptions = { dedupeKey?: string; senderName?: string };
+export type EnqueueOptions = { dedupeKey?: string; senderName?: string; senderEmail?: string };
+/** Sender addresses other than EMAIL_FROM that jobs may use. Each must be on a domain set up for Cloudflare Email Sending
+ * and listed in the send_email binding's allowed_sender_addresses. */
+export const extraSenders = new Set(['payment@billing.aryuki.com']);
 
 /**
  * Outbox: every email is first recorded in `email_jobs`, then dispatched through the delivery queue (or directly when
@@ -717,10 +736,11 @@ export async function enqueueEmail(c: Ctx, toEmail: string, templateName: string
   const suppressed = await isSuppressed(c.env, toEmail);
   const sealed = suppressed ? '{}' : await sealEmailJob(emailJobSecret(c), id, payload);
   const result = await c.env.DB.prepare(`
-    INSERT INTO email_jobs (id, to_email, subject, template_name, payload, status, attempts, created_at, last_error, dedupe_key, sender_name)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    INSERT INTO email_jobs (id, to_email, subject, template_name, payload, status, attempts, created_at, last_error, dedupe_key, sender_name, sender_email)
+    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
   `).bind(id, toEmail, subjectOverride || rendered.subject, templateName, sealed, suppressed ? 'suppressed' : 'pending', nowIso(),
-    suppressed ? 'RECIPIENT_SUPPRESSED' : null, options.dedupeKey ?? null, options.senderName ?? null).run();
+    suppressed ? 'RECIPIENT_SUPPRESSED' : null, options.dedupeKey ?? null, options.senderName ?? null,
+    options.senderEmail && extraSenders.has(options.senderEmail) ? options.senderEmail : null).run();
   if (!result.meta?.changes && options.dedupeKey) {
     const existing = await c.env.DB.prepare('SELECT id FROM email_jobs WHERE dedupe_key = ?').bind(options.dedupeKey).first();
     return String(existing?.id ?? id);
@@ -794,7 +814,7 @@ async function sendEmailJob(c: Ctx, jobId: string) {
   const job = await c.env.DB.prepare(`
     UPDATE email_jobs SET status = 'sending', attempts = attempts + 1
     WHERE id = ? AND status = 'pending' AND attempts < ? AND COALESCE(next_attempt_at, created_at) <= ?
-    RETURNING to_email, subject, template_name, payload, created_at, attempts, sender_name
+    RETURNING to_email, subject, template_name, payload, created_at, attempts, sender_name, sender_email
   `).bind(jobId, maxEmailAttempts, nowIso()).first();
   if (!job) return;
   if (await isSuppressed(c.env, String(job.to_email))) {
@@ -815,7 +835,7 @@ async function sendEmailJob(c: Ctx, jobId: string) {
   }
   const rendered = renderEmail(job.template_name, payload);
   try {
-    const fromEmail = envString(c, 'EMAIL_FROM', `noreply@${EMAIL_DOMAIN}`);
+    const fromEmail = job.sender_email && extraSenders.has(String(job.sender_email)) ? String(job.sender_email) : envString(c, 'EMAIL_FROM', `noreply@${EMAIL_DOMAIN}`);
     await adapter.send({
       to: job.to_email,
       from: { email: fromEmail, name: String(job.sender_name || 'Auth Center') },
