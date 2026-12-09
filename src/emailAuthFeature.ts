@@ -177,6 +177,21 @@ async function incrementCounter(c: Ctx, type: string, key: string, windowMs: num
   return true;
 }
 
+/** Read-only check of a counter (for limits counted only when an account is actually created). */
+async function counterAllows(c: Ctx, type: string, key: string, windowMs: number, max: number) {
+  if (!max || max <= 0) return true;
+  const bucketStart = new Date(Math.floor(Date.now() / windowMs) * windowMs);
+  const current: any = await c.env.DB.prepare('SELECT count FROM registration_counters WHERE id = ?').bind(`${type}:${key}:${bucketStart.toISOString()}`).first();
+  return !current || Number(current.count) < max;
+}
+
+/** Counts one created account against the global and per-network limits (call once validation has passed). */
+async function countAccountCreation(c: Ctx, ipKey: string) {
+  await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
+  await incrementCounter(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
+  await incrementCounter(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
+}
+
 async function getSetting(c: Ctx, key: string, fallback: any) {
   try {
     const row: any = await c.env.DB.prepare('SELECT value FROM auth_settings WHERE key = ?').bind(key).first();
@@ -1053,12 +1068,15 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     if (human) return human;
 
     const ipKey = await ipHash(c);
-    const okGlobal = await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
-    const okIpHour = await incrementCounter(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
-    const okIpDay = await incrementCounter(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
+    // Account limits count created accounts only (counted just before the account is inserted), so failed attempts
+    // never use them up; repeated attempts are handled by the human check above.
+    const okGlobal = await counterAllows(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
+    const okIpHour = await counterAllows(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
+    const okIpDay = await counterAllows(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
     const okEmailAttempts = await incrementCounter(c, 'email_register_attempts_hour', email, 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_EMAIL_PER_HOUR', 5));
     const okUsernameAttempts = await incrementCounter(c, 'username_register_attempts_hour', username.toLowerCase(), 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_USERNAME_PER_HOUR', 5));
-    if (!okGlobal || !okIpHour || !okIpDay || !okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, message: 'Too many requests. Please try later.' }, 429);
+    if (!okGlobal || !okIpHour || !okIpDay) return c.json({ ok: false, code: 'registration_limit', message: 'Too many accounts were created from this network recently. Try again in an hour.' }, 429);
+    if (!okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, code: 'registration_attempts', message: 'Too many attempts for this email address or username. Try again in an hour.' }, 429);
 
     const existing: any = await c.env.DB.prepare(
       'SELECT uuid, username, email FROM users WHERE lower(username) = lower(?) OR lower(email) = ? LIMIT 1'
@@ -1079,6 +1097,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
       role = ['admin', 'moderator', 'user'].includes(codeRecord.role) ? codeRecord.role : 'user';
     }
 
+    await countAccountCreation(c, ipKey);
     const uuid = crypto.randomUUID();
     let codeUseId = '';
     try {
@@ -1198,14 +1217,18 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const human = await humanCheck(c, 'register_email', { token: body.turnstile_token });
     if (human) return human;
     const ipKey = await ipHash(c);
-    const okGlobal = await incrementCounter(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
-    const okIpHour = await incrementCounter(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
-    const okIpDay = await incrementCounter(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
+    // Account limits count created accounts only (counted just before the account is inserted), so failed attempts
+    // never use them up; repeated attempts are handled by the human check above.
+    const okGlobal = await counterAllows(c, 'global_registrations_day', 'global', 86400000, envInt(c, 'MAX_GLOBAL_REGISTRATIONS_PER_DAY', 100));
+    const okIpHour = await counterAllows(c, 'ip_registrations_hour', ipKey, 3600000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_HOUR', 3));
+    const okIpDay = await counterAllows(c, 'ip_registrations_day', ipKey, 86400000, envInt(c, 'MAX_REGISTRATIONS_PER_IP_PER_DAY', 5));
     const okEmailAttempts = await incrementCounter(c, 'email_register_attempts_hour', email, 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_EMAIL_PER_HOUR', 5));
     const okUsernameAttempts = await incrementCounter(c, 'username_register_attempts_hour', username.toLowerCase(), 3600000, envInt(c, 'MAX_REGISTER_ATTEMPTS_PER_USERNAME_PER_HOUR', 5));
-    if (!okGlobal || !okIpHour || !okIpDay || !okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, message: 'Too many requests. Try again later.' }, 429);
+    if (!okGlobal || !okIpHour || !okIpDay) return c.json({ ok: false, code: 'registration_limit', message: 'Too many accounts were created from this network recently. Try again in an hour.' }, 429);
+    if (!okEmailAttempts || !okUsernameAttempts) return c.json({ ok: false, code: 'registration_attempts', message: 'Too many attempts for this email address or username. Try again in an hour.' }, 429);
     const existing: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE username = ? OR lower(email) = ?').bind(username, email).first();
     if (existing) return c.json({ ok: true, message: generic });
+    await countAccountCreation(c, ipKey);
     const uuid = crypto.randomUUID();
     const passwordHash = await createPasswordHash(c, password);
     await c.env.DB.prepare(`
