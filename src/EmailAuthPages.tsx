@@ -1034,7 +1034,7 @@ function SuppressionList({ items, onRelease }: { items: any[]; onRelease: (id: s
         <form id="release-form" className="grid gap-2" onSubmit={release}>
           <p>Only release an address after the owner has fixed it (for example a full mailbox or a typo that was corrected). Repeated bounces harm delivery for everyone.</p>
           <label className="grid gap-1 text-sm font-medium text-[var(--text-primary)]">Reason
-            <input className="ui-input" required minLength={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mailbox confirmed working by the user" /></label>
+            <input className="ui-input" required minLength={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mailbox confirmed working by the user" data-suggest="Mailbox confirmed working by the user" /></label>
           {error && <p className="field-error" role="alert">{error}</p>}
         </form>
       </Modal>

@@ -192,7 +192,7 @@ export default function AppPricingPanel({ appId, model, onLoaded }: { appId: str
                 options={[{ value: 'inclusive', label: 'Tax included' }, { value: 'exclusive', label: 'Tax added at checkout' }, { value: 'unspecified', label: 'Not specified' }]} /></div>
           </div>
           <label className="grid gap-1 text-sm font-medium">Reason for the change
-            <input className="ui-input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="Owner-approved launch price" aria-describedby="price-error" required /></label>
+            <input className="ui-input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="Owner-approved launch price" data-suggest="Owner-approved launch price" aria-describedby="price-error" required /></label>
           <FieldError id="price-error">{fieldError}</FieldError>
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="ui-button-primary" disabled={busy} aria-busy={busy}>{busy ? 'Saving…' : 'Save price'}</button>
@@ -216,7 +216,7 @@ export default function AppPricingPanel({ appId, model, onLoaded }: { appId: str
         <form id="publish-form" className="grid gap-2" onSubmit={(event) => void publish(event)}>
           <p>Billing creates the Stripe Product and a one-time Price of <strong>{formatMoney(pricing.effective)}</strong> in the live account. No one is charged; users can buy the App afterwards.</p>
           <label className="grid gap-1 text-sm font-medium">Reason
-            <input className="ui-input" value={publishReason} maxLength={300} onChange={(e) => setPublishReason(e.target.value)} placeholder="App converted to V2 and ready for sale" aria-describedby="publish-error" /></label>
+            <input className="ui-input" value={publishReason} maxLength={300} onChange={(e) => setPublishReason(e.target.value)} placeholder="App converted to V2 and ready for sale" data-suggest="App converted to V2 and ready for sale" aria-describedby="publish-error" /></label>
           <FieldError id="publish-error">{fieldError}</FieldError>
         </form>
       </Modal>

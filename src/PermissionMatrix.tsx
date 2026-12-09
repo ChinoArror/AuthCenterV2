@@ -373,7 +373,7 @@ export default function PermissionMatrix({ authFetch }: { authFetch: AuthFetch }
       </div>
       <p className="text-xs text-[var(--text-secondary)]">RPM = requests/minute; RPD = requests/day; daily tokens are raw tokens. Blank = unlimited; 0 = no usage.</p>
       <Field label="Override reason">
-        <input value={form.override_reason} onChange={(event) => setForm({ ...form, override_reason: event.target.value })} placeholder="Optional note" />
+        <input value={form.override_reason} onChange={(event) => setForm({ ...form, override_reason: event.target.value })} placeholder="Optional note" data-suggest="Quota adjusted for this person's usage" />
       </Field>
       <div className="space-y-3">
         {detail.permission.quotas.map((quota: any) => (

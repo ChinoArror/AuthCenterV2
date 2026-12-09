@@ -203,7 +203,7 @@ function RiskDetail({ uuid, onChanged }: { uuid: string; onChanged: () => void }
           </label>)}
         </fieldset>
         {form.restriction !== 'none' && <label className="grid gap-1 font-medium">Reason (kept in the audit log)
-          <textarea rows={3} maxLength={500} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} aria-invalid={!!fieldError} /></label>}
+          <textarea rows={3} maxLength={500} value={form.reason} data-suggest={form.restriction === 'all' ? 'Account suspended after a security review' : form.restriction === 'apps' ? 'App access paused after a risk alert' : 'Sensitive changes paused after a risk alert'} onChange={(e) => setForm({ ...form, reason: e.target.value })} aria-invalid={!!fieldError} /></label>}
         {fieldError && <p className="field-error" role="alert">{fieldError}</p>}
         <button className={form.restriction === 'none' ? 'ui-button-primary justify-self-start' : 'ui-button-danger justify-self-start'} disabled={busy} aria-busy={busy}>
           {form.restriction === 'none' ? 'Lift restriction' : 'Apply and notify user'}</button>
