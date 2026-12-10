@@ -74,7 +74,7 @@ function ConfirmHost() {
       <p>{current?.message}</p>
       {current?.requireText && <div className="ui-typed-confirm" style={{ marginTop: 14 }}>
         <label htmlFor={typedId} style={{ display: 'block', fontSize: 14, marginBottom: 6 }}>{current.requireLabel || 'To confirm, type'} <strong style={{ userSelect: 'all' }}>{current.requireText}</strong></label>
-        <input id={typedId} className="ui-input w-full" autoFocus autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)}
+        <input id={typedId} autoFocus autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !locked) settle(current, true); }} aria-describedby={typedId + '-hint'} />
         <p id={typedId + '-hint'} style={{ fontSize: 12, marginTop: 6, color: 'var(--text-secondary)' }}>The button turns on when the text matches exactly.</p>
       </div>}

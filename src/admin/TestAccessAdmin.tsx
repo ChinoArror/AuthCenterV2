@@ -50,14 +50,24 @@ function ScopeChooser({ value, onChange }: { value: string; onChange: (value: st
 function IdentityForm({ form, setForm, apps, errors, creating }: { form: TestIdentityForm; setForm: (f: TestIdentityForm) => void; apps: any[]; errors: Record<string, string>; creating: boolean }) {
   const targets = form.allowed_subapps.includes('*') ? apps : apps.filter(app => form.allowed_subapps.includes(app.app_id));
   return <>
-    <section className="form-section"><h3>Identity</h3>
-      <div className="form-grid">
-        <Field label="Name" hint={creating ? 'Used in the sign-in command; permanent. For example demo-tester.' : 'Permanent.'} required error={errors.name}>{({ id, describedBy, invalid }) =>
-          <input id={id} className="input mono" value={form.name} readOnly={!creating} autoComplete="off" aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, name: e.target.value.trim().toLowerCase() })} />}</Field>
-        <Field label="Display name" hint="What Apps show, for example “Demo tester”." optional>{({ id }) =>
-          <input id={id} className="input" value={form.display_name} readOnly={!creating} onChange={e => setForm({ ...form, display_name: e.target.value })} />}</Field>
+    {creating ? <section className="form-section"><h3>Identity</h3>
+          <div className="form-grid">
+            <Field label="Name" hint={creating ? 'Used in the sign-in command; permanent. For example demo-tester.' : 'Permanent.'} required error={errors.name}>{({ id, describedBy, invalid }) =>
+              <input id={id} className="input mono" value={form.name} readOnly={!creating} autoComplete="off" aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, name: e.target.value.trim().toLowerCase() })} />}</Field>
+            <Field label="Display name" hint="What Apps show, for example “Demo tester”." optional>{({ id }) =>
+              <input id={id} className="input" value={form.display_name} readOnly={!creating} onChange={e => setForm({ ...form, display_name: e.target.value })} />}</Field>
+          </div>
+        </section> : <section className="form-section"><h3>Fixed at creation</h3>
+      <p className="subtle-text" style={{ marginTop: -4 }}>These can’t change. To use different values, create a new test identity.</p>
+      <div className="kv-grid">
+        <div className="kv-row"><span>Name</span><span className="mono">{form.name}</span></div>
+        <div className="kv-row"><span>Display name</span><span>{form.display_name || '—'}</span></div>
+        <div className="kv-row"><span>Expires</span><span>{formatDate(dateToEndOfDayIso(form.expires_at), false)}</span></div>
+        <div className="kv-row"><span>Session length</span><span>{form.session_ttl_minutes} minutes</span></div>
+        <div className="kv-row"><span>Sign-in link lifetime</span><span>{form.one_time_token_ttl_seconds} seconds</span></div>
+        <div className="kv-row"><span>Notes</span><span style={{ whiteSpace: 'pre-wrap', textAlign: 'right' }}>{form.notes || '—'}</span></div>
       </div>
-    </section>
+    </section>}
     <section className="form-section"><h3>Access</h3>
       <Field label="Apps" hint="Apps this identity may sign in to." required error={errors.apps}>{() =>
         <AppPicker apps={apps} value={form.allowed_subapps} onChange={next => setForm({ ...form, allowed_subapps: next,
@@ -74,21 +84,21 @@ function IdentityForm({ form, setForm, apps, errors, creating }: { form: TestIde
     </section>
     <section className="form-section"><h3>Limits</h3>
       <div className="form-grid">
-        <Field label="Expires" hint={creating ? 'The identity stops working at the end of this day (your time zone).' : 'Fixed at creation.'} required error={errors.expires}>{({ id }) =>
+        {creating && <Field label="Expires" hint="The identity stops working at the end of this day (your time zone)." required error={errors.expires}>{({ id }) =>
           creating ? <DatePicker id={id} value={form.expires_at} onChange={value => setForm({ ...form, expires_at: value })} placeholder="Choose a date" />
-            : <input id={id} className="input" readOnly value={formatDate(dateToEndOfDayIso(form.expires_at), false)} />}</Field>
-        <Field label="Session length" hint={creating ? 'How long one test sign-in lasts.' : 'Fixed at creation.'} required>{({ id }) =>
+            : null}</Field>}
+        {creating && <Field label="Session length" hint="How long one test sign-in lasts." required>{({ id }) =>
           creating ? <Select id={id} label="Session length" value={form.session_ttl_minutes} onChange={value => setForm({ ...form, session_ttl_minutes: Number(value) })} options={sessionOptions} />
-            : <input id={id} className="input" readOnly value={`${form.session_ttl_minutes} minutes`} />}</Field>
-        <Field label="Sign-in link lifetime (seconds)" hint={creating ? 'How long a one-time sign-in link stays valid. 15–600.' : 'Fixed at creation.'} required error={errors.url_ttl}>{({ id, describedBy, invalid }) =>
-          <input id={id} className="input" type="number" min={15} max={600} readOnly={!creating} value={form.one_time_token_ttl_seconds} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, one_time_token_ttl_seconds: e.target.value })} />}</Field>
+            : null}</Field>}
+        {creating && <Field label="Sign-in link lifetime (seconds)" hint="How long a one-time sign-in link stays valid. 15–600." required error={errors.url_ttl}>{({ id, describedBy, invalid }) =>
+          <input id={id} className="input" type="number" min={15} max={600} readOnly={!creating} value={form.one_time_token_ttl_seconds} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, one_time_token_ttl_seconds: e.target.value })} />}</Field>}
         <Field label="API calls per session" hint="Leave empty for no limit." optional error={errors.api}>{({ id, describedBy, invalid }) =>
           <input id={id} className="input" type="number" min={1} value={form.max_api_calls_per_session} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => setForm({ ...form, max_api_calls_per_session: e.target.value })} />}</Field>
       </div>
       <label className="switch-row"><span className="switch-row-copy"><strong>Browser preview link</strong><span>Creates a link that starts a test browser session. The link contains a long-lived secret.</span></span>
         <input type="checkbox" role="switch" className="switch" checked={form.preview_enabled} onChange={e => setForm({ ...form, preview_enabled: e.target.checked })} /></label>
-      <Field label="Notes" hint={creating ? 'For other administrators, for example the ticket this is for.' : 'Fixed at creation.'} optional>{({ id }) =>
-        <textarea id={id} className="textarea" rows={2} readOnly={!creating} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} />}</Field>
+      {creating && <Field label="Notes" hint="For other administrators, for example the ticket this is for. Fixed after creation." optional>{({ id }) =>
+        <textarea id={id} className="textarea" rows={2} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} />}</Field>}
     </section>
   </>;
 }
@@ -210,9 +220,9 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
         </tr>)}</tbody></table></div>}
     <Sheet open={Boolean(sheet)} size="lg" busy={busy} dirty={Boolean(sheet) && JSON.stringify(form) !== initial}
       title={sheet?.mode === 'edit' ? `Edit ${sheet.target?.name}` : 'New test identity'}
-      description={sheet?.mode === 'edit' ? 'Changes apply to new test sign-ins. Name, expiry, session length and notes are fixed.' : 'The secret is shown once after creation. Give it only to the developer who needs it.'}
+      description={sheet?.mode === 'edit' ? 'Change which Apps it can use, its data scope, API limit and preview link. Changes apply to new test sign-ins.' : 'The secret is shown once after creation. Give it only to the developer who needs it.'}
       onClose={() => setSheet(null)}
-      footer={<><span className="foot-note">{risks.length ? `${risks.length} risk${risks.length > 1 ? 's' : ''} to confirm` : 'No elevated risks'}</span>
+      footer={<><span className="foot-note">{!risks.length ? 'No elevated risks' : acknowledged ? `${risks.length} risk${risks.length > 1 ? 's' : ''} confirmed` : `${risks.length} risk${risks.length > 1 ? 's' : ''} to confirm`}</span>
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setSheet(null)}>Cancel</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : sheet?.mode === 'edit' ? 'Save changes' : 'Create test identity'}</button></>}>
       {errors.form && <p className="callout" data-tone="danger" role="alert">{errors.form}</p>}

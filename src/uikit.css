@@ -564,3 +564,8 @@ li[data-severity='critical'] .notice-severity-icon { color: var(--danger); }
 .support-contact p { margin: 0; }
 .support-contact a { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); text-decoration: underline; width: fit-content; }
 .support-contact-hours { font-size: 12px; color: var(--text-tertiary); }
+
+/* Typed confirmation in the confirm dialog (deleting a user or an App): visible on every page, not only dashboard themes. */
+.ui-typed-confirm input { display: block; inline-size: 100%; min-block-size: 42px; padding: 8px 12px; font: inherit; font-size: 15px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border-strong, #94a3b8); border-radius: var(--radius-md, 10px); box-sizing: border-box; }
+.ui-typed-confirm input:focus { outline: none; border-color: var(--accent-solid, #4f46e5); box-shadow: 0 0 0 3px var(--accent-soft, rgb(79 70 229 / .18)); }
