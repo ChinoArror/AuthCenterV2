@@ -2695,6 +2695,14 @@ registerRisk(app, {
     const data: any = await res.json().catch(() => ({}));
     return res.ok && typeof data.text === 'string' ? { text: data.text } : { error: String(data?.error?.code || data?.code || 'ai_unavailable').slice(0, 40) };
   },
+  aiModels: async (c) => {
+    const token = c.env.AUTH_REGISTRY_SYNC_TOKEN;
+    if (!c.env.BILLING_SERVICE || typeof token !== 'string' || token.length < 32) return { error: 'ai_unavailable' };
+    const res = await c.env.BILLING_SERVICE.fetch(new Request('https://billing-registry.internal/v1/internal/ai/models', {
+      headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000) }));
+    const data: any = await res.json().catch(() => null);
+    return res.ok && Array.isArray(data?.items) ? { gateway_enabled: Boolean(data.gateway_enabled), items: data.items } : { error: 'ai_unavailable' };
+  },
   revokeAll: async (c, userId) => {
     const before: any = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM user_sessions WHERE uuid = ? AND revoked_at IS NULL').bind(userId).first();
     await c.env.DB.batch(revokeStatements(c.env.DB, userId, 'all'));

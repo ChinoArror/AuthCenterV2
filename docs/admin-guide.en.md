@@ -93,6 +93,8 @@ Open a person to see the events behind the score and to **pause account function
 
 Enter a reason. The person is notified, and the action is recorded in their security activity. Choose **Nothing paused** to lift a pause.
 
+**AI review** sends events to an AI model through Billing, which can raise a score but never lower it. Choose **when** (off, Elevated and High events only, or every scored event) and pick the **Billing model alias** from the menu. Aliases that are turned off, or still need shared limits or token prices in Billing → AI models, are listed but can't be chosen. Select **Test AI review** to send a made-up sign-in through the saved alias: it shows the score, or why the review can't run. Only new events are reviewed. If an event's review didn't run, open the person and select **Review again** on that event.
+
 ### Your own sign-in {#my-security}
 
 **My sign-in and security** manages your administrator passkeys and 2-Step Verification. Keep at least two ways to sign in.

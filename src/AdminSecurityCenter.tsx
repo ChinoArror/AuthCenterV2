@@ -3,6 +3,7 @@ import { Select } from './admin/kit';
 import { startRegistration } from '@simplewebauthn/browser';
 import { AlertTriangle, Bot, Fingerprint, KeyRound, LaptopMinimal, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
+import { billingOrigin } from './billingLink';
 import { Drawer, Modal, askConfirm, toast } from './ui';
 import { VerifyPanel, isReauthRequired, type Requester } from './SecurityVerify';
 import { formatTotpSecretForDisplay, isSafeOtpAuthUri } from './mfaClient';
@@ -37,6 +38,18 @@ async function readJson(res: Response) { return res.json().catch(() => ({})); }
 
 /* ------------------------------------------------------------------ Risk & alerts */
 
+const aiErrors: Record<string, string> = {
+  model_unavailable: 'Billing has no enabled alias with this name, or its upstream model has no shared limits.',
+  model_not_priced: 'The alias has no token prices in Billing, so requests are refused.',
+  ai_unavailable: 'Billing’s AI gateway is turned off or can’t be reached.',
+  quota_exceeded: 'The administrator AI quota in Billing is used up.',
+  rate_limited: 'The upstream model’s shared limits were reached. Try again shortly.',
+  unparsed: 'The model answered, but not in the expected format. Try a different model.',
+  invalid_ai_request: 'Billing refused the request.',
+};
+const billingAiModels = billingOrigin() + '/dash/models';
+const aiError = (code: string) => aiErrors[code] ?? `Billing returned “${code}”.`;
+
 export function AdminRiskCenter() {
   const [filter, setFilter] = React.useState<'all' | 'high' | 'elevated' | 'restricted'>('all');
   const [query, setQuery] = React.useState('');
@@ -46,6 +59,23 @@ export function AdminRiskCenter() {
   const [open, setOpen] = React.useState<string | null>(() => new URLSearchParams(window.location.search).get('user'));
   const [settings, setSettings] = React.useState({ ai_mode: 'elevated', ai_model: 'risk-review' });
   const [saving, setSaving] = React.useState(false);
+  const [models, setModels] = React.useState<{ gateway_enabled: boolean; items: any[] } | null>(null);
+  const [modelsError, setModelsError] = React.useState('');
+  const [testing, setTesting] = React.useState(false);
+  const [test, setTest] = React.useState<any>(null);
+  React.useEffect(() => { void (async () => {
+    const res = await adminRequest('/admin/risk/ai-models').catch(() => null);
+    if (!res?.ok) { setModelsError('The list of Billing aliases could not be loaded.'); return; }
+    setModels(await readJson(res));
+  })(); }, []);
+  const runTest = async () => {
+    if (testing) return;
+    setTesting(true); setTest(null);
+    try {
+      const res = await adminRequest('/admin/risk/ai-test', { method: 'POST' });
+      setTest(res.ok ? await readJson(res) : { ok: false, code: 'ai_unavailable' });
+    } catch { setTest({ ok: false, code: 'ai_unavailable' }); } finally { setTesting(false); }
+  };
 
   const load = React.useCallback(async () => {
     const res = await adminRequest('/admin/risk/overview?' + new URLSearchParams({ level: filter, q: query.trim() })).catch(() => null);
@@ -65,6 +95,7 @@ export function AdminRiskCenter() {
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error || 'Settings could not be saved.');
       toast('Risk review settings saved');
+      setTest(null);
     } catch (e: any) { toast(e.message, 'error'); } finally { setSaving(false); }
   };
 
@@ -119,18 +150,35 @@ export function AdminRiskCenter() {
 
       <section className="settings-card p-5" aria-labelledby="risk-ai">
         <h2 id="risk-ai" className="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />AI review</h2>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">An AI model can review risky events through the Billing AI gateway (administrator quota). It can only raise a score, never lower it. Map the alias to a model in Billing → AI models.</p>
+        <p className="mt-1 text-sm text-[var(--text-secondary)]">An AI model can review risky events through the Billing AI gateway (administrator quota). It can only raise a score, never lower it. Choose an alias set up in <a href={billingAiModels}>Billing → AI models</a>.</p>
         <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" onSubmit={saveSettings}>
           <div className="grid gap-1 text-sm font-medium"><span id="ai-mode-label">When to use AI review</span>
             <Select label="When to use AI review" value={settings.ai_mode} onChange={(value) => setSettings({ ...settings, ai_mode: String(value) })}
               options={[{ value: 'off', label: 'Off', hint: 'Internal scoring only' }, { value: 'elevated', label: 'Elevated and high-risk events' }, { value: 'all', label: 'Every scored event' }]} /></div>
-          <label className="grid gap-1 text-sm font-medium">Billing model alias
-            <input value={settings.ai_model} onChange={(e) => setSettings({ ...settings, ai_model: e.target.value.toLowerCase() })} placeholder="risk-review" maxLength={64} pattern="[a-z][a-z0-9_.\-]{0,63}" required /></label>
+          <div className="grid gap-1 text-sm font-medium"><span>Billing model alias</span>
+            <Select label="Billing model alias" value={settings.ai_model} placeholder={models ? 'Choose an alias' : 'Loading…'} disabled={!models}
+              onChange={(value) => setSettings({ ...settings, ai_model: String(value) })}
+              options={[
+                ...(models?.items ?? []).map((m: any) => ({ value: m.model_code, label: m.label && m.label !== m.model_code ? `${m.model_code} · ${m.label}` : m.model_code,
+                  hint: m.ready ? m.provider_model : !m.enabled ? 'Turned off in Billing' : !m.limited ? 'Needs shared limits in Billing' : 'Needs token prices in Billing',
+                  disabled: !m.ready && m.model_code !== settings.ai_model })),
+                ...(models && !models.items.some((m: any) => m.model_code === settings.ai_model) ? [{ value: settings.ai_model, label: settings.ai_model, hint: 'Not found in Billing', disabled: true }] : []),
+              ]} /></div>
           <button className="ui-button-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
         </form>
+        {modelsError && <p className="field-error mt-3" role="alert">{modelsError}</p>}
+        {models && !models.gateway_enabled && <p className="callout mt-3" data-tone="warning">Billing’s AI gateway is turned off, so no review can run.</p>}
+        {models && !models.items.length && <p className="mt-3 text-sm text-[var(--text-secondary)]">No aliases yet. <a href={billingAiModels}>Create one in Billing → AI models</a>.</p>}
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[var(--divider)] pt-4 text-sm">
+          <button type="button" className="ui-button-secondary" onClick={() => void runTest()} disabled={testing || !models?.items.length} aria-busy={testing}>{testing ? 'Testing…' : 'Test AI review'}</button>
+          <span className="text-[var(--text-secondary)]" aria-live="polite">{test ? (test.ok
+            ? <span className="text-[var(--success-text,#15803d)]">Working: {test.model} scored a sample sign-in {test.score}/100{test.summary ? ` (“${test.summary}”)` : ''}.</span>
+            : <span className="field-error">Not working: {aiError(test.code)}</span>)
+            : <>Sends a made-up sign-in (no account data) through the saved alias. {settings.ai_mode === 'elevated' ? 'Reviews run only for new Elevated and High events; Low events are not sent.' : settings.ai_mode === 'all' ? 'Every new scored event is sent for review.' : 'AI review is off.'}</>}</span>
+        </div>
       </section>
 
-      <Drawer open={!!open} title="Account risk" onClose={() => setOpen(null)}>
+      <Drawer open={!!open} title="Account risk\" onClose={() => setOpen(null)}>
         {open && <RiskDetail uuid={open} onChanged={() => void load()} />}
       </Drawer>
     </div>
@@ -143,6 +191,16 @@ function RiskDetail({ uuid, onChanged }: { uuid: string; onChanged: () => void }
   const [form, setForm] = React.useState<{ restriction: Restriction; reason: string }>({ restriction: 'none', reason: '' });
   const [fieldError, setFieldError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const [rerunning, setRerunning] = React.useState<string | null>(null);
+  const rerun = async (id: string) => {
+    setRerunning(id);
+    try {
+      const res = await adminRequest(`/admin/risk/events/${encodeURIComponent(id)}/ai-review`, { method: 'POST' });
+      const body = await readJson(res);
+      if (body.ok) toast('AI review done'); else toast('AI review didn’t run: ' + aiError(body.status || body.code || 'ai_unavailable'), 'error');
+      await load(); onChanged();
+    } catch { toast('AI review didn’t run: ' + aiError('ai_unavailable'), 'error'); } finally { setRerunning(null); }
+  };
   const load = React.useCallback(async () => {
     const res = await adminRequest(`/admin/risk/users/${encodeURIComponent(uuid)}`).catch(() => null);
     if (!res?.ok) { setError('Details could not be loaded.'); return; }
@@ -216,7 +274,9 @@ function RiskDetail({ uuid, onChanged }: { uuid: string; onChanged: () => void }
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{e.label}</span><span className="flex items-center gap-2"><LevelChip level={e.level} /><ScoreBar score={Math.max(e.score, e.ai_score || 0)} /></span></div>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{fmt(e.created_at)}{e.context.country ? ` · ${e.context.country}` : ''}{e.context.network ? ` · ${e.context.network}` : ''}{e.context.device ? ` · ${e.context.device}` : ''}</p>
             {e.signals.length > 0 && <ul className="mt-2 flex flex-wrap gap-1">{e.signals.map((s: string) => <li key={s} className="chip-soft">{s}</li>)}</ul>}
-            {(e.ai_status || e.ai_summary) && <p className="mt-2 text-xs"><Bot size={12} className="inline" aria-hidden="true" /> AI {e.ai_status === 'reviewed' ? `score ${e.ai_score ?? '—'}` : e.ai_status}{e.ai_summary ? `: ${e.ai_summary}` : ''}</p>}
+            {(e.ai_status || e.ai_summary) && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><Bot size={12} aria-hidden="true" />
+              <span>{e.ai_status === 'reviewed' ? `AI score ${e.ai_score ?? '—'}${e.ai_summary ? `: ${e.ai_summary}` : ''}` : `AI review didn’t run: ${aiError(e.ai_status)}`}</span>
+              {e.ai_status !== 'reviewed' && <button type="button" className="link-button" disabled={rerunning === e.id} onClick={() => void rerun(e.id)}>{rerunning === e.id ? 'Reviewing…' : 'Review again'}</button>}</div>}
           </li>)}
         </ul>}
       </div>

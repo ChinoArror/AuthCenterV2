@@ -14,6 +14,7 @@ type RiskDeps = {
   adminEmail(c: any): string | null;
   /** Calls the Billing AI gateway over the private service binding. Null when unavailable. */
   aiReview?(c: any, input: string, model: string, operationId: string): Promise<{ text: string } | { error: string }>;
+  aiModels?(c: any): Promise<{ gateway_enabled: boolean; items: any[] } | { error: string }>;
 };
 
 let deps: RiskDeps | null = null;
@@ -113,7 +114,7 @@ export async function assessRisk(c: any, userId: string, sessionId: string | nul
     await db.prepare(`INSERT INTO risk_events (id, user_id, session_id, event, score, level, signals, context, created_at) VALUES (?,?,?,?,?,?,?,?,?)`)
       .bind(id, userId, sessionId, event.slice(0, 60), score, level, JSON.stringify(signals), JSON.stringify(ctx), now).run();
     if (level !== 'low') await alert(c, userId, level, event).catch(() => null);
-    if (level !== 'low') queueAiReview(c, id, userId, event, signals, ctx);
+    queueAiReview(c, id, userId, event, signals, ctx, level);
     return { id, score, level };
   } catch {
     return null;
@@ -187,36 +188,49 @@ async function riskSettings(db: any) {
   return { ai_mode: ['off', 'elevated', 'all'].includes(mode) ? mode : 'elevated', ai_model: typeof model === 'string' ? model : 'risk-review' };
 }
 
-function queueAiReview(c: any, id: string, userId: string, event: string, signals: Signal[], ctx: any) {
+function reviewPrompt(event: string, signals: string[], ctx: any) {
+  return [
+    'You review account-security events for an identity provider. Answer with JSON only: {"score": <0-100>, "summary": "<one sentence>"}.',
+    'Score the likelihood that this event is account takeover or abuse. Signals and context are pseudonymous.',
+    JSON.stringify({ event, signals, context: { country: ctx.country, network: ctx.as_org, browser: ctx.browser,
+      os: ctx.os, device: ctx.device, automation: ctx.automation, bot_score: ctx.bot_score } }),
+  ].join('\n');
+}
+
+function parseReview(text: string) {
+  const match = /\{[\s\S]*\}/.exec(text);
+  let parsed: any = null;
+  try { parsed = match ? JSON.parse(match[0]) : null; } catch { parsed = null; }
+  const score = Number(parsed?.score);
+  return Number.isFinite(score) ? { score: Math.max(0, Math.min(100, Math.round(score))), summary: String(parsed.summary || '').slice(0, 300) } : null;
+}
+
+/** Runs one AI review and stores the outcome on the event; returns the stored status. */
+async function reviewEvent(c: any, id: string, userId: string, event: string, signals: string[], ctx: any, model: string, operationId: string) {
+  const db = c.env.DB;
+  const result = await deps!.aiReview!(c, reviewPrompt(event, signals, ctx), model, operationId).catch(() => ({ error: 'ai_unavailable' }));
+  if ('error' in result) {
+    const status = String(result.error).slice(0, 40);
+    await db.prepare('UPDATE risk_events SET ai_status = ? WHERE id = ?').bind(status, id).run();
+    return { status };
+  }
+  const review = parseReview(result.text);
+  if (!review) {
+    await db.prepare("UPDATE risk_events SET ai_status = 'unparsed' WHERE id = ?").bind(id).run();
+    return { status: 'unparsed' };
+  }
+  await db.prepare("UPDATE risk_events SET ai_score = ?, ai_summary = ?, ai_status = 'reviewed' WHERE id = ?").bind(review.score, review.summary, id).run();
+  const internal: any = await db.prepare('SELECT level FROM risk_events WHERE id = ?').bind(id).first();
+  if (ORDER[levelFor(review.score)] > ORDER[(internal?.level || 'low') as RiskLevel]) await alert(c, userId, levelFor(review.score), event).catch(() => null);
+  return { status: 'reviewed', score: review.score, summary: review.summary };
+}
+
+function queueAiReview(c: any, id: string, userId: string, event: string, signals: Signal[], ctx: any, level: RiskLevel) {
   if (!deps?.aiReview) return;
   const work = (async () => {
-    const db = c.env.DB;
-    const settings = await riskSettings(db);
-    if (settings.ai_mode === 'off') return;
-    const input = [
-      'You review account-security events for an identity provider. Answer with JSON only: {"score": <0-100>, "summary": "<one sentence>"}.',
-      'Score the likelihood that this event is account takeover or abuse. Signals and context are pseudonymous.',
-      JSON.stringify({ event, signals: signals.map((s) => s.id), context: { country: ctx.country, network: ctx.as_org, browser: ctx.browser,
-        os: ctx.os, device: ctx.device, automation: ctx.automation, bot_score: ctx.bot_score } }),
-    ].join('\n');
-    const result = await deps!.aiReview!(c, input, settings.ai_model, `risk-${id}`).catch(() => ({ error: 'ai_unavailable' }));
-    if ('error' in result) {
-      await db.prepare('UPDATE risk_events SET ai_status = ? WHERE id = ?').bind(String(result.error).slice(0, 40), id).run();
-      return;
-    }
-    const match = /\{[\s\S]*\}/.exec(result.text);
-    let parsed: any = null;
-    try { parsed = match ? JSON.parse(match[0]) : null; } catch { parsed = null; }
-    const score = Number(parsed?.score);
-    if (!Number.isFinite(score)) {
-      await db.prepare("UPDATE risk_events SET ai_status = 'unparsed' WHERE id = ?").bind(id).run();
-      return;
-    }
-    const aiScore = Math.max(0, Math.min(100, Math.round(score)));
-    await db.prepare("UPDATE risk_events SET ai_score = ?, ai_summary = ?, ai_status = 'reviewed' WHERE id = ?")
-      .bind(aiScore, String(parsed.summary || '').slice(0, 300), id).run();
-    const internal: any = await db.prepare('SELECT level FROM risk_events WHERE id = ?').bind(id).first();
-    if (ORDER[levelFor(aiScore)] > ORDER[(internal?.level || 'low') as RiskLevel]) await alert(c, userId, levelFor(aiScore), event).catch(() => null);
+    const settings = await riskSettings(c.env.DB);
+    if (settings.ai_mode === 'off' || (settings.ai_mode === 'elevated' && level === 'low')) return;
+    await reviewEvent(c, id, userId, event, signals.map((s) => s.id), ctx, settings.ai_model, `risk-${id}`);
   })().catch(() => null);
   try { c.executionCtx.waitUntil(work); } catch { /* tests without an execution context */ }
 }
@@ -308,6 +322,38 @@ export function registerRisk(app: Hono<any>, d: RiskDeps & { revokeAll(c: any, u
       .bind(uuid, unix()).run();
     await d.audit(c, 'admin_risk_reviewed', { target_user_id: uuid });
     return c.json({ ok: true }, 200, noStore);
+  });
+
+  app.get('/admin/risk/ai-models', async (c) => {
+    if (!d.aiModels) return c.json({ error: 'Billing is not connected.', code: 'ai_unavailable' }, 503, noStore);
+    const result = await d.aiModels(c).catch(() => ({ error: 'ai_unavailable' }));
+    if ('error' in result) return c.json({ error: 'The list of Billing aliases could not be loaded.', code: result.error }, 502, noStore);
+    return c.json(result, 200, noStore);
+  });
+
+  // Sends a made-up sample event (no account data) to check the alias end to end.
+  app.post('/admin/risk/ai-test', async (c) => {
+    if (!d.aiReview) return c.json({ ok: false, code: 'ai_unavailable' }, 200, noStore);
+    const settings = await riskSettings(c.env.DB);
+    const input = reviewPrompt('sign-in', ['new_country', 'new_network'], { country: 'ZZ', as_org: 'Example network', browser: 'Chrome', os: 'Windows' });
+    const result = await d.aiReview(c, input, settings.ai_model, `risk-test-${crypto.randomUUID()}`).catch(() => ({ error: 'ai_unavailable' }));
+    await d.audit(c, 'admin_risk_ai_test', { reason_code: settings.ai_model, method: 'error' in result ? String(result.error).slice(0, 40) : 'ok' });
+    if ('error' in result) return c.json({ ok: false, code: String(result.error).slice(0, 40), model: settings.ai_model }, 200, noStore);
+    const review = parseReview(result.text);
+    return c.json(review ? { ok: true, model: settings.ai_model, ...review } : { ok: false, code: 'unparsed', model: settings.ai_model }, 200, noStore);
+  });
+
+  app.post('/admin/risk/events/:id/ai-review', async (c) => {
+    if (!d.aiReview) return c.json({ error: 'Billing is not connected.', code: 'ai_unavailable' }, 503, noStore);
+    const row: any = await c.env.DB.prepare('SELECT id, user_id, event, signals, context FROM risk_events WHERE id = ?').bind(c.req.param('id')).first();
+    if (!row) return c.json({ error: 'Event not found.', code: 'event_not_found' }, 404, noStore);
+    let signals: Signal[] = []; let ctx: any = {};
+    try { signals = JSON.parse(row.signals); } catch { /* keep empty */ }
+    try { ctx = JSON.parse(row.context); } catch { /* keep empty */ }
+    const settings = await riskSettings(c.env.DB);
+    const outcome = await reviewEvent(c, row.id, row.user_id, row.event, signals.map((s) => s.id), ctx, settings.ai_model, `risk-${row.id}-${Date.now().toString(36)}`);
+    await d.audit(c, 'admin_risk_ai_rerun', { target_user_id: row.user_id, method: outcome.status });
+    return c.json({ ok: outcome.status === 'reviewed', ...outcome }, 200, noStore);
   });
 
   app.put('/admin/risk/settings', async (c) => {
