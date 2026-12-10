@@ -40,7 +40,7 @@ RELEASE_MODE = "active"
 AUTH_IDENTITY_EPOCH = "3"
 ADMIN_USERNAME = "admin"
 AUTH_MFA_ENABLED = "true"
-SIGNUP_GIFTS_ENABLED = "false"
+SIGNUP_GIFTS_ENABLED = "true"
 SITE_URL = "https://accounts.aryuki.com"
 PUBLIC_BASE_URL = "https://accounts.aryuki.com"
 AUTH_V2_ISSUER = "https://accounts.aryuki.com"
@@ -48,9 +48,9 @@ PUBLIC_HOST = "accounts.aryuki.com"
 CHINA_HOST = "accounts.aryuki.cn"
 ESA_ORIGIN_HOST = "accounts-origin.aryuki.com"
 EMAIL_FROM = "noreply@accounts.aryuki.com"
-REGISTRATION_MODE = "closed"
+REGISTRATION_MODE = "open"
 # Restored from the legacy Auth Worker: registration and email changes accept only these domains.
-ALLOWED_EMAIL_DOMAINS = "aryuki.com,gmail.com,outlook.com,qq.com,hotmail.com,live.com"
+ALLOWED_EMAIL_DOMAINS = "aryuki.com,gmail.com,outlook.com,qq.com,hotmail.com,live.com,112327.xyz"
 BLOCKED_EMAIL_DOMAINS = "tempmail.com,10minutemail.com,guerrillamail.com"
 
 [env.cloud.triggers]
@@ -99,4 +99,4 @@ dataset = "auth-center"
 
 [[env.cloud.send_email]]
 name = "EMAIL"
-allowed_sender_addresses = ["noreply@accounts.aryuki.com"]
+allowed_sender_addresses = ["noreply@accounts.aryuki.com", "payment@billing.aryuki.com"]
