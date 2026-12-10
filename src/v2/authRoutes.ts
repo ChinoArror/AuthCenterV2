@@ -117,14 +117,31 @@ async function assurance(c: Context, grant: Pick<Grant, 'device_id' | 'device_ki
   } catch { return { acr: 'aal1' as const, amr: [] as string[] }; }
 }
 
+/**
+ * The person's profile, as the legacy JWT carried it: uuid (the stable identifier SubApps key users by), username,
+ * full name, email and avatar URL. Included in V2 access tokens and in introspection.
+ */
+async function profileClaims(c: Context, userId: string, deviceKind: string) {
+  if (deviceKind === 'admin' || userId === 'admin') {
+    return { uuid: 'admin', username: c.env.ADMIN_USERNAME || 'admin', name: 'Admin', email: null, email_verified: false, avatar_url: null };
+  }
+  const user: any = await c.env.DB.prepare('SELECT uuid, username, name, email, email_verified, avatar_key, avatar_data FROM users WHERE uuid = ?').bind(userId).first();
+  if (!user) return { uuid: userId, username: null, name: null, email: null, email_verified: false, avatar_url: null };
+  const origin = (c as any).get?.('ingressPublicOrigin') || c.env.PUBLIC_BASE_URL || new URL(c.req.url).origin;
+  const hasAvatar = Boolean(user.avatar_key) || (typeof user.avatar_data === 'string' && user.avatar_data.startsWith('data:image/'));
+  return { uuid: user.uuid, username: user.username, name: user.name || user.username, email: user.email || null, email_verified: Boolean(user.email_verified),
+    avatar_url: hasAvatar ? `${origin}/api/avatar/${encodeURIComponent(user.uuid)}?v=${encodeURIComponent(user.avatar_key || 'legacy')}` : null };
+}
+
 async function issue(c: Context, grant: Grant, refresh: string): Promise<SessionGrant> {
   const conf = config(c);
   const key = await keys(conf);
   const now = nowSeconds();
   const exp = Math.min(now + accessTtl, grant.expires_at, grant.device_expires);
   const context = await assurance(c, grant);
+  const profile = await profileClaims(c, grant.user_id, grant.device_kind);
   const access = await new SignJWT({ sid: grant.id, client_id: grant.app_id, scope: 'app:session', identity_type:grant.device_kind,
-    acr: context.acr, ...(context.amr.length ? { amr: context.amr } : {}) })
+    acr: context.acr, ...(context.amr.length ? { amr: context.amr } : {}), ...profile })
     .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid: key.jwk.kid })
     .setIssuer(conf.issuer).setAudience(grant.app_id).setSubject(grant.user_id).setIssuedAt(now).setExpirationTime(exp)
     .sign(key.privateKey);
@@ -520,6 +537,7 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
           const role = grant.device_kind==='admin' ? 'admin'
             : ((await c.env.DB.prepare('SELECT role FROM users WHERE uuid=?').bind(grant.user_id).first())?.role === 'admin' ? 'admin' : 'user');
           return c.json({ active:true, sub:grant.user_id, client_id:grant.app_id, sid:grant.id, role, acr:context.acr, amr:context.amr,
+            ...(await profileClaims(c, grant.user_id, grant.device_kind)),
             ...(grant.device_kind==='admin' ? {identity_type:'admin',authenticated_at:adminSession?.authenticated_at ?? null} : {}) },200,headers);
         }
         if (body.required_scope==='ai:generate') {

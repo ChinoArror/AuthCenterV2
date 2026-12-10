@@ -37,12 +37,15 @@ export function Toaster() {
 }
 
 /* ---------- Confirm: promise-based replacement for window.confirm, rendered as a Modal ---------- */
-type ConfirmRequest = { message: string; title: string; confirmLabel: string; tone?: 'danger'; resolve: (ok: boolean) => void; done?: boolean };
+// requireText: for the most destructive actions (deleting a user or an App) the confirm button stays disabled until this
+// exact text (the username or App ID) is typed.
+type ConfirmRequest = { message: string; title: string; confirmLabel: string; tone?: 'danger'; requireText?: string; requireLabel?: string; resolve: (ok: boolean) => void; done?: boolean };
 let confirmQueue: ConfirmRequest[] = [];
 const confirmListeners = new Set<() => void>();
-export function askConfirm(message: string, options: { title?: string; confirmLabel?: string; tone?: 'danger' } = {}) {
+export function askConfirm(message: string, options: { title?: string; confirmLabel?: string; tone?: 'danger'; requireText?: string; requireLabel?: string } = {}) {
   return new Promise<boolean>((resolve) => {
-    confirmQueue = [...confirmQueue, { message, title: options.title || 'Are you sure?', confirmLabel: options.confirmLabel || 'Continue', tone: options.tone, resolve }];
+    confirmQueue = [...confirmQueue, { message, title: options.title || 'Are you sure?', confirmLabel: options.confirmLabel || 'Continue', tone: options.tone,
+      requireText: options.requireText, requireLabel: options.requireLabel, resolve }];
     confirmListeners.forEach((fn) => fn());
   });
 }
@@ -52,6 +55,10 @@ function ConfirmHost() {
   // The request on screen; kept while the dialog closes so Escape or backdrop resolves the right one.
   const shown = React.useRef<ConfirmRequest | undefined>(undefined);
   if (current) shown.current = current;
+  const [typed, setTyped] = React.useState('');
+  const typedId = React.useId();
+  React.useEffect(() => { setTyped(''); }, [current]);
+  const locked = Boolean(current?.requireText) && typed.trim() !== current?.requireText;
   const settle = (request: ConfirmRequest | undefined, ok: boolean) => {
     if (!request || request.done) return;
     request.done = true;
@@ -62,9 +69,15 @@ function ConfirmHost() {
   return (
     <Modal open={!!current} title={current?.title || ''} tone={current?.tone} onClose={() => settle(shown.current, false)} footer={current && <>
       <button type="button" className="ui-button-secondary" onClick={() => settle(current, false)}>Cancel</button>
-      <button type="button" autoFocus className={current.tone === 'danger' ? 'ui-button-danger' : 'ui-button-primary'} onClick={() => settle(current, true)}>{current.confirmLabel}</button>
+      <button type="button" autoFocus={!current.requireText} disabled={locked} className={current.tone === 'danger' ? 'ui-button-danger' : 'ui-button-primary'} onClick={() => { if (!locked) settle(current, true); }}>{current.confirmLabel}</button>
     </>}>
       <p>{current?.message}</p>
+      {current?.requireText && <div className="ui-typed-confirm" style={{ marginTop: 14 }}>
+        <label htmlFor={typedId} style={{ display: 'block', fontSize: 14, marginBottom: 6 }}>{current.requireLabel || 'To confirm, type'} <strong style={{ userSelect: 'all' }}>{current.requireText}</strong></label>
+        <input id={typedId} className="ui-input w-full" autoFocus autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !locked) settle(current, true); }} aria-describedby={typedId + '-hint'} />
+        <p id={typedId + '-hint'} style={{ fontSize: 12, marginTop: 6, color: 'var(--text-secondary)' }}>The button turns on when the text matches exactly.</p>
+      </div>}
     </Modal>
   );
 }

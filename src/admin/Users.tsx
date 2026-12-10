@@ -101,7 +101,7 @@ function UserSheet({ user, authFetch, onClose, onChanged }: { user: User | null;
     await act(pausing ? 'Pause' : 'Continue', () => authFetch(`/admin/users/${user.uuid}/${pausing ? 'pause' : 'continue'}`, { method: 'POST' }), pausing ? 'Account paused.' : 'Account active again.');
   };
   const remove = async () => {
-    if (!await askConfirm(`${user.name} (@${user.username}) and their sessions are removed from AuthCenter. Purchases recorded in Billing are not deleted. This can’t be undone.`, { title: 'Delete this account?', confirmLabel: 'Delete account', tone: 'danger' })) return;
+    if (!await askConfirm(`${user.name} (@${user.username}) and their sessions are removed from AuthCenter. Purchases recorded in Billing are not deleted. This can’t be undone.`, { title: 'Delete this account?', confirmLabel: 'Delete account', tone: 'danger', requireText: user.username, requireLabel: 'To confirm, type the username' })) return;
     await act('Delete', () => authFetch(`/admin/users/${user.uuid}`, { method: 'DELETE' }), 'Account deleted.');
     onClose();
   };

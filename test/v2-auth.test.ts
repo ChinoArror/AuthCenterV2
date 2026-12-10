@@ -92,7 +92,9 @@ test('V2 authorization uses exact callbacks, PKCE and caller binding, and issues
     assert.equal(payload.sub, 'user-1');
     assert.equal(payload.client_id, client);
     assert.equal(payload.scope, 'app:session');
-    assert.equal(payload.email, undefined);
+    // Like the legacy JWT, the token carries the person's profile; SubApps key users by uuid (= sub).
+    assert.equal(payload.uuid, 'user-1');
+    for (const claim of ['username', 'name', 'email', 'email_verified', 'avatar_url']) assert.ok(claim in payload, 'missing claim ' + claim);
   } finally { f.sqlite.close(); }
 });
 

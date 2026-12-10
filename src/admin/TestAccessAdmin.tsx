@@ -153,7 +153,7 @@ export default function TestAccessAdmin({ authFetch, apps }: { authFetch: AuthFe
   };
   const act = async (item: Identity, kind: 'rotate' | 'revoke' | 'toggle' | 'delete') => {
     const labels = { rotate: 'Rotate secret', revoke: 'Revoke sessions', toggle: item.status === 'disabled' ? 'Enable' : 'Disable', delete: 'Delete' };
-    if (kind === 'delete' && !await askConfirm(`${item.name} and its sessions are removed. Apps can no longer sign in with it. This can’t be undone.`, { title: 'Delete this test identity?', confirmLabel: 'Delete', tone: 'danger' })) return;
+    if (kind === 'delete' && !await askConfirm(`${item.name} and its sessions are removed. Apps can no longer sign in with it. This can’t be undone.`, { title: 'Delete this test identity?', confirmLabel: 'Delete', tone: 'danger', requireText: item.name, requireLabel: 'To confirm, type its name' })) return;
     if (kind === 'rotate' && !await askConfirm(`The current secret for ${item.name} stops working immediately. Anyone using it must be given the new one.`, { title: 'Rotate the secret?', confirmLabel: 'Rotate secret' })) return;
     const path = kind === 'rotate' ? 'rotate-secret' : kind === 'revoke' ? 'revoke-sessions' : kind === 'toggle' ? (item.status === 'disabled' ? 'enable' : 'disable') : '';
     setRowBusy(item.id);

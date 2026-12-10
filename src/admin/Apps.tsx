@@ -16,7 +16,7 @@ export default function AdminApps({ authFetch, apps, reload }: { authFetch: Auth
   const rows = apps.filter(app => (version === 'all' || (version === 'pending' ? app.status === 'pending' : app.app_version === version && app.status !== 'pending'))
     && (!query.trim() || [app.app_name, app.app_id, app.callback_url].some((v: string | null) => v?.toLowerCase().includes(query.trim().toLowerCase()))));
   const remove = async (app: any) => {
-    if (!await askConfirm(`People lose access through the Legacy registration of ${app.app_name}. Its permissions and test usage records are removed. This can’t be undone.`, { title: 'Delete this Legacy App?', confirmLabel: 'Delete App', tone: 'danger' })) return;
+    if (!await askConfirm(`People lose access through the Legacy registration of ${app.app_name}. Its permissions and test usage records are removed. This can’t be undone.`, { title: 'Delete this Legacy App?', confirmLabel: 'Delete App', tone: 'danger', requireText: app.app_id, requireLabel: 'To confirm, type the App ID' })) return;
     const res = await authFetch(`/admin/apps/${encodeURIComponent(app.app_id)}`, { method: 'DELETE' });
     const body = await res.json().catch(() => ({}));
     if (res.ok) { toast('App deleted.'); await reload(); } else toast(body.code === 'operation_pending' ? 'A version change is still pending for this App.' : body.error || 'The App could not be deleted.', 'error');
