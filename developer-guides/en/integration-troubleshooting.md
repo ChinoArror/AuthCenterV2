@@ -1,5 +1,7 @@
 # Subapp SSO integration troubleshooting (Example App case)
 
+> **Legacy (old version).** This guide is for Legacy Apps. New Apps use V2: see [SubApp integration, start to finish](subapp-integration-v2.md).
+
 > Updated: 2026-10-24. This historical troubleshooting record is being updated. For new login integrations and JWT expiry, follow [Unified sign-in and silent renewal](unified-login-and-silent-renewal.md).
 
 Originally recorded on 2026-03-04 for a Cloudflare Workers + Hono + React SPA subapp connecting to `accounts.aryuki.com`.

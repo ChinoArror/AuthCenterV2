@@ -103,7 +103,7 @@ export default function AppAccessPage() {
       <section className="settings-card ua-card" aria-labelledby="access-title" style={{ padding: 24 }}>
         <span className="ui-logo-badge h-11 w-11" aria-hidden="true">{buy ? <ShoppingBag className="h-5 w-5" /> : <Lock className="h-5 w-5" />}</span>
         <h1 id="access-title" style={{ fontSize: 22, margin: '12px 0 6px' }}>{copy[reason].title}</h1>
-        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{copy[reason].body(name)}</p>
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{copy[reason].body(name)} <a href={reason === 'subscription_required' ? 'https://billing.aryuki.com/user/docs/en/payments.html#subscribe' : reason === 'purchase_required' ? 'https://billing.aryuki.com/user/docs/en/payments.html#buy' : '/user/docs/en#app-access'}>Learn more</a></p>
         <div className="flex flex-wrap gap-2" style={{ marginTop: 16 }}>
           {buy && <a className="ui-button-primary" href={buyHref}>{reason === 'purchase_required' ? `Buy ${name}` : 'See plans'}</a>}
           <Link className="ui-button-secondary" to="/accounts/choose">Use another account</Link>

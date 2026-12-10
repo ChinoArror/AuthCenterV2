@@ -1,6 +1,6 @@
 # Administrator guide
 
-> Updated: 2026-12-07
+> Updated: 2026-12-10
 
 Aryuki Account administration opens at `accounts.aryuki.com/dash` for administrator accounts. It manages people, sign-in, Apps and security. Prices, purchases, gifts and refunds are managed in [Billing administration](https://billing.aryuki.com/user/docs/en/admin.html).
 
@@ -14,13 +14,18 @@ Aryuki Account administration opens at `accounts.aryuki.com/dash` for administra
 | --- | --- |
 | **Pause account** | The person cannot sign in or use Apps; existing sessions are signed out. **Continue account** reverses it. |
 | **Delete account** | Removes the person and their sessions from Aryuki Account. Purchases recorded in Billing are kept. Cannot be undone. |
+| **Set a password** | Sets a new password for the person; they are signed out of other devices. |
+
+To delete an account you must **type the person's username** in the confirmation dialog; **Delete account** stays off until it matches exactly. The same applies to deleting a Legacy App (type its App ID) and a test identity (type its name).
 
 > [!WARNING]
 > Administrator accounts cannot be deleted from this page.
 
+**Devices and security** lists the person's signed-in devices (with **Sign out**), whether 2-Step Verification is on, their passkeys and recent security activity. Use [Risk and alerts](#risk) to pause sign-in or security changes for someone.
+
 ### Create an account for someone {#create-user}
 
-Select **Create user**, enter the full name, username and an initial password, choose how long the person stays signed in, and save. The person signs in with the username and password and can add an email address and passkeys later.
+Select **Create user**, enter the full name, username and an initial password, choose how long the person stays signed in, and save. The person signs in with the username and password and can add an email address and passkeys later. Accounts you create count as **Created by an administrator**, which automatic gifts in Billing can target.
 
 ## Registration {#registration-codes}
 
@@ -43,15 +48,26 @@ While sign-up is closed, a person can only create an account from an emailed inv
 
 ### Register an App {#register-app}
 
-1. Open **Applications** and select **Register an App**.
-2. Follow the three steps — **Configure** (App name, App ID and exact HTTPS callback URLs), **Pricing** (the commercial model) and **Review**.
-3. Submit. The App appears as **Registration pending** until Billing has synchronised it, then as **V2**.
+Registering creates a **V2 App**: Aryuki Account handles its sign-in, Billing decides who may use it. The form has three steps.
 
-Prices and products for the new App are set in Billing (**Commercial setup in Billing**).
+1. Open **Applications** and select **Register an App**.
+2. **Configure**
+   - **App identity:** **App ID** (permanent; lowercase letters, digits, dots, hyphens) and **Display Name** (shown to people).
+   - **Callback URLs:** every exact HTTPS address your App receives sign-in results at, one per line. No wildcards, no `localhost` in production.
+   - **Access model:** **Free** (every signed-in person), **Lifetime purchase** (one payment unlocks it; the price comes from Billing), **Subscription** (monthly or yearly plans in Billing) or **Restricted** (only people given access by an administrator or a gift).
+   - **Resource meters and storage:** what Billing meters for this App: **AI usage**, **Storage** (files under a Billing storage policy; enter the policy ID, then create the policy in Billing), **Agent runs**, **Compute**, **Items** or a **Custom meter**.
+   - **Custom products:** tick if Billing should prepare App-specific products.
+   - **Integration:** the **SDK version** the App uses (optional) and its **service credential**: a long random secret unique to this App, kept on the App's backend only.
+3. **Pricing:** shows the commercial type and, for a lifetime App, the price Billing will use. Prices are set in Billing.
+4. **Review:** check what will be created, then submit.
+
+**Expected result:** the App appears as **Registration pending** until Billing has synchronised it, then as **V2** with **In sync**. If it stays **Waiting to sync**, select **Retry Billing sync**. Next, set its products and prices in Billing (**Commercial setup in Billing**), then let the developer follow the [SubApp integration guide](/dev/docs/en/subapp-integration-v2). **Open integration check** shows whether the registration, callbacks and storage policy are complete.
+
+To change an App later, open it and edit the same sections; each change is recorded under **Registry history**.
 
 ### Convert a Legacy App {#convert}
 
-Legacy Apps use per-person permissions in Aryuki Account. Select **Convert to V2** on the App to move it to Billing-managed access. Existing permissions are honoured during conversion; the App ID and people's IDs stay the same.
+Legacy Apps use per-person permissions in Aryuki Account and receive the older JWT. Select **Convert to V2** on the App to move it to Billing-managed access. **Review impact** shows the legacy permissions, permanent grants, products, orders and storage first; the conversion can't be undone. Existing paid access is preserved; the App ID and people's IDs (UUIDs) stay the same. The App must then use the V2 sign-in described in the [SubApp integration guide](/dev/docs/en/subapp-integration-v2#legacy).
 
 ### Legacy App access {#legacy-access}
 

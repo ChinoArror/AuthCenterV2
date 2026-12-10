@@ -1,6 +1,6 @@
 # User guide
 
-> Updated: 2026-12-07
+> Updated: 2026-12-10
 
 Your Aryuki Account is one sign-in for every Aryuki App and for Billing. Manage it at `accounts.aryuki.com`.
 
@@ -131,7 +131,17 @@ Use **Connections → Linked sign-in methods** to connect or remove Google or Gi
 
 ### Apps and access {#app-access}
 
-New Apps use V2: Billing decides access through purchases, plans and gifts. Older Apps keep their own permissions until an administrator converts them; your App IDs and access carry over. While your Aryuki session is valid, V2 Apps renew their own session in the background.
+New Apps use V2: Billing decides access through purchases, plans and gifts. Older Apps keep their own permissions until an administrator converts them; your App IDs and access carry over. While your Aryuki session is valid, V2 Apps renew their own session in the background. When you sign in to an App, it receives your profile (name, username, email, photo and your account ID) to show who is signed in.
+
+If an App can't be opened yet, Aryuki Account explains why instead of an error:
+
+| You see | What to do |
+| --- | --- |
+| **Buy this App to open it** | Buy it in the Billing Store; it then opens with this account. [Learn more](https://billing.aryuki.com/user/docs/en/payments.html#buy) |
+| **A plan is needed for this App** | Choose a plan in the Store, then open the App again. [Learn more](https://billing.aryuki.com/user/docs/en/payments.html#subscribe) |
+| **Your gift is being redeemed** | A gift is giving you this App; keep the page open. When it arrives, select **Explore …**. [Learn more](https://billing.aryuki.com/user/docs/en/payments.html#gift-arrival) |
+| **This App is invitation only** | Ask the App's administrator for access |
+| **App access is on hold for this account** | An administrator paused App access while reviewing your account; contact support |
 
 ### Billing and notifications {#billing}
 
@@ -147,6 +157,6 @@ Messages come from **Auth Center** (noreply@accounts.aryuki.com) in English. If 
 | --- | --- |
 | Email code or verification message missing | Check spam and the address spelling, then wait for the resend countdown |
 | Sign-in failed | Check your email or username and password; reset your password if needed |
-| An App says you have no access | Ask its administrator to check your access, or check **My Apps** in Billing for V2 Apps |
+| An App says you have no access | See [Apps and access](#app-access) for what each message means, or check **My Apps** in Billing for V2 Apps |
 | Suspicious activity | Change your password and choose **Sign out everywhere** |
 | A link shows “This account isn’t signed in” | Sign in to that account again, or switch to another account |

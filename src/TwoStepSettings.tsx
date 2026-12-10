@@ -109,7 +109,7 @@ export function TwoStepSettings() {
           <h2 id="tsv-title">{status.enabled ? '2-Step Verification is on' : 'Turn on 2-Step Verification'}</h2>
           <p>{status.enabled
             ? `Since ${dateOf(status.enabled_at) || 'recently'}. When you sign in on a new device you’ll be asked for a second step.`
-            : 'Prevent hackers from accessing your account with an additional layer of security. Set up at least one second step below, then turn it on.'}</p>
+            : 'Prevent hackers from accessing your account with an additional layer of security. Set up at least one second step below, then turn it on.'} <a href="/user/docs/en#two-step">Learn more</a></p>
         </div>
       </div>
       <div className="tsv-hero-actions">

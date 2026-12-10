@@ -1,5 +1,7 @@
 # サブアプリの SSO 連携のトラブルシューティング（Example App の事例）
 
+> **Legacy（旧バージョン）。** このガイドは Legacy App 向けです。新しい App は V2 を使います。[SubApp 連携の全手順](subapp-integration-v2.md)を参照してください。
+
 > 更新日: 2026-10-24。過去のトラブルシューティングの記録で、順次更新中です。新しいサインイン連携と JWT の有効期限への対応は、[統合サインインとサイレント更新](unified-login-and-silent-renewal.md)に従ってください。
 
 2026-03-04 に、Cloudflare Workers + Hono + React SPA のサブアプリを `accounts.aryuki.com` に接続した際の記録です。

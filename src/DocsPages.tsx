@@ -21,9 +21,10 @@ const sources = import.meta.glob('../developer-guides/{en,ja}/*.md', { eager: tr
 
 // Reading order and grouping for the developer guides.
 const groups: Array<{ label: [string, string]; slugs: string[] }> = [
-  { label: ['Get started', 'はじめに'], slugs: ['unified-login-and-silent-renewal', 'sdk-packages-and-subapp-integration', 'subapp-integration'] },
+  { label: ['Get started', 'はじめに'], slugs: ['subapp-integration-v2', 'sdk-packages-and-subapp-integration', 'unified-login-and-silent-renewal'] },
   { label: ['Features', '機能'], slugs: ['oauth-and-external-registration', 'api-usage-limits', 'storage-and-transfer-sdks', 'test-identity-integration'] },
   { label: ['Help', 'ヘルプ'], slugs: ['integration-troubleshooting'] },
+  { label: ['Legacy Apps', 'Legacy App'], slugs: ['subapp-integration'] },
 ];
 const preferredOrder = groups.flatMap(g => g.slugs);
 const rank = (slug: string) => preferredOrder.includes(slug) ? preferredOrder.indexOf(slug) : preferredOrder.length;

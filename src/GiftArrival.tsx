@@ -120,7 +120,7 @@ export function GiftWaiting({ appName, phase, elapsed, onRetry, buyHref }: { app
       <div className="ga-body">
         <p className="ga-kicker"><span className="ga-dot" aria-hidden="true" />A gift for you</p>
         <h1 id="ga-title" className="ga-title" tabIndex={-1}>Your gift is being redeemed</h1>
-        <p className="ga-copy">We’re adding <strong>{appName}</strong> to your account. Please wait a moment.</p>
+        <p className="ga-copy">We’re adding <strong>{appName}</strong> to your account. Please wait a moment. <a href="https://billing.aryuki.com/user/docs/en/payments.html#gift-arrival">Learn more</a></p>
         <ol className="ga-steps">
           {steps.map((step) => (
             <li key={step.label} className="ga-step" data-state={step.state}>

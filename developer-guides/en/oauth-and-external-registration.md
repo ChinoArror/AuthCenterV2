@@ -1,5 +1,7 @@
 # OAuth integration and external registration
 
+> **Legacy (old version).** This guide is for Legacy Apps. New Apps use V2: see [SubApp integration, start to finish](subapp-integration-v2.md).
+
 > Updated: 2026-10-10. Older guides are being updated; new subapps should start with [Unified sign-in and silent renewal](unified-login-and-silent-renewal.md).
 
 Auth Center handles GitHub, Google, email, and passkeys centrally. Subapps must not handle OAuth authorization codes, provider tokens, email passwords, or Turnstile tokens.

@@ -25,7 +25,7 @@ export default function AdminApps({ authFetch, apps, reload }: { authFetch: Auth
   return <>
     <PageHeader title="Applications" description="Apps that sign people in with Aryuki Account. V2 Apps get access rules and prices from Billing; Legacy Apps use per-person permissions.">
       <a className="btn btn-ghost btn-sm" href={billingUrl('/dash/apps')}>Commercial setup in Billing <ExternalLink size={13} aria-hidden="true" /></a>
-      <button type="button" className="btn btn-primary" onClick={() => setRegistering(true)}><Plus size={16} aria-hidden="true" />Register an App</button>
+      <a className="btn btn-ghost" href="/user/docs/en/admin#register-app">How to register</a><button type="button" className="btn btn-primary" onClick={() => setRegistering(true)}><Plus size={16} aria-hidden="true" />Register an App</button>
     </PageHeader>
     <div className="toolbar">
       <label className="search"><span className="sr-only">Search Apps</span><Search size={16} aria-hidden="true" /><input className="input" type="search" placeholder="Search name, App ID or callback" value={query} onChange={e => setQuery(e.target.value)} /></label>

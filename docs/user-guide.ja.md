@@ -1,6 +1,6 @@
 # ユーザーガイド
 
-> 更新日: 2026-12-07
+> 更新日: 2026-12-10
 
 Aryuki Account は、すべての Aryuki App と Billing で使える 1 つのサインインです。`accounts.aryuki.com` で管理します。
 
@@ -131,7 +131,17 @@ Aryuki Account は、すべての Aryuki App と Billing で使える 1 つの�
 
 ### App とアクセス {#app-access}
 
-新しい App は V2 を使い、購入、プラン、ギフトに基づいて Billing がアクセスを決めます。以前の App は、管理者が変換するまで独自の権限を使い続けます。App ID とアクセスは引き継がれます。Aryuki のセッションが有効な間、V2 App は自分のセッションをバックグラウンドで更新します。
+新しい App は V2 を使い、購入、プラン、ギフトに基づいて Billing がアクセスを決めます。以前の App は、管理者が変換するまで独自の権限を使い続けます。App ID とアクセスは引き継がれます。Aryuki のセッションが有効な間、V2 App は自分のセッションをバックグラウンドで更新します。 App にサインインすると、サインイン中の人を表示するために、プロフィール（名前、ユーザー名、メールアドレス、写真、アカウント ID）が App に渡されます。
+
+App をまだ開けない場合は、エラーの代わりに Aryuki Account が理由を表示します。
+
+| 表示 | 対処 |
+| --- | --- |
+| **Buy this App to open it** | Billing のストアで購入すると、このアカウントで開けるようになります。[詳しく見る](https://billing.aryuki.com/user/docs/ja/payments.html#buy) |
+| **A plan is needed for this App** | ストアでプランを選んでから、もう一度 App を開きます。[詳しく見る](https://billing.aryuki.com/user/docs/ja/payments.html#subscribe) |
+| **Your gift is being redeemed** | ギフトでこの App が利用できるようになるところです。ページを開いたままにし、届いたら **Explore …** を選びます。[詳しく見る](https://billing.aryuki.com/user/docs/ja/payments.html#gift-arrival) |
+| **This App is invitation only** | App の管理者に利用を依頼します |
+| **App access is on hold for this account** | 管理者がアカウントの確認中に App の利用を一時停止しています。サポートに連絡してください |
 
 ### Billing と通知 {#billing}
 
@@ -147,6 +157,6 @@ Aryuki Account は、すべての Aryuki App と Billing で使える 1 つの�
 | --- | --- |
 | メールのコードや確認メールが届かない | 迷惑メールフォルダーとアドレスの綴りを確認し、再送信のカウントダウンが終わるまで待ちます |
 | サインインできない | メールアドレスまたはユーザー名とパスワードを確認し、必要ならパスワードを再設定します |
-| App でアクセスできないと表示される | App の管理者に確認を依頼するか、V2 App の場合は Billing の **My Apps** を確認します |
+| App でアクセスできないと表示される | 各表示の意味は [App とアクセス](#app-access) を参照するか、V2 App の場合は Billing の **My Apps** を確認します |
 | 不審な操作がある | パスワードを変更し、**Sign out everywhere** を選びます |
 | リンクを開くと「This account isn’t signed in」と表示される | そのアカウントでもう一度サインインするか、別のアカウントに切り替えます |

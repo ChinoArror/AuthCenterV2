@@ -1,5 +1,7 @@
 # OAuth 連携と外部アカウントでの登録
 
+> **Legacy（旧バージョン）。** このガイドは Legacy App 向けです。新しい App は V2 を使います。[SubApp 連携の全手順](subapp-integration-v2.md)を参照してください。
+
 > 更新日: 2026-10-10。古いガイドは順次更新中です。新しいサブアプリは[統合サインインとサイレント更新](unified-login-and-silent-renewal.md)から始めてください。
 
 GitHub、Google、メール、パスキーによるサインインは Auth Center がまとめて処理します。サブアプリは、OAuth の認可コード、プロバイダーのトークン、メールのパスワード、Turnstile のトークンを扱ってはいけません。

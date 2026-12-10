@@ -1,6 +1,6 @@
 # 管理者ガイド
 
-> 更新日: 2026-12-07
+> 更新日: 2026-12-10
 
 Aryuki Account の管理画面は、管理者アカウントで `accounts.aryuki.com/dash` から開きます。ユーザー、サインイン、App、セキュリティを管理します。価格、購入、ギフト、返金は [Billing の管理画面](https://billing.aryuki.com/user/docs/ja/admin.html)で管理します。
 
@@ -14,13 +14,18 @@ Aryuki Account の管理画面は、管理者アカウントで `accounts.aryuki
 | --- | --- |
 | **Pause account** | サインインと App の利用ができなくなり、既存のセッションはサインアウトされます。**Continue account** で元に戻せます。 |
 | **Delete account** | Aryuki Account からその人とセッションを削除します。Billing に記録された購入は残ります。元に戻せません。 |
+| **Set a password** | その人の新しいパスワードを設定します。他の端末からはサインアウトされます。 |
+
+アカウントを削除するには、確認ダイアログで **その人のユーザー名を入力** する必要があります。完全に一致するまで **Delete account** は押せません。Legacy App の削除（App ID を入力）とテスト ID の削除（名前を入力）も同様です。
 
 > [!WARNING]
 > 管理者アカウントはこのページから削除できません。
 
+**Devices and security** には、その人のサインイン中の端末（**Sign out** 付き）、2 段階認証の状態、パスキー、最近のセキュリティ操作が表示されます。サインインやセキュリティ変更を一時停止するには [リスクとアラート](#risk) を使います。
+
 ### 代わりにアカウントを作成する {#create-user}
 
-**Create user** を選び、氏名、ユーザー名、初期パスワード、サインイン状態を保つ日数を入力して保存します。その人はユーザー名とパスワードでサインインし、後からメールアドレスやパスキーを追加できます。
+**Create user** を選び、氏名、ユーザー名、初期パスワード、サインイン状態を保つ日数を入力して保存します。その人はユーザー名とパスワードでサインインし、後からメールアドレスやパスキーを追加できます。作成したアカウントは **管理者による作成** として扱われ、Billing の自動ギフトの対象に指定できます。
 
 ## 登録 {#registration-codes}
 
@@ -43,15 +48,26 @@ Aryuki Account の管理画面は、管理者アカウントで `accounts.aryuki
 
 ### App を登録する {#register-app}
 
-1. **Applications** を開き、**Register an App** を選びます。
-2. 3 つのステップに沿って入力します：**Configure**（App 名、App ID、完全一致の HTTPS コールバック URL）、**Pricing**（商用モデル）、**Review**。
-3. 送信します。Billing との同期が終わるまで **Registration pending** と表示され、その後 **V2** になります。
+登録すると **V2 App** が作成されます。サインインは Aryuki Account が、利用できる人は Billing が決めます。フォームは 3 つのステップです。
 
-新しい App の価格と商品は Billing で設定します（**Commercial setup in Billing**）。
+1. **Applications** を開き、**Register an App** を選びます。
+2. **Configure**
+   - **App identity:** **App ID**（変更不可。英小文字、数字、ドット、ハイフン）と **Display Name**（利用者に表示）。
+   - **Callback URLs:** App がサインイン結果を受け取る完全一致の HTTPS アドレスを 1 行に 1 つ。ワイルドカード不可、本番では `localhost` 不可。
+   - **Access model:** **Free**（サインインした全員）、**Lifetime purchase**（1 回の支払いで利用可能。価格は Billing が決めます）、**Subscription**（Billing の月額・年額プラン）、**Restricted**（管理者やギフトで利用を与えられた人だけ）。
+   - **Resource meters and storage:** Billing がこの App で計測するもの: **AI usage**、**Storage**（Billing のストレージポリシーに基づくファイル。ポリシー ID を入力し、Billing でポリシーを作成します）、**Agent runs**、**Compute**、**Items**、**Custom meter**。
+   - **Custom products:** Billing に App 固有の商品を用意させる場合にオンにします。
+   - **Integration:** App が使う **SDK バージョン**（任意）と **サービス認証情報**（この App 専用の長いランダムな秘密。App のバックエンドだけに保管）。
+3. **Pricing:** 商用の種類と、買い切り App の場合は Billing が使う価格が表示されます。価格は Billing で設定します。
+4. **Review:** 作成される内容を確認して送信します。
+
+**結果:** Billing との同期が終わるまで **Registration pending** と表示され、その後 **V2**・**In sync** になります。**Waiting to sync** のままなら **Retry Billing sync** を選びます。次に Billing で商品と価格を設定し（**Commercial setup in Billing**）、開発者に [SubApp 連携ガイド](/dev/docs/ja/subapp-integration-v2) に沿って実装してもらいます。**Open integration check** で登録、コールバック、ストレージポリシーがそろっているか確認できます。
+
+後から App を変更するときは、App を開いて同じ項目を編集します。変更は **Registry history** に記録されます。
 
 ### Legacy App を変換する {#convert}
 
-Legacy App は Aryuki Account で 1 人ずつ権限を管理します。App の **Convert to V2** を選ぶと、Billing が管理するアクセスに移行します。変換中も既存の権限は尊重され、App ID と各ユーザーの ID は変わりません。
+Legacy App は Aryuki Account で 1 人ずつ権限を管理し、旧形式の JWT を受け取ります。App の **Convert to V2** を選ぶと、Billing が管理するアクセスに移行します。先に **Review impact** で旧権限、永続付与、商品、注文、ストレージが表示されます。変換は元に戻せません。既存の有料アクセスは維持され、App ID と各ユーザーの ID（UUID）は変わりません。その後、App は [SubApp 連携ガイド](/dev/docs/ja/subapp-integration-v2#legacy) の V2 サインインを使う必要があります。
 
 ### Legacy App のアクセス {#legacy-access}
 

@@ -1,5 +1,7 @@
 # SSO and analytics system (Cloudflare Workers)
 
+> **Legacy (old version).** This guide is for Legacy Apps. New Apps use V2: see [SubApp integration, start to finish](subapp-integration-v2.md).
+
 > Updated: 2026-10-10. This guide retains historical examples and is being updated. **For new subapps, start with [Unified sign-in and silent renewal](unified-login-and-silent-renewal.md).** Legacy `?token=...` callbacks and `/api/verify?app_id=...` remain supported. After a JWT expires, redirect the browser to Auth Center to renew silently with its valid cookie. Auth Center cannot directly refresh a subapp's own cookie.
 
 This is a centralized SSO and analytics system built on Cloudflare Workers, D1, and Workers Analytics Engine.

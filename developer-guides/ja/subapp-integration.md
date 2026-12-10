@@ -1,5 +1,7 @@
 # SSO と分析システム（Cloudflare Workers）
 
+> **Legacy（旧バージョン）。** このガイドは Legacy App 向けです。新しい App は V2 を使います。[SubApp 連携の全手順](subapp-integration-v2.md)を参照してください。
+
 > 更新日: 2026-10-10。このガイドには過去の例が残っており、順次更新中です。**新しいサブアプリは[統合サインインとサイレント更新](unified-login-and-silent-renewal.md)から始めてください。** 従来の `?token=...` によるコールバックと `/api/verify?app_id=...` は引き続き使えます。JWT の有効期限が切れたら、ブラウザを Auth Center にリダイレクトし、有効な Cookie によるサイレント更新を行ってください。Auth Center がサブアプリ自身の Cookie を直接更新することはできません。
 
 Cloudflare Workers、D1、Workers Analytics Engine で構築した、SSO と分析をまとめて提供するシステムです。
