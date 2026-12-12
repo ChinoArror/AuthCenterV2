@@ -1,6 +1,7 @@
 import { registerSupportContact } from './supportContactRoute';
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
+import { cleanupMcpAuthorization, registerMcpAuthorization } from './v2/mcp/routes';
 import { identityAvailable } from './v2/identityAuthority';
 import { markPasskeySignIn, registerMfa, wouldRemoveLastMethod } from './v2/mfa';
 import { identityFromSession, markSignInProof, registerTrust, requireTrust, trustFor } from './trust';
@@ -156,6 +157,8 @@ app.use('*', async (c, next) => {
 });
 // Per-tab account selection for /user/N pages (X-Aryuki-Account), resolved only through the server-side browser session.
 app.use('*', accountIndexGuard((c) => getRequestOrigin(c)));
+// MCP service operations (/v2/auth/mcp-*) must be registered before the generic /v2/auth/:operation handler.
+registerMcpAuthorization(app);
 registerV2Auth(app);
 
 function getAdminCookieExpiryDays(c: any) {
@@ -4058,6 +4061,7 @@ export default {
     await retryPendingEmailJobs(env);
     await cleanupOAuthFlow(env);
     if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
+    if (env.AUTH_V2_SIGNING_JWK) await cleanupMcpAuthorization(env.DB).catch(() => null);
   },
   async queue(batch: any, env: Bindings) {
     await consumeEmailQueue(batch, env);

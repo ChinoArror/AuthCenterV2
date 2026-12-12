@@ -13,7 +13,7 @@ import { bump } from '../humanCheck';
 import { giftArrival } from './billingAccountEvents';
 
 // App access also stops while an administrator has paused the account's App access (risk console).
-async function appCommercialAccess(env: any, appId: string, userId: string) {
+export async function appCommercialAccess(env: any, appId: string, userId: string) {
   // The platform administrator has default access to every App (authorize, code exchange, refresh, introspection).
   if (userId === 'admin') return true;
   if (['apps', 'all'].includes(await restrictionFor(env.DB, userId))) return false;
@@ -77,7 +77,7 @@ function error(c: Context, code: string, status: 400 | 401 | 403 | 409 | 429 | 5
   return c.json({ code }, status, headers);
 }
 
-function config(c: Context) {
+export function config(c: Context) {
   const { AUTH_V2_ISSUER, AUTH_V2_SIGNING_JWK, AUTH_V2_SIGNING_KID, AUTH_V2_RECEIPT_KEY } = c.env;
   if (!AUTH_V2_ISSUER || !AUTH_V2_SIGNING_JWK || typeof AUTH_V2_RECEIPT_KEY !== 'string' || AUTH_V2_RECEIPT_KEY.length < 32) {
     throw new Error('V2 signing configuration unavailable');
@@ -97,7 +97,7 @@ async function buildKeys(raw: string, configuredKid: string) {
   return { jwk: { ...jwk, kid, use: 'sig' }, publicKey, privateKey };
 }
 
-function keys(conf: ReturnType<typeof config>) {
+export function keys(conf: ReturnType<typeof config>) {
   if (loadedKeys?.raw !== conf.raw || loadedKeys?.kid !== conf.kid) {
     loadedKeys = { raw: conf.raw, kid: conf.kid, key: buildKeys(conf.raw, conf.kid) };
   }
@@ -106,7 +106,7 @@ function keys(conf: ReturnType<typeof config>) {
 
 // D07: authentication context. A user device that completed a second factor is AAL2 and carries amr=['mfa'].
 // Older schemas without the MFA column (and admin devices, which have their own session model) report AAL1.
-async function assurance(c: Context, grant: Pick<Grant, 'device_id' | 'device_kind'>) {
+export async function assurance(c: Context, grant: Pick<Grant, 'device_id' | 'device_kind'>) {
   if (grant.device_kind !== 'user') return { acr: 'aal1' as const, amr: [] as string[] };
   try {
     const row: any = await c.env.DB.prepare('SELECT * FROM auth_sessions WHERE id = ?').bind(grant.device_id).first();
@@ -121,7 +121,7 @@ async function assurance(c: Context, grant: Pick<Grant, 'device_id' | 'device_ki
  * The person's profile, as the legacy JWT carried it: uuid (the stable identifier SubApps key users by), username,
  * full name, email and avatar URL. Included in V2 access tokens and in introspection.
  */
-async function profileClaims(c: Context, userId: string, deviceKind: string) {
+export async function profileClaims(c: Context, userId: string, deviceKind: string) {
   if (deviceKind === 'admin' || userId === 'admin') {
     return { uuid: 'admin', username: c.env.ADMIN_USERNAME || 'admin', name: 'Admin', email: null, email_verified: false, avatar_url: null };
   }
@@ -148,7 +148,7 @@ async function issue(c: Context, grant: Grant, refresh: string): Promise<Session
   return { access_token: access, refresh_token: refresh, token_type: 'Bearer', expires_in: exp - now };
 }
 
-async function centralSession(c: Context) {
+export async function centralSession(c: Context) {
   const token = getCookie(c, 'sso_session');
   if (token && c.env.JWT_SECRET) {
     const claims = await verifyJWT(token, c.env.JWT_SECRET).catch(() => null);
@@ -244,8 +244,9 @@ async function appAccessStatus(c: Context) {
   return c.json({ state: arrival?.pending ? 'pending' : 'none' });
 }
 
+// Sign-in resumes the V2 App authorization and the MCP OAuth authorization (/oauth/authorize).
 export function validAuthorizeResume(path: unknown): path is string {
-  return typeof path === 'string' && path.length < 2048 && path.startsWith(root + '/authorize?') && !/[\\\u0000-\u001f]/u.test(path)
+  return typeof path === 'string' && path.length < 2048 && (path.startsWith(root + '/authorize?') || path.startsWith('/oauth/authorize?')) && !/[\\\u0000-\u001f]/u.test(path)
     && !new URL(path, 'https://local.invalid').searchParams.has('prompt');
 }
 
@@ -265,10 +266,10 @@ export async function resumeV2Authorization(c: Context) {
     'DELETE FROM auth_v2_login_intents WHERE intent_hash = ? AND expires_at > ? RETURNING request_path'
   ).bind(await digest(nonce), nowSeconds()).first();
   setCookie(c, intentCookie, '', { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 0 });
-  return row?.request_path?.startsWith(root + '/authorize?') ? String(row.request_path) : null;
+  return validAuthorizeResume(row?.request_path) ? String(row.request_path) : null;
 }
 
-async function authenticateClient(c: Context, id: unknown): Promise<Client | null> {
+export async function authenticateClient(c: Context, id: unknown): Promise<Client | null> {
   const credential = bearer(c.req.header('x-aryuki-service-authorization'));
   if (!credential || credential.length < 24 || typeof id !== 'string' || !validAppId.test(id)) return null;
   return c.env.DB.prepare(`
@@ -476,7 +477,9 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
       if (!client) return error(c, 'invalid_client', 401);
       if (operation === 'app-config') {
         const storage = await readStorageApp(c,client.app_id);
-        return c.json({ app_id:client.app_id, scopes:storage ? ['storage:meter'] : [], storage },200,headers);
+        // mcp: the App's MCP resources and approved capability manifests (design/mcp-authorization 09 §2.4).
+        const mcp = await import('./mcp/routes').then(m => m.mcpAppConfig(c.env, client.app_id)).catch(() => []);
+        return c.json({ app_id:client.app_id, scopes:storage ? ['storage:meter'] : [], storage, mcp },200,headers);
       }
       if (operation === 'billing-email') {
         // The account's verified email, so Billing can put it on the Stripe customer (Checkout then shows it pre-filled).

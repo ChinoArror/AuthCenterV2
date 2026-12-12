@@ -1,4 +1,5 @@
 import AdminVerifyPage from './admin/AdminVerifyPage';
+import { McpConsentPage } from './McpAgents';
 import AppAccessPage from './AppAccessPage';
 import React, { useEffect } from 'react';
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
@@ -77,6 +78,7 @@ export default function App() {
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/login" element={<EmailLoginPage />} />
       <Route path="/accounts/choose" element={<AccountChooser />} />
+      <Route path="/oauth/consent" element={<McpConsentPage />} />
       <Route path="/mfa/challenge" element={<MfaChallengePage />} />
       <Route path="/register/email" element={<Navigate to="/register" replace />} />
       <Route path="/register/code" element={<Navigate to="/register" replace />} />

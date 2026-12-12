@@ -12,7 +12,7 @@ const errors: Record<string, string> = {
 
 // The chooser resumes only an Auth Center authorize request; anything else falls back to the account page.
 function continueTarget(raw: string | null) {
-  return raw && raw.startsWith('/v2/auth/authorize?') && !raw.includes('prompt=') ? raw : null;
+  return raw && (raw.startsWith('/v2/auth/authorize?') || raw.startsWith('/oauth/authorize?')) && !raw.includes('prompt=') ? raw : null;
 }
 
 /** Picking an account always takes an explicit click; signed-out accounts are not listed and nothing is pre-selected. */

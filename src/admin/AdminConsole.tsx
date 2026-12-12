@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { startAuthentication } from '@simplewebauthn/browser';
 import {
   Activity, BarChart3, BookOpen, ChevronDown, ChevronsLeft, ChevronsRight, Github, KeyRound, LayoutDashboard, LayoutGrid, Mail, Menu, Receipt,
-  Shield, ShieldAlert, ShieldCheck, Ticket, Users,
+  Bot, Shield, ShieldAlert, ShieldCheck, Ticket, Users,
 } from 'lucide-react';
 import { toast } from '../ui';
 import { useThemeMode, ThemeToggle } from '../theme';
@@ -21,6 +21,7 @@ import AdminOverview from './Overview';
 import AdminUsers from './Users';
 import AdminApps from './Apps';
 import AdminStatistics from './Statistics';
+import { AdminMcp } from '../McpAgents';
 
 export type AuthFetch = (path: string, options?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 const API_BASE = '';
@@ -29,7 +30,7 @@ const API_BASE = '';
 // server session (session/continue); this component never trusts URL parameters or stored state for identity.
 const groups: Array<{ id: string; label: string; items: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number }> }> }> = [
   { id: 'identity', label: 'Identity', items: [{ id: 'users', label: 'Users', icon: Users }, { id: 'register', label: 'Registration', icon: Ticket }] },
-  { id: 'apps', label: 'Applications', items: [{ id: 'apps', label: 'Applications', icon: LayoutGrid }, { id: 'permissions', label: 'Legacy App access', icon: KeyRound }, { id: 'test-access', label: 'Test access', icon: Shield }] },
+  { id: 'apps', label: 'Applications', items: [{ id: 'apps', label: 'Applications', icon: LayoutGrid }, { id: 'permissions', label: 'Legacy App access', icon: KeyRound }, { id: 'test-access', label: 'Test access', icon: Shield }, { id: 'mcp', label: 'AI agents (MCP)', icon: Bot }] },
   { id: 'security', label: 'Security', items: [{ id: 'risk', label: 'Risk and alerts', icon: ShieldAlert }, { id: 'my-security', label: 'My sign-in and security', icon: ShieldCheck }] },
   { id: 'insights', label: 'Insights', items: [{ id: 'statistics', label: 'Statistics', icon: BarChart3 }] },
 ];
@@ -169,6 +170,7 @@ export default function AdminConsole() {
         {tab === 'risk' && <AdminRiskCenter />}
         {tab === 'my-security' && <AdminOwnSecurity />}
         {tab === 'statistics' && <AdminStatistics authFetch={authFetch} apps={apps} />}
+        {tab === 'mcp' && <AdminMcp authFetch={authFetch as any} />}
         <LegalFooter />
       </main>
     </div>

@@ -1,0 +1,58 @@
+/* MCP authorization UI (consent, connected agents, admin). Uses the existing dashboard tokens. */
+.mcp-page { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; background: var(--bg, #f6f8fb); }
+.mcp-consent { width: min(640px, 100%); display: grid; gap: 20px; padding: 28px; }
+.mcp-consent h1 { font-size: 1.35rem; line-height: 1.3; margin: 0; }
+.mcp-consent h2 { font-size: 1rem; margin: 0 0 8px; }
+.mcp-client { display: flex; gap: 12px; align-items: center; }
+.mcp-client-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in oklab, currentColor 8%, transparent); flex: none; }
+.mcp-client-title { font-weight: 600; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mcp-muted { color: var(--muted, #5b6472); font-size: .875rem; display: block; }
+.mcp-muted svg { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.mcp-notice svg { flex: none; margin-top: 2px; }
+.mcp-badge { font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.mcp-badge[data-tier="verified"], .mcp-badge[data-tier="first_party"] { color: #1a7f37; }
+.mcp-badge[data-tier="known_local"], .mcp-badge[data-tier="domain"] { color: #0b5cad; }
+.mcp-badge[data-tier="unverified"] { color: #9a6700; }
+.mcp-notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in oklab, #0b5cad 30%, transparent);
+  background: color-mix(in oklab, #0b5cad 7%, transparent); }
+.mcp-notice p { margin: 0; font-size: .9rem; }
+.mcp-notice--warn { border-color: color-mix(in oklab, #9a6700 35%, transparent); background: color-mix(in oklab, #9a6700 8%, transparent); }
+.mcp-group { border: 0; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
+.mcp-group legend { font-weight: 600; font-size: .9rem; margin: 8px 0 4px; }
+.mcp-scope { display: flex; gap: 12px; align-items: flex-start; padding: 10px 4px; border-bottom: 1px solid color-mix(in oklab, currentColor 10%, transparent); cursor: pointer; }
+.mcp-scope[data-disabled] { opacity: .6; cursor: not-allowed; }
+.mcp-scope input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.mcp-scope-title { font-weight: 500; display: block; }
+.mcp-risk { font-size: .72rem; font-weight: 600; padding: 1px 6px; border-radius: 6px; margin-left: 4px; white-space: nowrap; }
+.mcp-risk[data-risk="low"] { background: color-mix(in oklab, #1a7f37 12%, transparent); }
+.mcp-risk[data-risk="medium"] { background: color-mix(in oklab, #0b5cad 12%, transparent); }
+.mcp-risk[data-risk="high"] { background: color-mix(in oklab, #9a6700 18%, transparent); }
+.mcp-risk[data-risk="critical"] { background: color-mix(in oklab, #cf222e 18%, transparent); }
+.mcp-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.mcp-consent select { width: 100%; padding: 10px; border-radius: 10px; }
+.mcp-app-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.mcp-grant { display: grid; gap: 10px; padding: 16px 20px; border-top: 1px solid color-mix(in oklab, currentColor 10%, transparent); }
+.mcp-grant[data-status="revoked"] { opacity: .65; }
+.mcp-grant-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+.mcp-status { font-size: .85rem; font-weight: 600; }
+.mcp-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
+.mcp-facts dt { font-size: .75rem; color: var(--muted, #5b6472); }
+.mcp-facts dd { margin: 0; font-size: .9rem; }
+.mcp-scopes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.mcp-scopes li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; }
+.mcp-scopes li[data-state="removed"] { text-decoration: line-through; opacity: .6; }
+.mcp-chip { font-size: .72rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in oklab, currentColor 8%, transparent); }
+.mcp-admin { display: grid; gap: 20px; }
+.mcp-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.mcp-table th, .mcp-table td { text-align: left; padding: 8px; border-bottom: 1px solid color-mix(in oklab, currentColor 10%, transparent); vertical-align: top; }
+.mcp-table code { font-size: .78rem; word-break: break-all; }
+.mcp-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.mcp-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-items: end; margin: 12px 0; }
+.mcp-form label { display: grid; gap: 4px; font-size: .8rem; }
+.mcp-form input, .mcp-form select { padding: 8px; border-radius: 8px; border: 1px solid color-mix(in oklab, currentColor 20%, transparent); background: transparent; color: inherit; }
+.mcp-revision { padding: 10px 0; border-bottom: 1px dashed color-mix(in oklab, currentColor 15%, transparent); }
+.mcp-errors { color: #cf222e; font-size: .85rem; margin: 6px 0; }
+@media (max-width: 560px) { .mcp-consent { padding: 20px; } .mcp-actions { justify-content: stretch; } .mcp-actions button { flex: 1; } }
+.mcp-admin .ua-card > .mcp-form, .mcp-admin .ua-card > .mcp-table { margin-left: 20px; margin-right: 20px; width: calc(100% - 40px); }
+.mcp-admin .ua-card > .mcp-table { margin-bottom: 16px; }
+.mcp-admin .ua-card > .mcp-form:last-child { margin-bottom: 20px; }

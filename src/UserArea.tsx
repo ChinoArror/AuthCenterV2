@@ -3,7 +3,7 @@ import React from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { startRegistration } from '@simplewebauthn/browser';
 import {
-  AppWindow, ArrowLeft, Bell, ChevronRight, CircleHelp, CreditCard, Edit2, Fingerprint, History, House, IdCard, Key, KeyRound,
+  AppWindow, ArrowLeft, Bell, Bot, ChevronRight, CircleHelp, CreditCard, Edit2, Fingerprint, History, House, IdCard, Key, KeyRound,
   LaptopMinimal, Link2, LockKeyhole, Mail, Plus, Search, Shield, ShieldAlert, ShieldCheck, Smartphone, Tablet, Trash2, UserPlus,
 } from 'lucide-react';
 import { useThemeMode } from './theme';
@@ -19,6 +19,7 @@ import {
 } from './accountRouting';
 import { fetchMfaStatus, type MfaStatusResult } from './mfaClient';
 import { VerifyPanel, goVerify, isReauthRequired, safeContinue, userRequester } from './SecurityVerify';
+import { ConnectedAgents } from './McpAgents';
 
 // The signed-in user area, Google Account style, addressed per account by a session-scoped index: /user/0, /user/1 ...
 // The index is a routing hint only (see accountRouting.ts); every request is authorised by the server.
@@ -27,7 +28,7 @@ const BILLING_URL = billingUrl('/user');
 
 /** Destinations that /user?to=... (legacy routes, sign-in redirects) may open. Anything else falls back to Home. */
 const SECTIONS = ['', 'personal-info', 'personal-info/email', 'security', 'security/devices', 'security/activity', 'security/two-step',
-  'security/passkeys', 'security/password', 'connections', 'notifications'] as const;
+  'security/passkeys', 'security/password', 'connections', 'agents', 'notifications'] as const;
 
 type Me = { has_password: boolean; created_at?: string; last_login_at?: string | null };
 type Overview = { current_session_id: string; sessions: SecuritySession[]; devices: SecurityDevice[]; mfa: { enabled: boolean; recovery_codes_left: number } };
@@ -46,6 +47,7 @@ const searchIndex = [
   { label: 'Security activity', to: 'security/activity', words: 'activity events history log alerts' },
   { label: 'Linked sign-in methods', to: 'connections', words: 'google github linked connected oauth' },
   { label: 'Apps you use', to: 'connections', words: 'apps applications third party access' },
+  { label: 'Connected agents', to: 'agents', words: 'ai agents mcp chatgpt claude codex connected apps permissions authorizations' },
   { label: 'Notifications', to: 'notifications', words: 'notifications messages alerts inbox' },
 ];
 
@@ -132,7 +134,7 @@ function AccountShell({ index }: { index: number }) {
   const sub = location.pathname.slice(base.length).replace(/^\/|\/$/g, '');
   const isSubpage = sub.includes('/') || sub === 'verify';
   React.useEffect(() => {
-    const titles: Record<string, string> = { verify: 'Verify it’s you', '': 'Home', 'personal-info': 'Personal info', security: 'Security & sign-in', connections: 'Connections', notifications: 'Notifications' };
+    const titles: Record<string, string> = { verify: 'Verify it’s you', '': 'Home', 'personal-info': 'Personal info', security: 'Security & sign-in', connections: 'Connections', agents: 'Connected agents', notifications: 'Notifications' };
     document.title = `${titles[sub] ?? 'Aryuki Account'} · Aryuki Account`;
   }, [sub]);
 
@@ -181,6 +183,7 @@ function AccountShell({ index }: { index: number }) {
                 <Route path="security/passkeys" element={<Subpage title="Passkeys" back={`${base}/security`}><PasskeySection session={session} /></Subpage>} />
                 <Route path="security/password" element={<Subpage title="Password" back={`${base}/security`}><PasswordCard hasPassword={me?.has_password !== false} onChanged={() => setMe((m) => m ? { ...m, has_password: true } : m)} /></Subpage>} />
                 <Route path="connections" element={<Connections session={session} setSession={setSession} index={index} base={base} />} />
+                <Route path="agents" element={<ConnectedAgents />} />
                 <Route path="verify" element={<VerifyPage index={index} session={session} />} />
                 <Route path="notifications" element={<div className="ua-stack"><header className="ua-page-head"><h1>Notifications</h1><p>Messages about your account, billing and Apps.</p></header><AccountNotices page embedded /></div>} />
                 <Route path="*" element={<Navigate to={base} replace />} />
@@ -198,6 +201,7 @@ function Rail({ base, index }: { base: string; index: number }) {
     { to: `${base}/personal-info`, label: 'Personal info', icon: IdCard, tone: 'green' },
     { to: `${base}/security`, label: 'Security & sign-in', icon: Shield, tone: 'violet' },
     { to: `${base}/connections`, label: 'Connections', icon: Link2, tone: 'amber' },
+    { to: `${base}/agents`, label: 'Connected agents', icon: Bot, tone: 'teal' },
     { to: `${base}/notifications`, label: 'Notifications', icon: Bell, tone: 'rose' },
   ];
   const [busy, setBusy] = React.useState(false);
