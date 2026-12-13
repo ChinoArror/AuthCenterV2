@@ -309,6 +309,7 @@ export function registerAccountSecurity(app: Hono<any>, deps: Deps) {
       ...revokeStatements(db, user.uuid, 'all'),
     ]);
     await securityAudit(c, 'admin', 'admin_mfa_reset', { target_user_id: user.uuid, verification_method: method, reason, session_count: Number(sessions?.n || 0) });
+    await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, user.uuid, 'mfa_reset')).catch(() => 0);
     if (user.email && user.email_verified) await deps.notify(c, user.email, 'mfa_reset_by_admin', { username: user.username }).catch(() => null);
     return c.json({ ok: true, revoked: Number(sessions?.n || 0) }, 200, noStore);
   });

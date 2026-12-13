@@ -6,7 +6,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { base64url, compactDecrypt, CompactEncrypt, createRemoteJWKSet, jwtVerify, SignJWT } from 'jose';
 import { authenticateAdministrator } from '../../durableSession';
 import { restrictionFor } from '../../risk';
-import { appCommercialAccess, assurance, authenticateClient, centralSession, config, createLoginIntent, keys, profileClaims } from '../authRoutes';
+import { appCommercialAccess, assurance, authenticateClient, centralSession, config, createLoginIntent, keys } from '../authRoutes';
+import { clientIconUrl, notifyUser, queueRevocationEvent, readAppProfile, tokenExchange } from './extras';
 import {
   allowedDownstream, canonicalResource, DAY, durationOptions, durationSeconds, evaluateGrant, expandImplied, isLoopback, needsSourceNotice,
   parseScope, policyLimits, redirectMatches, riskRank, safeJson, scopeExpiry, tierAllowsRisk, trustTier, validateManifest, validPolicy,
@@ -142,6 +143,7 @@ async function clientDisplay(env: Env, client: Client, redirect: string, tier: T
     redirect_host: isLoopback(redirect) ? 'this computer (localhost)' : new URL(redirect).hostname,
     source_notice: needsSourceNotice(tier), distribution_url: known?.distribution_url ?? null,
     reauth: reauth[lang] ?? reauth.en ?? null,
+    icon_url: (tier === 'verified' || tier === 'known_local') && known ? clientIconUrl('', (known as any).icon_key ?? null) : null,
   };
 }
 
@@ -231,6 +233,7 @@ export async function revokeGrant(env: Env, grantId: string, actor: string, reas
     env.DB.prepare(`UPDATE mcp_refresh_tokens SET state='revoked', replay_ciphertext=NULL WHERE grant_id=?`).bind(grantId),
   ]);
   await audit(env, actor, 'grant_revoked', { user: grant.user_id, client: grant.client_id, resource: grant.resource_id, grant: grantId }, { reason });
+  await queueRevocationEvent(env, grantId, reason === 'client_blocked' ? 'client_blocked' : 'grant_revoked').catch(() => null);
   return true;
 }
 
@@ -293,6 +296,7 @@ async function setSuspended(env: Env, grant: Grant, reason: string) {
   await env.DB.prepare(`UPDATE mcp_grants SET status='suspended', status_reason=?, version=version+1 WHERE grant_id=? AND status IN ('active','suspended')`)
     .bind(reason, grant.grant_id).run();
   grant.version += 1; grant.status = 'suspended'; grant.status_reason = reason;
+  await queueRevocationEvent(env, grant.grant_id, 'grant_suspended').catch(() => null);
 }
 
 async function issueAccess(c: Context, grant: Grant, resource: Resource, scopes: string[], scopeExp: number) {
@@ -443,7 +447,8 @@ async function consentDetails(c: Context) {
   return c.json({
     client: await clientDisplay(c.env, client, request.redirect_uri, request.tier, lang),
     app: { app_id: resource.app_id, name: app?.app_name ?? resource.app_id, resource: resource.display_name, resource_uri: resource.resource_uri,
-      privacy_url: resource.privacy_url, retiring: resource.status === 'retiring' },
+      ...(await readAppProfile(c.env, resource.app_id, publicOrigin(c))), privacy_url: (await readAppProfile(c.env, resource.app_id, publicOrigin(c))).privacy_url ?? resource.privacy_url,
+      retiring: resource.status === 'retiring' },
     scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, request.acr), already_granted: granted.includes(def.name),
       requested: request.scopes.includes(def.name) })),
     durations: durationOptions.filter(option => (durationSeconds(option, policy, now()) ?? Infinity) <= policy.std_max),
@@ -511,6 +516,12 @@ async function consentDecision(c: Context) {
   statements.push(c.env.DB.prepare(`INSERT OR IGNORE INTO mcp_activity_marks (grant_id,hour,source) VALUES (?,?,'consent')`).bind(grantId, Math.floor(t / 3600) * 3600));
   await c.env.DB.batch(statements);
   await c.env.DB.prepare(`UPDATE oauth_clients SET last_used_at=? WHERE client_id=?`).bind(t, request.client_id).run();
+  if (selected.some(name => defs.get(name)!.data_class === 'private' || riskRank[defs.get(name)!.risk] >= 2)) {
+    const app: any = await c.env.DB.prepare('SELECT app_name FROM apps WHERE app_id=?').bind(resource.app_id).first();
+    const clientRow: any = await c.env.DB.prepare('SELECT claimed_name FROM oauth_clients WHERE client_id=?').bind(request.client_id).first();
+    await notifyUser(c, session.userId, 'An AI app can now use ' + (app?.app_name ?? resource.app_id),
+      `You allowed "${clientRow?.claimed_name ?? 'an AI app'}" to use ${app?.app_name ?? resource.app_id} with ${selected.length} permission(s). If this wasn't you, remove it under Connected agents.`);
+  }
   await audit(c.env, 'user:' + session.userId, live && addsScopes ? 'scopes_added' : existing ? 'grant_renewed' : 'consent_granted',
     { user: session.userId, client: request.client_id, resource: resource.resource_id, grant: grantId }, { scopes: selected, duration, tier: request.tier });
   return c.json({ redirect: await createCode(c, grantId, request) }, 200, noStore);
@@ -522,6 +533,8 @@ async function consentDecision(c: Context) {
 async function tokenEndpoint(c: Context) {
   if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(c.req.header('content-type') || '')) return oauthError(c, 'invalid_request', 400, 'form encoding required');
   const form = new URLSearchParams(await c.req.text());
+  // RFC 8693: only SubApps (their V2 service credential) may exchange; agents never can.
+  if (form.get('grant_type') === 'urn:ietf:params:oauth:grant-type:token-exchange') return tokenExchange(c, form);
   const client = await authenticateTokenClient(c, form);
   if (!client) return oauthError(c, 'invalid_client', 401);
   const grantType = form.get('grant_type');
@@ -617,6 +630,7 @@ async function replay(c: Context, row: any, grant: Grant, fingerprint: string, p
     }
   }
   await revokeGrant(c.env, grant.grant_id, 'system', 'refresh_reuse_detected');
+  await notifyUser(c, grant.user_id, 'An AI app connection was stopped for your safety', 'A connection token was used twice, which can mean it was copied. We removed that AI app connection. Reconnect it if this was expected.');
   return oauthError(c, 'invalid_grant');
 }
 
@@ -748,7 +762,7 @@ async function accountAgents(c: Context) {
     const last: any = await c.env.DB.prepare('SELECT COALESCE(SUM(tool_calls),0) AS calls, COALESCE(SUM(refreshes),0) AS refreshes, COALESCE(SUM(denied_calls),0) AS denied FROM mcp_activity_daily WHERE grant_id=? AND day>=?')
       .bind(row.grant_id, new Date(Date.now() - 30 * DAY * 1000).toISOString().slice(0, 10)).first();
     const highDeadline = row.last_meaningful_activity_at + row.high_idle_timeout;
-    const entry = { grant_id: row.grant_id, client: display, kind: row.kind, status: row.status, status_reason: row.status_reason,
+    const entry = { grant_id: row.grant_id, client: row.kind === 'manual' ? { ...display, title: 'Personal token “' + row.label + '”', source_notice: false } : display, kind: row.kind, label: row.label, status: row.status, status_reason: row.status_reason,
       created_at: row.created_at, last_used_at: row.last_meaningful_activity_at, selected_duration: row.selected_duration,
       authorized_expires_at: row.authorized_expires_at, inactivity_deadline: Math.min(row.authorized_expires_at, row.last_meaningful_activity_at + row.idle_timeout),
       high_risk_lapse_at: scopes.some(s => s.high_risk && s.state === 'active') ? Math.min(highDeadline, ...scopes.filter(s => s.high_risk && s.state === 'active').map(s => s.expires_at)) : null,
@@ -800,6 +814,7 @@ async function accountMutation(c: Context) {
       c.env.DB.prepare('UPDATE mcp_grants SET version=version+1 WHERE grant_id=?').bind(grant.grant_id),
     ]);
     await audit(c.env, actor, 'scopes_removed', { user: grant.user_id, client: grant.client_id, resource: grant.resource_id, grant: grant.grant_id }, { remove });
+    await queueRevocationEvent(c.env, grant.grant_id, 'grant_narrowed').catch(() => null);
     return c.json({ removed: remove.length }, 200, noStore);
   }
   if (action === 'shorten') {
@@ -832,14 +847,27 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
       c.env.DB.prepare(`SELECT r.*, a.app_name, (SELECT COUNT(*) FROM mcp_grants g WHERE g.resource_id=r.resource_id AND g.status='active') AS active_grants,
         (SELECT COUNT(*) FROM mcp_manifest_revisions m WHERE m.resource_id=r.resource_id AND m.state='submitted') AS pending_revisions
         FROM mcp_resources r LEFT JOIN apps a ON a.app_id=r.app_id ORDER BY r.created_at DESC`).all(),
-      c.env.DB.prepare(`SELECT * FROM oauth_known_clients ORDER BY vendor_name, product_name`).all(),
+      c.env.DB.prepare(`SELECT client_id, vendor_name, product_name, client_kind, official_redirect_hosts_json, distribution_url, documentation_url, reauth_text_json, status, version,
+        icon_key, logo_source_url FROM oauth_known_clients ORDER BY vendor_name, product_name`).all(),
       c.env.DB.prepare(`SELECT o.client_id, o.registration, o.application_type, o.claimed_name, o.domain, o.trust_override, o.created_at, o.last_used_at,
         (SELECT COUNT(*) FROM mcp_grants g WHERE g.client_id=o.client_id AND g.status='active') AS active_grants FROM oauth_clients o ORDER BY o.last_used_at DESC LIMIT 200`).all(),
       readPolicy(c.env),
       c.env.DB.prepare(`SELECT g.grant_id, g.user_id, g.client_id, g.status, g.status_reason, g.created_at, g.last_meaningful_activity_at, g.authorized_expires_at, r.app_id
         FROM mcp_grants g JOIN mcp_resources r USING(resource_id) ORDER BY g.created_at DESC LIMIT 100`).all(),
     ]);
-    return c.json({ resources: resources.results, known_clients: known.results, clients: clients.results, policy, grants: grants.results }, 200, noStore);
+    const v2: any = await c.env.DB.prepare(`SELECT a.app_id, a.app_name, p.privacy_url, p.homepage_url, p.terms_url, p.icon_key FROM apps a LEFT JOIN app_profiles p USING(app_id)
+      WHERE a.app_version='v2' AND a.status='active' AND a.app_id<>'billing' ORDER BY a.app_name`).all().catch(() => ({ results: [] }));
+    const origin = publicOrigin(c);
+    const counts: any = await c.env.DB.prepare(`SELECT (SELECT COUNT(*) FROM mcp_grants WHERE status='active') AS active_grants,
+      (SELECT COUNT(*) FROM mcp_audit WHERE event='grant_revoked' AND detail_json LIKE '%refresh_reuse_detected%' AND occurred_at>?) AS reuse_30d,
+      (SELECT COUNT(*) FROM oauth_dcr_registrations WHERE created_at>?) AS dcr_30d,
+      (SELECT COUNT(*) FROM mcp_revocation_outbox WHERE delivered_at IS NULL) AS events_pending,
+      (SELECT COALESCE(SUM(tool_calls),0) FROM mcp_activity_daily WHERE day>=?) AS tool_calls_30d,
+      (SELECT COALESCE(SUM(denied_calls),0) FROM mcp_activity_daily WHERE day>=?) AS denied_30d`)
+      .bind(now() - 30 * DAY, now() - 30 * DAY, new Date((now() - 30 * DAY) * 1000).toISOString().slice(0, 10), new Date((now() - 30 * DAY) * 1000).toISOString().slice(0, 10)).first().catch(() => null);
+    return c.json({ resources: resources.results, known_clients: (known.results as any[]).map(k => ({ ...k, icon_url: clientIconUrl(origin, k.icon_key) })),
+      clients: clients.results, policy, grants: grants.results, metrics: counts,
+      v2_apps: (v2.results as any[]).map(a => ({ ...a, icon_url: a.icon_key ? `${origin}/api/public/app-icon/${encodeURIComponent(a.app_id)}?v=${a.icon_key}` : null })) }, 200, noStore);
   });
   app.post('/admin/mcp/resources', bodyLimit({ maxSize: 4096 }), async c => {
     const actor = await admin(c, true);
@@ -850,7 +878,17 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
         || !body.display_name.trim() || body.display_name.length > 100) return apiError(c, 'invalid_request');
     const app_: any = await c.env.DB.prepare(`SELECT app_version, status FROM apps WHERE app_id=?`).bind(body.app_id).first();
     if (!app_ || app_.app_version !== 'v2') return apiError(c, 'v2_app_required', 409);   // MCP is V2-only (09 §2.3)
-    const privacy = typeof body.privacy_url === 'string' && body.privacy_url ? canonicalResource(body.privacy_url) ?? null : null;
+    // A V2 App needs a privacy policy before it can expose an MCP resource (developer guide: privacy policy requirements).
+    const profile: any = await c.env.DB.prepare('SELECT privacy_url FROM app_profiles WHERE app_id=?').bind(body.app_id).first().catch(() => null);
+    const urlOf = (value: unknown) => typeof value === 'string' && value ? (canonicalResource(value) ? value : undefined) : null;
+    const privacy = urlOf(body.privacy_url) ?? profile?.privacy_url ?? null; const homepage = urlOf(body.homepage_url); const terms = urlOf(body.terms_url);
+    if (privacy === undefined || homepage === undefined || terms === undefined) return apiError(c, 'invalid_url');
+    if (!privacy) return apiError(c, 'privacy_policy_required', 409);
+    const eventsUrl = urlOf(body.events_url);
+    if (eventsUrl === undefined || (eventsUrl && new URL(eventsUrl).origin !== new URL(uri).origin)) return apiError(c, 'invalid_events_url');
+    await c.env.DB.prepare(`INSERT INTO app_profiles (app_id,privacy_url,homepage_url,terms_url,updated_by,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(app_id) DO UPDATE SET
+      privacy_url=excluded.privacy_url, homepage_url=COALESCE(excluded.homepage_url, app_profiles.homepage_url), terms_url=COALESCE(excluded.terms_url, app_profiles.terms_url),
+      updated_by=excluded.updated_by, updated_at=excluded.updated_at`).bind(body.app_id, privacy, homepage, terms, actor, now()).run();
     const existing: any = await c.env.DB.prepare('SELECT * FROM mcp_resources WHERE resource_uri=?').bind(uri).first();
     if (existing && existing.app_id !== body.app_id) return apiError(c, 'resource_in_use', 409);
     const status = ['draft', 'active', 'suspended', 'retiring', 'retired'].includes(body.status) ? body.status : existing?.status ?? 'draft';
@@ -858,8 +896,13 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
     const id = existing?.resource_id ?? crypto.randomUUID();
     await c.env.DB.prepare(`INSERT INTO mcp_resources (resource_id,app_id,resource_uri,display_name,status,allow_manual_tokens,allow_unverified_clients,allow_critical_local,privacy_url,created_at)
       VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(resource_id) DO UPDATE SET display_name=excluded.display_name, status=excluded.status,
-      allow_unverified_clients=excluded.allow_unverified_clients, allow_critical_local=excluded.allow_critical_local, privacy_url=excluded.privacy_url, updated_at=?`)
-      .bind(id, body.app_id, uri, body.display_name.trim(), status, 0, body.allow_unverified_clients === false ? 0 : 1, body.allow_critical_local === true ? 1 : 0, privacy, now(), now()).run();
+      allow_unverified_clients=excluded.allow_unverified_clients, allow_critical_local=excluded.allow_critical_local, privacy_url=excluded.privacy_url,
+      allow_manual_tokens=excluded.allow_manual_tokens, updated_at=?`)
+      .bind(id, body.app_id, uri, body.display_name.trim(), status,
+        typeof body.allow_manual_tokens === 'boolean' ? Number(body.allow_manual_tokens) : existing?.allow_manual_tokens ?? 0,
+        typeof body.allow_unverified_clients === 'boolean' ? Number(body.allow_unverified_clients) : existing?.allow_unverified_clients ?? 1,
+        typeof body.allow_critical_local === 'boolean' ? Number(body.allow_critical_local) : existing?.allow_critical_local ?? 0, privacy, now(), now()).run();
+    if (body.events_url !== undefined) await c.env.DB.prepare('UPDATE mcp_resources SET events_url=? WHERE resource_id=?').bind(eventsUrl ?? null, id).run();
     if (status === 'retired' || status === 'suspended') {
       const { results } = await c.env.DB.prepare(`SELECT grant_id FROM mcp_grants WHERE resource_id=? AND status IN ('active','suspended')`).bind(id).all();
       if (status === 'retired') for (const row of results as any[]) await revokeGrant(c.env, row.grant_id, actor, 'resource_retired');
@@ -965,7 +1008,10 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
     if (!actor) return apiError(c, 'admin_authentication_required', 401);
     const b: any = await c.req.json().catch(() => null);
     if (typeof b?.grant_id !== 'string') return apiError(c, 'invalid_request');
-    return c.json({ revoked: await revokeGrant(c.env, b.grant_id, actor, 'admin_revoked') }, 200, noStore);
+    const target: any = await c.env.DB.prepare('SELECT user_id FROM mcp_grants WHERE grant_id=?').bind(b.grant_id).first();
+    const revoked = await revokeGrant(c.env, b.grant_id, actor, 'admin_revoked');
+    if (revoked && target) await notifyUser(c, target.user_id, 'An administrator removed an AI app connection', 'An administrator removed one of your AI app connections. Reconnect it from the AI app if you still need it.');
+    return c.json({ revoked }, 200, noStore);
   });
   app.get('/admin/mcp/audit', async c => {
     if (!await admin(c, false)) return apiError(c, 'admin_authentication_required', 401);
@@ -983,7 +1029,10 @@ export function registerMcpAuthorization(app: Hono<{ Bindings: any; Variables: a
       return c.json({
         issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
         revocation_endpoint: issuer + '/oauth/revoke', jwks_uri: issuer + '/.well-known/jwks.json',
-        response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'],
+        registration_endpoint: issuer + '/oauth/register', introspection_endpoint: issuer + '/oauth/introspect',
+        introspection_endpoint_auth_methods_supported: ['client_secret_basic'],
+        response_types_supported: ['code'], response_modes_supported: ['query'],
+        grant_types_supported: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:token-exchange'],
         code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'],
         token_endpoint_auth_signing_alg_values_supported: ['ES256', 'RS256'], revocation_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'],
         scopes_supported: ['profile', 'email', 'offline_access'], acr_values_supported: ['aal1', 'aal2'],

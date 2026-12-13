@@ -9,6 +9,7 @@ import { adminRequest } from './adminSessionClient';
 import { CnCallbackSwitch } from './CnCallbackSwitch';
 import AppIntegrationCheck from './AppIntegrationCheck';
 import AppVersionForm from './AppVersionForm';
+import { AppProfileCard } from './McpAgents';
 import { useThemeMode } from './theme';
 
 export default function AppDetails() {
@@ -233,6 +234,7 @@ export default function AppDetails() {
                 <div id="app-version">
                     <AppVersionForm key={appData.app_id + appData.app_version} existing={appData} onChanged={()=>void fetchData()} />
                 </div>
+                {appData.app_version === 'v2' && appData.app_id !== 'billing' && <div id="app-profile"><AppProfileCard appId={appData.app_id} /></div>}
                 <div id="app-integration-check">
                     <AppIntegrationCheck key={appData.app_id} appId={appData.app_id}
                         savedRevision={savedCheck.appId === appData.app_id ? savedCheck.revision : 0} />

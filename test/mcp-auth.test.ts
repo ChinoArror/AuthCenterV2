@@ -41,10 +41,11 @@ async function fixture(options: { access?: () => boolean } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0008_app_storage_capabilities.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql',
-    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql']) {
+    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   sqlite.exec('CREATE TABLE IF NOT EXISTS risk_user_state (user_id TEXT PRIMARY KEY, restriction TEXT)');
+  sqlite.exec('ALTER TABLE auth_sessions ADD COLUMN mfa_verified INTEGER; ALTER TABLE auth_sessions ADD COLUMN mfa_method TEXT;');
   const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
   const db = {
     prepare(sql: string) {
@@ -69,10 +70,11 @@ async function fixture(options: { access?: () => boolean } = {}) {
     [localCimd]: { client_id: localCimd, client_name: 'Example Local Agent', redirect_uris: ['http://127.0.0.1/callback'], token_endpoint_auth_method: 'none' },
   };
   const access = options.access ?? (() => true);
-  const env: any = {
+  const env: any = { events: [] as any[],
     DB: db, PUBLIC_BASE_URL: issuer, JWT_SECRET: 'fixture-central-key', ENVIRONMENT: 'test', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'fixture-admin',
     AUTH_V2_ISSUER: issuer, AUTH_V2_SIGNING_KID: 'fixture-current', AUTH_REGISTRY_SYNC_TOKEN: 'x'.repeat(40),
     AUTH_V2_SIGNING_JWK: JSON.stringify(await exportJWK(privateKey)), AUTH_V2_RECEIPT_KEY: 'fixture-only-mail-independent-receipt-key-123',
+    MCP_EVENTS_FETCH: async (url: string, init: any) => { (env as any).events.push({ url, init }); return new Response(null, { status: 204 }); },
     MCP_CIMD_FETCH: async (url: string) => documents[url] ? new Response(JSON.stringify(documents[url]), { headers: { 'cache-control': 'max-age=600' } }) : new Response('no', { status: 404 }),
     BILLING_SERVICE: { fetch: async () => Response.json({ allowed: access() }) },
   };
@@ -94,10 +96,11 @@ async function fixture(options: { access?: () => boolean } = {}) {
   const adminHeaders = { authorization: 'Basic ' + btoa('admin:fixture-admin'), origin: issuer, 'content-type': 'application/json' };
   const admin = (path: string, body?: unknown, method = 'POST') => call(path, { method, headers: adminHeaders, body: body === undefined ? undefined : JSON.stringify(body) });
   // Register and activate the resource.
-  const createdResponse = await admin('/admin/mcp/resources', { app_id: appId, resource_uri: resourceUri, display_name: 'Notes MCP' });
+  const createdResponse = await admin('/admin/mcp/resources', { app_id: appId, resource_uri: resourceUri, display_name: 'Notes MCP', privacy_url: 'https://notes.example.invalid/privacy', allow_manual_tokens: true, events_url: 'https://notes.example.invalid/.well-known/mcp-auth/events' });
   const createdText = await createdResponse.text();
   if (createdResponse.status !== 200) throw new Error('create resource ' + createdResponse.status + ' ' + createdText);
   const created = JSON.parse(createdText);
+  void createdText;
   const submitted = await (await call('/v2/auth/mcp-manifest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service },
     body: JSON.stringify({ client_id: appId, resource: resourceUri, manifest: manifest() }) })).json() as any;
   assert.equal(submitted.state, 'submitted', JSON.stringify(submitted.validation));
@@ -358,4 +361,148 @@ test('app-config exposes the approved MCP manifest to the SDK', async () => {
   assert.deepEqual(config.mcp[0].initial_scopes, ['notes:documents:read']);
   assert.ok(config.mcp[0].scopes_supported.includes('notes:billing:read'));
   void decodeJwt;
+});
+
+const basicApp = 'Basic ' + btoa(appId + ':' + service);
+const tinyPng = (() => {
+  // 16x16 PNG header bytes are enough for validation (signature + IHDR with dimensions).
+  const bytes = new Uint8Array(64);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]);
+  return 'data:image/png;base64,' + Buffer.from(bytes).toString('base64');
+})();
+
+test('P3: token exchange issues capability-limited delegated tokens that Billing introspection accepts', async () => {
+  const f = await fixture();
+  const { tokens } = await f.fullGrant(['notes:documents:read', 'notes:billing:read']);
+  const exchange = (extra: Record<string, string> = {}, auth = basicApp) => f.call('/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: auth },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange', subject_token: tokens.access_token,
+      subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', audience: appId, scope: 'billing:read', ...extra }) });
+  assert.equal((await exchange({}, 'Basic ' + btoa(appId + ':wrong-credential-0000000000000'))).status, 401);
+  assert.equal((await exchange({ scope: 'ai:generate' })).status, 400);   // not consented (no scope declares it)
+  const ok = await (await exchange()).json() as any;
+  assert.equal(ok.issued_token_type, 'urn:ietf:params:oauth:token-type:access_token');
+  assert.equal(ok.scope, 'app:delegated billing:read');
+  assert.ok(ok.expires_in <= 300);
+  const claims = decodeJwt(ok.access_token) as any;
+  assert.equal(claims.aud, appId); assert.equal(claims.client_id, appId); assert.equal(claims.act.sub, 'client:' + cimd);
+  const introspect = (scope?: string) => f.call('/v2/auth/introspect', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service,
+    authorization: 'Bearer ' + ok.access_token }, body: JSON.stringify({ client_id: appId, ...(scope ? { required_scope: scope } : {}) }) });
+  const billing = await introspect('billing:read');
+  assert.equal(billing.status, 200);
+  assert.equal(((await billing.json()) as any).client_id, appId);
+  assert.equal((await introspect()).status, 403);                // identity-only refused
+  assert.equal((await introspect('ai:generate')).status, 403);   // not in the token
+  // Revocation stops delegated use immediately.
+  const grant = (f.sqlite.prepare('SELECT grant_id FROM mcp_grants').get() as any).grant_id;
+  await f.admin('/admin/mcp/grants/revoke', { grant_id: grant });
+  assert.equal((await introspect('billing:read')).status, 401);
+  assert.equal((await exchange()).status, 400);
+  // The revocation event was queued for the SubApp and is delivered signed.
+  const { deliverRevocationEvents } = await import('../src/v2/mcp/extras');
+  await deliverRevocationEvents(f.env);
+  const sent = f.env.events.at(-1);
+  assert.equal(sent.url, 'https://notes.example.invalid/.well-known/mcp-auth/events');
+  assert.match(sent.init.headers['x-mcp-auth-signature'], /^sha256=/);
+  assert.equal(JSON.parse(sent.init.body).event, 'grant_revoked');
+});
+
+test('P3: RFC 7662 introspection for the owning App only; MCP tokens are never accepted by agents for exchange', async () => {
+  const f = await fixture();
+  const { tokens } = await f.fullGrant(['notes:documents:read']);
+  const post = (data: Record<string, string>, auth = basicApp) => f.call('/oauth/introspect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: auth }, body: new URLSearchParams(data) });
+  const active = await (await post({ token: tokens.access_token })).json() as any;
+  assert.equal(active.active, true);
+  assert.equal(active.scope, 'notes:documents:read');
+  assert.equal(active.scope_states['notes:documents:read'].state, 'active');
+  assert.equal(active.email, undefined);
+  const status = await (await post({ token_type_hint: 'grant_status', gid: active.gid })).json() as any;
+  assert.equal(status.active, true);
+  assert.equal((await post({ token: tokens.access_token }, 'Basic ' + btoa('other:x'.padEnd(30, 'x')))).status, 401);
+  const agent = await f.form({ grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange', subject_token: tokens.access_token, subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', client_id: cimd });
+  assert.equal(agent.status, 401);
+});
+
+test('P3: personal MCP tokens need 2-step verification, are scoped and work at introspection', async () => {
+  const f = await fixture();
+  const create = () => f.call('/api/account/agents/tokens', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ resource_id: f.resourceId, label: 'CI agent', scopes: ['notes:documents:read'], expires_in_days: 30 }) });
+  assert.equal((await create()).status, 403);
+  f.sqlite.prepare("UPDATE auth_sessions SET mfa_verified=1, mfa_method='totp' WHERE id='device-1'").run();
+  const created = await (await create()).json() as any;
+  assert.match(created.token, /^mcp_pat_/);
+  const tooLong = await f.call('/api/account/agents/tokens', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ resource_id: f.resourceId, label: 'Too long', scopes: ['notes:documents:read'], expires_in_days: 120 }) });
+  assert.equal(tooLong.status, 400);
+  const info = await (await f.call('/oauth/introspect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicApp }, body: new URLSearchParams({ token: created.token }) })).json() as any;
+  assert.equal(info.active, true);
+  assert.equal(info.token_use, 'personal');
+  assert.equal(info.scope, 'notes:documents:read');
+  assert.ok(f.sqlite.prepare("SELECT 1 FROM mcp_activity_marks WHERE source='manual_token'").get());
+  const list = await (await f.call('/api/account/agents', { headers: { cookie: f.cookie } })).json() as any;
+  assert.equal(list.groups[0].grants[0].kind, 'manual');
+});
+
+test('P3: restricted dynamic client registration', async () => {
+  const f = await fixture();
+  const reg = (body: object) => f.call('/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await reg({ client_name: 'X', redirect_uris: ['https://x.example.invalid/cb'], token_endpoint_auth_method: 'client_secret_basic' })).status, 400);
+  assert.equal((await reg({ client_name: 'X', application_type: 'web', redirect_uris: ['http://127.0.0.1/cb'] })).status, 400);
+  const ok = await reg({ client_name: 'Example DCR Agent', application_type: 'native', redirect_uris: ['http://127.0.0.1/callback'] });
+  assert.equal(ok.status, 201);
+  const body = await ok.json() as any;
+  assert.match(body.client_id, /^dcr_/);
+  const auth = await f.authorize({ client_id: body.client_id, redirect_uri: 'http://127.0.0.1:41000/callback' });
+  const id = new URL(auth.headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = await (await f.call('/oauth/consent/request/' + id, { headers: { cookie: f.cookie } })).json() as any;
+  assert.equal(details.client.tier, 'unverified');
+  assert.equal(details.client.source_notice, true);
+  assert.equal(details.scopes.find((s: any) => s.name === 'notes:documents:share')?.available ?? false, false);
+});
+
+test('account-wide security events revoke MCP grants', async () => {
+  const f = await fixture();
+  await f.fullGrant();
+  const { revokeUserMcpGrants } = await import('../src/v2/mcp/extras');
+  assert.equal(await revokeUserMcpGrants(f.env, 'user-1', 'password_reset'), 1);
+  assert.equal((f.sqlite.prepare('SELECT status, status_reason FROM mcp_grants').get() as any).status_reason, 'password_reset');
+});
+
+test('app profiles and client icons: PNG only, public icon URLs, consent shows profile links; privacy policy required for resources', async () => {
+  const f = await fixture();
+  assert.equal((await f.admin('/admin/mcp/app-profiles/' + appId, { icon_png: 'data:image/png;base64,' + btoa('not a png'), homepage_url: 'https://notes.example.invalid' }, 'PUT')).status, 400);
+  const saved = await (await f.admin('/admin/mcp/app-profiles/' + appId, { icon_png: tinyPng, homepage_url: 'https://notes.example.invalid', privacy_url: 'https://notes.example.invalid/privacy', terms_url: 'https://notes.example.invalid/terms' }, 'PUT')).json() as any;
+  assert.match(saved.icon_url, /\/api\/public\/app-icon\/notes\?v=/);
+  const icon = await f.call('/api/public/app-icon/' + appId);
+  assert.equal(icon.headers.get('content-type'), 'image/png');
+  assert.equal((await f.admin('/admin/mcp/known-clients/icon', { client_id: cimd, icon_png: tinyPng }, 'PUT')).status, 200);
+  const first = await f.authorize();
+  const id = new URL(first.headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = await (await f.call('/oauth/consent/request/' + id, { headers: { cookie: f.cookie } })).json() as any;
+  assert.equal(details.app.terms_url, 'https://notes.example.invalid/terms');
+  assert.match(details.app.icon_url, /app-icon/);
+  assert.match(details.client.icon_url, /^\/api\/public\/client-icon\//);
+  f.sqlite.prepare("INSERT INTO apps(app_id,app_name,callback_url,secret_key,app_version) VALUES ('second','Second','https://second.example.invalid/cb','','v2')").run();
+  const missing = await f.admin('/admin/mcp/resources', { app_id: 'second', resource_uri: 'https://second.example.invalid/mcp', display_name: 'Second' });
+  assert.equal(((await missing.json()) as any).code, 'privacy_policy_required');
+});
+
+test('SubApp connections API lists the signed-in person\'s agents for this App with icon and endpoints', async () => {
+  const f = await fixture();
+  await f.fullGrant(['notes:documents:read']);
+  await f.admin('/admin/mcp/known-clients/icon', { client_id: cimd, icon_png: tinyPng }, 'PUT');
+  const callback = 'https://notes.example.invalid/cb';
+  f.sqlite.prepare('INSERT INTO auth_v2_callbacks(app_id,redirect_uri) VALUES (?,?)').run(appId, callback);
+  const v = 'b'.repeat(64);
+  const auth = await f.call('/v2/auth/authorize?' + new URLSearchParams({ client_id: appId, response_type: 'code', state: 'st', redirect_uri: callback,
+    code_challenge_method: 'S256', code_challenge: await hash(v) }), { headers: { cookie: f.cookie } });
+  const code = new URL(auth.headers.get('location')!).searchParams.get('code')!;
+  const svc = { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service };
+  const bff = await (await f.call('/v2/auth/token', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId, grant_type: 'authorization_code', code, code_verifier: v, redirect_uri: callback }) })).json() as any;
+  const list = await (await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: { ...svc, authorization: 'Bearer ' + bff.access_token }, body: JSON.stringify({ client_id: appId }) })).json() as any;
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].client.name, 'Example Agent');
+  assert.match(list.items[0].client.icon_url, /^https:\/\/accounts\.example\.invalid\/api\/public\/client-icon\//);
+  assert.deepEqual(list.items[0].client.redirect_hosts, ['client.example.invalid']);
+  assert.equal(list.items[0].resource, resourceUri);
+  assert.equal((await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId }) })).status, 401);
 });

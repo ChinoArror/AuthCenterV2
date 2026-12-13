@@ -1,6 +1,6 @@
 # SubApp 連携の全手順（V2）
 
-> 更新日: 2026-12-10。SubApp を Aryuki Account と Billing に接続する完全な手順です。新しい App は常に V2 です。最後の節で Legacy App と変換方法を説明します。
+> 更新日: 2026-12-13。SubApp を Aryuki Account と Billing に接続する完全な手順です。新しい App は常に V2 です。最後の節で Legacy App と変換方法を説明します。
 
 SubApp は Aryuki Account で利用者をサインインさせ（PKCE 付き認可コード）、本人のプロフィールを含む短命のアクセストークンを受け取り、本人が何を使えるかを Billing に問い合わせます。価格、プラン、ギフト、返金は Billing にあり、App の中には持ちません。
 
@@ -31,12 +31,15 @@ SubApp は Aryuki Account で利用者をサインインさせ（PKCE 付き認�
 9. **プラットフォーム管理者は introspection の `role: admin` で判別し**、ユーザー名では判別しません。
 10. **App の中に価格を持ちません。** 購入、プラン、利用状況は Billing のストアとワークスペースへリンクします。
 11. **トークン、認証情報、メールアドレス全体をログに残しません。**
+12. **プライバシーポリシーを公開し**、App プロフィール（アイコン、ホームページ、プライバシーポリシー、利用規約）を最新に保ちます。プライバシーポリシーはすべての V2 App に必須です。[プライバシーポリシー要件](privacy-policy-requirements.md)を参照してください。
 
 ## 手順 1: App を登録する {#register}
 
 Aryuki Account の管理者が **Applications › Register an App** のフォームで App を登録します（管理者ガイドの「App を登録する」）: App ID、表示名、完全一致のコールバック URL、アクセスモデル（Free、Lifetime purchase、Subscription、Restricted）、リソースメーター（AI、ストレージ、エージェント実行、計算、アイテム、カスタム）、ストレージポリシー ID、この App 専用の **サービス認証情報**。**V2**・**In sync** と表示されたら、Billing の管理者が価格やプランを設定します。
 
 受け取るもの: **App ID**、**サービス認証情報**（Worker のシークレットに保存）、登録済みの **コールバック URL**。
+
+登録後、管理者は App のページで **App プロフィール**を設定します: App アイコン（PNG。AI エージェントの承認画面と Billing ストアに表示）、**プライバシーポリシーの URL**（必須、[要件](privacy-policy-requirements.md)）、任意のホームページと利用規約の URL。本人はエージェントを承認するときに App の説明からこれらのページを開けます。
 
 ## 手順 2: SDK をインストールする {#install}
 
@@ -100,6 +103,7 @@ const user = { id: identity.uuid ?? identity.sub, username: identity.username, n
 | 作業の計測 | Billing のメーター: 予約し、確定または解放（`meter:report`） | [Billing API](https://billing.aryuki.com/dev/docs/ja/api.html) |
 | ファイル | ストレージポリシーと添付（`storage:meter`）。ストレージが上限を超えたままの人は、`storageRemovals()` のファイルを削除して解放します | [ストレージと転送の SDK](storage-and-transfer-sdks.md) |
 | テストアカウント | 開発者やレビュー担当向けのテスト ID | [テスト ID の連携](test-identity-integration.md) |
+| AI エージェント（MCP） | 本人の許可で AI アプリが使う MCP サーバーを公開します。App に接続されたエージェント（名前、アイコン、エンドポイント、権限）は `POST /v2/auth/mcp-connections` で一覧できます | [MCP 連携](mcp-integration-v2.md) |
 
 ## 手順 8: 確認して公開する {#go-live}
 

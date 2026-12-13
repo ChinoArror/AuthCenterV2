@@ -2,16 +2,19 @@
 // Design: design/mcp-authorization/11-ui-requirements.md.
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Bot, CheckCircle2, Info, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, ExternalLink, Image as ImageIcon, Info, KeyRound, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { adminRequest } from './adminSessionClient';
+import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
 import './mcp.css';
 
 type ClientDisplay = { client_id: string; tier: string; title: string; vendor: string | null; claimed_name: string; domain: string | null;
-  redirect_host: string; source_notice: boolean; distribution_url: string | null; reauth: string | null };
+  redirect_host: string; source_notice: boolean; distribution_url: string | null; reauth: string | null; icon_url?: string | null };
 type ConsentScope = { name: string; title: string; description: string; risk: string; data_class: string; group: string; high_risk: boolean;
   critical: boolean; available: boolean; unavailable_reason: string | null; default_selected: boolean; already_granted: boolean; requested: boolean };
-type ConsentDetails = { client: ClientDisplay; app: { app_id: string; name: string; resource: string; resource_uri: string; privacy_url: string | null; retiring: boolean };
+type ConsentDetails = { client: ClientDisplay; app: { app_id: string; name: string; resource: string; resource_uri: string; privacy_url: string | null; retiring: boolean;
+    icon_url: string | null; homepage_url: string | null; terms_url: string | null; description: string | null };
   scopes: ConsentScope[]; durations: string[]; policy: { std_max_days: number; std_idle_days: number; high_max_days: number; high_idle_days: number };
   existing_grant: { authorized_expires_at: number; adds_scopes: boolean } | null };
 
@@ -26,7 +29,7 @@ const riskLabel = (risk: string) => ({ low: 'Low risk', medium: 'Moderate risk',
 function ClientIdentity({ client }: { client: ClientDisplay }) {
   return (
     <div className="mcp-client">
-      <span className="mcp-client-icon" aria-hidden="true"><Bot size={22} /></span>
+      <span className="mcp-client-icon" aria-hidden="true">{client.icon_url ? <img src={client.icon_url} alt="" width={28} height={28} /> : <Bot size={22} />}</span>
       <div>
         <div className="mcp-client-title">{client.title} <span className="mcp-badge" data-tier={client.tier}>{tierBadge[client.tier] ?? client.tier}</span></div>
         <div className="mcp-muted">
@@ -92,7 +95,18 @@ export function McpConsentPage() {
     <div data-theme={theme} className="dashboard-theme mcp-page">
       <main className="mcp-consent settings-card ua-card" id="main">
         {error ? <div className="ua-empty" role="alert"><p>{error}</p></div> : !details ? <p role="status">Loading…</p> : <>
-          <h1>Allow an AI app to use {details.app.name}?</h1>
+          <div className="mcp-app-summary">
+            <span className="mcp-app-icon" aria-hidden="true">{details.app.icon_url ? <img src={details.app.icon_url} alt="" width={44} height={44} /> : details.app.name.slice(0, 1)}</span>
+            <div>
+              <h1>Allow an AI app to use {details.app.name}?</h1>
+              {details.app.description && <p className="mcp-muted">{details.app.description}</p>}
+              <p className="mcp-links">
+                {details.app.homepage_url && <a href={details.app.homepage_url} target="_blank" rel="noreferrer noopener">Homepage <ExternalLink size={12} aria-hidden="true" /></a>}
+                {details.app.privacy_url && <a href={details.app.privacy_url} target="_blank" rel="noreferrer noopener">Privacy policy <ExternalLink size={12} aria-hidden="true" /></a>}
+                {details.app.terms_url && <a href={details.app.terms_url} target="_blank" rel="noreferrer noopener">Terms of Service <ExternalLink size={12} aria-hidden="true" /></a>}
+              </p>
+            </div>
+          </div>
           <ClientIdentity client={details.client} />
           <SourceNotice client={details.client} />
           {details.app.retiring && <div className="mcp-notice mcp-notice--warn" role="note"><AlertTriangle size={18} aria-hidden="true" /><p>{details.app.name} is retiring this connection.</p></div>}
@@ -127,7 +141,7 @@ export function McpConsentPage() {
             {details.scopes.some(s => s.high_risk) && <p className="mcp-muted">Delete and share permissions end after {details.policy.high_max_days} days at most,
               or earlier if this connection is not used for {details.policy.high_idle_days} days.</p>}
           </section>
-          <p className="mcp-muted">Requested resource: {details.app.resource_uri}{details.app.privacy_url && <> · <a href={details.app.privacy_url} target="_blank" rel="noreferrer noopener">Privacy policy</a></>}. You can remove access at any time in your account under Connected agents.</p>
+          <p className="mcp-muted">Requested resource: {details.app.resource_uri}. You can remove access at any time in your account under Connected agents.</p>
           <div className="mcp-actions">
             <button type="button" className="ui-button-secondary" disabled={busy} onClick={() => void decide('deny')}>Cancel</button>
             <button type="button" className="ui-button-primary" disabled={busy || !selected.size} onClick={() => void decide('allow')}>Allow</button>
@@ -182,6 +196,7 @@ export function ConnectedAgents() {
   return (
     <div className="ua-stack">
       <header className="ua-page-head"><h1>Connected agents</h1><p>AI apps you allowed to use your Apps. Each App and each AI app has its own permission, and you can remove any of them.</p></header>
+      <PersonalTokens onCreated={load} />
       {!groups.length && <section className="settings-card ua-card"><div className="ua-empty"><p>No AI apps are connected. When an AI app asks to use one of your Apps, you approve it here first.</p></div></section>}
       {groups.map((group) => (
         <section key={group.app.app_id} className="settings-card ua-card mcp-app-card" aria-labelledby={'mcp-app-' + group.app.app_id}>
@@ -238,6 +253,7 @@ const days = (seconds: number) => Math.round(seconds / 86400);
 export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
   const [data, setData] = React.useState<any>(null);
   const [revisions, setRevisions] = React.useState<Record<string, any[]>>({});
+  const [viewing, setViewing] = React.useState<{ src: string; title: string } | null>(null);
   const load = React.useCallback(() => { authFetch('/admin/mcp/overview').then(r => r.json()).then(setData).catch(() => toast('MCP data could not be loaded.', 'error')); }, [authFetch]);
   React.useEffect(load, [load]);
   const post = async (path: string, body: object, method = 'POST') => {
@@ -254,16 +270,22 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
   const policy = data.policy;
   return (
     <div className="mcp-admin">
+      {data.metrics && <section className="settings-card ua-card"><div className="ua-card-head"><h2>Last 30 days</h2></div>
+        <dl className="mcp-facts mcp-pad">
+          <div><dt>Active grants</dt><dd>{data.metrics.active_grants}</dd></div><div><dt>Agent actions</dt><dd>{data.metrics.tool_calls_30d}</dd></div>
+          <div><dt>Refused actions</dt><dd>{data.metrics.denied_30d}</dd></div><div><dt>Token reuse detections</dt><dd>{data.metrics.reuse_30d}</dd></div>
+          <div><dt>Automatic registrations</dt><dd>{data.metrics.dcr_30d}</dd></div><div><dt>Undelivered revocation events</dt><dd>{data.metrics.events_pending}</dd></div>
+        </dl></section>}
       <section className="settings-card ua-card">
         <div className="ua-card-head"><h2>MCP resources</h2><p>Each SubApp MCP endpoint is a protected resource. Approve capability manifests before they take effect.</p></div>
-        <AddResource onSave={async (body) => { await post('/admin/mcp/resources', body); toast('Resource saved.'); load(); }} />
+        <AddResource apps={data.v2_apps ?? []} onSave={async (body) => { await post('/admin/mcp/resources', body); toast('Resource saved.'); load(); }} />
         <table className="mcp-table"><thead><tr><th>App</th><th>Resource</th><th>Status</th><th>Revision</th><th>Active grants</th><th>Pending</th><th /></tr></thead>
           <tbody>{data.resources.map((r: any) => (
             <React.Fragment key={r.resource_id}>
               <tr><td>{r.app_name ?? r.app_id}</td><td><code>{r.resource_uri}</code></td><td>{r.status}</td><td>{r.active_revision ?? '—'}</td><td>{r.active_grants}</td><td>{r.pending_revisions}</td>
                 <td className="mcp-row-actions">
                   <button type="button" className="ui-button-ghost" onClick={() => void showRevisions(r.resource_id)}>Revisions</button>
-                  {['draft', 'suspended'].includes(r.status) && r.active_revision && <button type="button" className="ui-button-secondary" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'active' }).then(load).catch(e => toast(e.message, 'error'))}>Activate</button>}
+                  {['draft', 'suspended'].includes(r.status) && r.active_revision && <button type="button" className="ui-button-secondary" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'active' }).then(load).catch(e => toast(e.message === 'privacy_policy_required' ? 'Add the App’s privacy policy first.' : e.message, 'error'))}>Activate</button>}
                   {r.status === 'active' && <button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'suspended' }).then(load).catch(e => toast(e.message, 'error'))}>Suspend</button>}
                 </td></tr>
               {revisions[r.resource_id] && <tr><td colSpan={7}>
@@ -291,8 +313,13 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
 
       <section className="settings-card ua-card">
         <div className="ua-card-head"><h2>Known AI clients</h2><p>Official vendor metadata. Only these entries show a vendor or product name; local apps always show the official-source notice.</p></div>
-        <table className="mcp-table"><thead><tr><th>Product</th><th>Vendor</th><th>Kind</th><th>Client ID</th><th>Status</th></tr></thead>
-          <tbody>{data.known_clients.map((k: any) => <tr key={k.client_id}><td>{k.product_name}</td><td>{k.vendor_name}</td><td>{k.client_kind}</td><td><code>{k.client_id}</code></td><td>{k.status}</td></tr>)}</tbody></table>
+        <div className="mcp-actions mcp-pad"><button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/known-clients/import-icons', {}).then(() => { toast('Icons imported from official client metadata where published.'); load(); }).catch(e => toast(e.message, 'error'))}>Import icons from official metadata</button></div>
+        <table className="mcp-table"><thead><tr><th>Icon</th><th>Product</th><th>Vendor</th><th>Kind</th><th>Client ID</th><th>Status</th><th /></tr></thead>
+          <tbody>{data.known_clients.map((k: any) => <tr key={k.client_id}>
+            <td>{k.icon_url ? <button type="button" className="ui-button-ghost" onClick={() => setViewing({ src: k.icon_url, title: k.product_name })}><ImageIcon size={14} aria-hidden="true" /> View icon</button> : <span className="mcp-muted">None</span>}</td>
+            <td>{k.product_name}</td><td>{k.vendor_name}</td><td>{k.client_kind}</td><td><code>{k.client_id}</code></td><td>{k.status}</td>
+            <td><IconUpload label={'Upload icon for ' + k.product_name} onFile={async (dataUrl) => { await post('/admin/mcp/known-clients/icon', { client_id: k.client_id, icon_png: dataUrl }, 'PUT'); toast('Icon saved.'); load(); }} /></td></tr>)}</tbody></table>
+        {viewing && <Modal open title={viewing.title + ' icon'} onClose={() => setViewing(null)}><div className="mcp-icon-preview"><img src={viewing.src} alt={viewing.title + ' icon'} /></div></Modal>}
         <KnownClientForm onSave={async (body) => { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); load(); }} />
       </section>
 
@@ -318,17 +345,138 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
   );
 }
 
-function AddResource({ onSave }: { onSave: (body: object) => Promise<void> }) {
-  const [form, setForm] = React.useState({ app_id: '', resource_uri: '', display_name: '', privacy_url: '' });
-  const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(prev => ({ ...prev, [key]: e.target.value }));
+export const PRIVACY_REQUIREMENTS_URL = '/dev/docs/en/privacy-policy-requirements';
+
+function AddResource({ apps, onSave }: { apps: any[]; onSave: (body: object) => Promise<void> }) {
+  const [form, setForm] = React.useState({ app_id: apps[0]?.app_id ?? '', resource_uri: '', display_name: '', privacy_url: apps[0]?.privacy_url ?? '', homepage_url: apps[0]?.homepage_url ?? '',
+    terms_url: apps[0]?.terms_url ?? '', events_url: '', allow_manual_tokens: false });
+  const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(prev => ({ ...prev, [key]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value }));
+  const pick = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const app = apps.find(a => a.app_id === e.target.value);
+    setForm(prev => ({ ...prev, app_id: e.target.value, privacy_url: app?.privacy_url ?? '', homepage_url: app?.homepage_url ?? '', terms_url: app?.terms_url ?? '' }));
+  };
+  if (!apps.length) return <p className="mcp-muted mcp-pad">Register a V2 App first. MCP is available for V2 Apps only.</p>;
   return (
-    <form className="mcp-form" onSubmit={(e) => { e.preventDefault(); onSave(form).catch((err) => toast(err.message === 'v2_app_required' ? 'MCP is available for V2 Apps only.' : err.message, 'error')); }}>
-      <label>App ID<input required value={form.app_id} onChange={set('app_id')} /></label>
+    <form className="mcp-form" onSubmit={(e) => { e.preventDefault(); onSave({ ...form, events_url: form.events_url || undefined }).catch((err) => toast(
+      err.message === 'v2_app_required' ? 'MCP is available for V2 Apps only.' : err.message === 'privacy_policy_required' ? 'A privacy policy URL is required.' : err.message === 'invalid_events_url' ? 'The events URL must be on the same origin as the resource.' : err.message, 'error')); }}>
+      <label>App<select required value={form.app_id} onChange={pick}>{apps.map(a => <option key={a.app_id} value={a.app_id}>{a.app_name} ({a.app_id})</option>)}</select></label>
       <label>Resource URL<input required type="url" placeholder="https://app.example/mcp" value={form.resource_uri} onChange={set('resource_uri')} /></label>
       <label>Display name<input required value={form.display_name} onChange={set('display_name')} /></label>
-      <label>Privacy policy<input type="url" value={form.privacy_url} onChange={set('privacy_url')} /></label>
+      <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
+        <input required type="url" placeholder="https://app.example/privacy" value={form.privacy_url} onChange={set('privacy_url')} /></label>
+      <label>Homepage URL (optional)<input type="url" value={form.homepage_url} onChange={set('homepage_url')} /></label>
+      <label>Terms of Service URL (optional)<input type="url" value={form.terms_url} onChange={set('terms_url')} /></label>
+      <label>Revocation events URL (optional)<input type="url" placeholder="https://app.example/.well-known/mcp-auth/events" value={form.events_url} onChange={set('events_url')} /></label>
+      <label className="mcp-check"><input type="checkbox" checked={form.allow_manual_tokens} onChange={set('allow_manual_tokens')} /> Allow personal MCP tokens</label>
       <button type="submit" className="ui-button-secondary">Add or update resource</button>
     </form>
+  );
+}
+
+function readPng(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    if (file.type !== 'image/png') return reject(new Error('Choose a PNG image.'));
+    if (file.size > 256 * 1024) return reject(new Error('The image must be 256 KB or smaller.'));
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('The image could not be read.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function IconUpload({ label, onFile }: { label: string; onFile: (dataUrl: string) => Promise<void> }) {
+  const input = React.useRef<HTMLInputElement>(null);
+  return <>
+    <button type="button" className="ui-button-ghost" aria-label={label} onClick={() => input.current?.click()}><Upload size={14} aria-hidden="true" /> Upload PNG</button>
+    <input ref={input} type="file" accept="image/png" hidden onChange={async (e) => {
+      const file = e.target.files?.[0]; e.target.value = '';
+      if (!file) return;
+      try { await onFile(await readPng(file)); } catch (err: any) { toast(err.message === 'invalid_icon' ? 'Use a PNG between 16 and 2048 pixels, up to 256 KB.' : err.message, 'error'); }
+    }} />
+  </>;
+}
+
+/** V2 App profile: icon (consent screen, Billing store), homepage, privacy policy and terms (11 §2). */
+export function AppProfileCard({ appId }: { appId: string }) {
+  const [profile, setProfile] = React.useState<any>(null);
+  const [icon, setIcon] = React.useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = React.useState(false);
+  const [viewing, setViewing] = React.useState(false);
+  React.useEffect(() => {
+    adminRequest('/admin/mcp/app-profiles/' + encodeURIComponent(appId)).then(r => r.json()).then(setProfile).catch(() => setProfile({}));
+  }, [appId]);
+  if (!profile) return null;
+  const save = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const values = new FormData(e.currentTarget);
+    setBusy(true);
+    try {
+      const r = await adminRequest('/admin/mcp/app-profiles/' + encodeURIComponent(appId), { method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ homepage_url: values.get('homepage_url') || null, privacy_url: values.get('privacy_url') || null, terms_url: values.get('terms_url') || null,
+          description: values.get('description') || null, ...(icon !== undefined ? { icon_png: icon } : {}) }) });
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.code === 'invalid_url' ? 'Use full https:// URLs.' : body.code === 'invalid_icon' ? 'Use a PNG between 16 and 2048 pixels, up to 256 KB.' : 'The profile could not be saved.');
+      setProfile(body); setIcon(undefined); toast('App profile saved.');
+    } catch (err: any) { toast(err.message, 'error'); } finally { setBusy(false); }
+  };
+  const shown = icon === undefined ? profile.icon_url : icon;
+  return (
+    <section className="settings-card text-[var(--text-primary)]">
+      <div className="settings-card-head"><div><h2>App profile</h2><p>Shown to people when they approve an AI agent and in the Billing store. V2 Apps must publish a privacy policy.</p></div></div>
+      <form className="settings-card-body mcp-form" onSubmit={save}>
+        <div className="mcp-profile-icon">
+          <span className="mcp-app-icon" aria-hidden="true">{shown ? <img src={shown} alt="" width={48} height={48} /> : appId.slice(0, 1).toUpperCase()}</span>
+          <IconUpload label="Upload App icon" onFile={async (dataUrl) => setIcon(dataUrl)} />
+          {shown && <button type="button" className="ui-button-ghost" onClick={() => setViewing(true)}><ImageIcon size={14} aria-hidden="true" /> View icon</button>}
+          {shown && <button type="button" className="ui-button-ghost" onClick={() => setIcon(null)}>Remove</button>}
+        </div>
+        <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
+          <input name="privacy_url" type="url" required defaultValue={profile.privacy_url ?? ''} placeholder="https://app.example/privacy" /></label>
+        <label>Homepage URL (optional)<input name="homepage_url" type="url" defaultValue={profile.homepage_url ?? ''} /></label>
+        <label>Terms of Service URL (optional)<input name="terms_url" type="url" defaultValue={profile.terms_url ?? ''} /></label>
+        <label>Short description (optional)<input name="description" maxLength={300} defaultValue={profile.description ?? ''} /></label>
+        <button type="submit" className="ui-button-primary" disabled={busy}>Save profile</button>
+      </form>
+      {viewing && shown && <Modal open title="App icon" onClose={() => setViewing(false)}><div className="mcp-icon-preview"><img src={shown} alt="App icon" /></div></Modal>}
+    </section>
+  );
+}
+
+/** Personal MCP tokens for clients without OAuth (APIs, cloud coding agents); shown once. */
+function PersonalTokens({ onCreated }: { onCreated: () => void }) {
+  const [options, setOptions] = React.useState<any>(null);
+  const [open, setOpen] = React.useState(false);
+  const [created, setCreated] = React.useState<string | null>(null);
+  const [form, setForm] = React.useState({ resource_id: '', label: '', days: 30, scopes: new Set<string>() });
+  React.useEffect(() => { fetch('/api/account/agents/token-resources', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(setOptions).catch(() => null); }, []);
+  if (!options?.resources?.length) return null;
+  const resource = options.resources.find((r: any) => r.resource_id === form.resource_id);
+  const submit = async () => {
+    const r = await fetch('/api/account/agents/tokens', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ resource_id: form.resource_id, label: form.label, scopes: [...form.scopes], expires_in_days: form.days }) });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(body.code === 'two_step_verification_required' ? 'Sign in with 2-step verification to create a personal token.' : 'The token could not be created.', 'error');
+    setCreated(body.token); setOpen(false); onCreated();
+  };
+  return (
+    <section className="settings-card ua-card">
+      <div className="ua-card-head mcp-app-head"><div><h2>Personal MCP tokens</h2><p>For tools that cannot sign in themselves. Treat a token like a password; never share it or put it in a repository.</p></div>
+        {!open && <button type="button" className="ui-button-secondary" onClick={() => setOpen(true)}><KeyRound size={16} aria-hidden="true" /> Create token</button>}</div>
+      {created && <div className="mcp-notice mcp-pad-block" role="status"><Info size={18} aria-hidden="true" /><div><p>Copy this token now. It will not be shown again.</p><code className="mcp-token">{created}</code>
+        <div className="mcp-actions"><button type="button" className="ui-button-secondary" onClick={() => { void navigator.clipboard.writeText(created); toast('Copied.'); }}>Copy</button>
+        <button type="button" className="ui-button-ghost" onClick={() => setCreated(null)}>Done</button></div></div></div>}
+      {open && <div className="mcp-form mcp-pad">
+        <label>App<select value={form.resource_id} onChange={e => setForm({ ...form, resource_id: e.target.value, scopes: new Set() })}><option value="">Choose…</option>
+          {options.resources.map((r: any) => <option key={r.resource_id} value={r.resource_id}>{r.name}</option>)}</select></label>
+        <label>Name<input value={form.label} maxLength={60} onChange={e => setForm({ ...form, label: e.target.value })} placeholder="e.g. Build server" /></label>
+        <label>Expires after (days, up to {options.max_days})<input type="number" min={1} max={options.max_days} value={form.days} onChange={e => setForm({ ...form, days: Number(e.target.value) })} /></label>
+        {resource && <fieldset className="mcp-group"><legend>Permissions</legend>{resource.scopes.map((sc: any) => <label key={sc.name} className="mcp-check">
+          <input type="checkbox" checked={form.scopes.has(sc.name)} onChange={e => { const next = new Set(form.scopes); if (e.target.checked) next.add(sc.name); else next.delete(sc.name); setForm({ ...form, scopes: next }); }} />
+          {sc.title} <span className="mcp-risk" data-risk={sc.risk}>{riskLabel(sc.risk)}</span></label>)}</fieldset>}
+        <div className="mcp-actions"><button type="button" className="ui-button-ghost" onClick={() => setOpen(false)}>Cancel</button>
+          <button type="button" className="ui-button-primary" disabled={!form.resource_id || !form.label || !form.scopes.size} onClick={() => void submit()}>Create token</button></div>
+      </div>}
+    </section>
   );
 }
 

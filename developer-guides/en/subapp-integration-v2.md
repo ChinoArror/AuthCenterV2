@@ -1,6 +1,6 @@
 # SubApp integration, start to finish (V2)
 
-> Updated: 2026-12-10. This is the complete process for connecting a SubApp to Aryuki Account and Billing. New Apps are always V2. The last section explains Legacy Apps and how to convert one.
+> Updated: 2026-12-13. This is the complete process for connecting a SubApp to Aryuki Account and Billing. New Apps are always V2. The last section explains Legacy Apps and how to convert one.
 
 A SubApp signs people in with Aryuki Account (Authorization Code with PKCE), receives a short-lived access token that carries the person's profile, and asks Billing what the person may use. Prices, plans, gifts and refunds live in Billing, never in your App.
 
@@ -31,12 +31,15 @@ A SubApp signs people in with Aryuki Account (Authorization Code with PKCE), rec
 9. **Recognise the platform administrator by `role: admin`** from introspection, never by username.
 10. **No prices in your App.** Link to the Billing Store and workspace for purchases, plans and usage.
 11. **Never log tokens, credentials or full emails.**
+12. **Publish a privacy policy** and keep the App profile current (icon, homepage, privacy policy, terms). The privacy policy is required for every V2 App; see [Privacy policy requirements](privacy-policy-requirements.md).
 
 ## Step 1: Register the App {#register}
 
 An Aryuki Account administrator registers the App with the form under **Applications › Register an App** (see the administrator guide, *Register an App*): App ID, display name, exact callback URLs, access model (Free, Lifetime purchase, Subscription, Restricted), resource meters (AI, storage, agent runs, compute, items, custom), storage policy ID and a **service credential** unique to this App. When it shows **V2** and **In sync**, a Billing administrator sets its prices or plans.
 
 You receive: the **App ID**, the **service credential** (store it as a Worker secret) and the registered **callback URLs**.
+
+After registration, the administrator completes the **App profile** on the App's page: the App icon (PNG, shown when people approve AI agents and in the Billing store), the **privacy policy URL** (required, [requirements](privacy-policy-requirements.md)) and the optional homepage and Terms of Service URLs. People reach these pages from the App description when they approve an agent.
 
 ## Step 2: Install the SDK {#install}
 
@@ -100,6 +103,7 @@ The administrator signs in with `sub` and `uuid` = `admin`, name **Admin** and n
 | Counting work | Billing meters: reserve, then commit or release (`meter:report`) | [Billing API](https://billing.aryuki.com/dev/docs/api.html) |
 | Files | Storage policy and attachments (`storage:meter`); when a person's storage stays over the limit, delete the files from `storageRemovals()` and release them | [Storage and transfer SDKs](storage-and-transfer-sdks.md) |
 | Test accounts | Test identities for developers and reviewers | [Test identity integration](test-identity-integration.md) |
+| AI agents (MCP) | Expose an MCP server that AI apps use with the person's permission; list the agents connected to your App (name, icon, endpoints, permissions) with `POST /v2/auth/mcp-connections` | [MCP integration](mcp-integration-v2.md) |
 
 ## Step 8: Check and go live {#go-live}
 

@@ -56,3 +56,19 @@
 .mcp-admin .ua-card > .mcp-form, .mcp-admin .ua-card > .mcp-table { margin-left: 20px; margin-right: 20px; width: calc(100% - 40px); }
 .mcp-admin .ua-card > .mcp-table { margin-bottom: 16px; }
 .mcp-admin .ua-card > .mcp-form:last-child { margin-bottom: 20px; }
+.mcp-client-icon img, .mcp-app-icon img { border-radius: 10px; object-fit: contain; }
+.mcp-app-summary { display: flex; gap: 14px; align-items: flex-start; }
+.mcp-app-icon { display: inline-grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 14px; font-weight: 700; font-size: 1.2rem;
+  background: color-mix(in oklab, currentColor 8%, transparent); overflow: hidden; }
+.mcp-links { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 0; font-size: .875rem; }
+.mcp-links a, .mcp-learn { text-decoration: underline; display: inline-flex; align-items: center; gap: 3px; }
+.mcp-learn { font-size: .78rem; margin-left: 6px; font-weight: 400; }
+.mcp-check { display: flex !important; flex-direction: row; gap: 8px; align-items: center; }
+.mcp-pad { padding: 0 20px 16px; }
+.mcp-pad-block { margin: 0 20px 16px; }
+.mcp-icon-preview { display: grid; place-items: center; padding: 16px; }
+.mcp-icon-preview img { max-width: 256px; max-height: 256px; image-rendering: auto; }
+.mcp-profile-icon { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
+.mcp-token { display: block; word-break: break-all; padding: 8px; margin: 6px 0; border-radius: 8px; background: color-mix(in oklab, currentColor 6%, transparent); font-size: .8rem; }
+.mcp-table button { white-space: nowrap; }
+.mcp-icon-preview img { width: 128px; height: 128px; object-fit: contain; }

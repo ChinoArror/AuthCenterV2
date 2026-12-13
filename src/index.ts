@@ -2,6 +2,7 @@ import { registerSupportContact } from './supportContactRoute';
 import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { cleanupMcpAuthorization, registerMcpAuthorization } from './v2/mcp/routes';
+import { deliverRevocationEvents, importKnownClientIcons, registerMcpExtras, revokeUserMcpGrants } from './v2/mcp/extras';
 import { identityAvailable } from './v2/identityAuthority';
 import { markPasskeySignIn, registerMfa, wouldRemoveLastMethod } from './v2/mfa';
 import { identityFromSession, markSignInProof, registerTrust, requireTrust, trustFor } from './trust';
@@ -158,6 +159,7 @@ app.use('*', async (c, next) => {
 // Per-tab account selection for /user/N pages (X-Aryuki-Account), resolved only through the server-side browser session.
 app.use('*', accountIndexGuard((c) => getRequestOrigin(c)));
 // MCP service operations (/v2/auth/mcp-*) must be registered before the generic /v2/auth/:operation handler.
+registerMcpExtras(app);   // before /api/account/agents/:action
 registerMcpAuthorization(app);
 registerV2Auth(app);
 
@@ -2709,6 +2711,7 @@ registerRisk(app, {
   revokeAll: async (c, userId) => {
     const before: any = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM user_sessions WHERE uuid = ? AND revoked_at IS NULL').bind(userId).first();
     await c.env.DB.batch(revokeStatements(c.env.DB, userId, 'all'));
+    await revokeUserMcpGrants(c.env, userId, 'risk_hold_all').catch(() => 0);
     return Number(before?.n || 0);
   },
   audit: (c, event, detail) => securityAudit(c, 'admin', event, detail),
@@ -3318,6 +3321,7 @@ app.delete('/admin/users/:uuid', async (c) => {
 app.post('/admin/users/:uuid/pause', async (c) => {
   const uuid = c.req.param('uuid');
   await c.env.DB.prepare("UPDATE users SET status = 'paused' WHERE uuid = ?").bind(uuid).run();
+  await revokeUserMcpGrants(c.env, uuid, 'account_paused').catch(() => 0);
   return c.json({ success: true, status: 'paused' });
 });
 
@@ -4062,6 +4066,8 @@ export default {
     await cleanupOAuthFlow(env);
     if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
     if (env.AUTH_V2_SIGNING_JWK) await cleanupMcpAuthorization(env.DB).catch(() => null);
+    await deliverRevocationEvents(env).catch(() => null);
+    await importKnownClientIcons(env).catch(() => null);
   },
   async queue(batch: any, env: Bindings) {
     await consumeEmailQueue(batch, env);

@@ -375,7 +375,7 @@ async function rotate(c: Context, client: Client, body: Record<string, unknown>)
   return changed.meta.changes ? c.json(tokens, 200, headers) : recoverRotation(c, item, oldHash, refresh_request_id);
 }
 
-async function authenticatedGrant(c: Context, clientId: string) {
+export async function authenticatedGrant(c: Context, clientId: string) {
   const access = bearer(c.req.header('authorization'));
   if (!access) return null;
   const conf = config(c);
@@ -498,6 +498,11 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
         if (body.grant_type === 'refresh_token') return await rotate(c, client, body);
         return error(c, 'unsupported_grant_type');
       }
+      if (operation === 'introspect') {
+        // MCP delegated tokens (token exchange): Billing's contract is unchanged; identity-only checks are refused.
+        const delegated = await import('./mcp/extras').then(m => m.delegatedIntrospection(c, client.app_id, body.required_scope));
+        if (delegated) return delegated;
+      }
       const grant = await authenticatedGrant(c, client.app_id);
       if (!grant) return error(c, 'invalid_token', 401);
       if (operation==='billing-profile') {
@@ -548,6 +553,13 @@ export function registerV2Auth(app: Hono<{ Bindings: any; Variables: any }>) {
             WHERE c.app_id=? AND c.state='applied' AND a.app_version='v2' AND a.status='active'
             AND EXISTS(SELECT 1 FROM json_each(c.config_json,'$.resource_meters') WHERE value='ai')`).bind(client.app_id).first();
           return meter?.enabled===1 && grant.device_kind==='user'
+            ? c.json({active:true,sub:grant.user_id,client_id:grant.app_id,sid:grant.id},200,headers)
+            : error(c,'insufficient_scope',403);
+        }
+        if (body.required_scope==='billing:read') {
+          // Read-only Billing information for this App (design 15 §6); purchases and changes never use this capability.
+          const v2=await c.env.DB.prepare(`SELECT 1 AS ok FROM apps WHERE app_id=? AND app_version='v2' AND status='active'`).bind(client.app_id).first();
+          return v2?.ok===1 && grant.device_kind==='user'
             ? c.json({active:true,sub:grant.user_id,client_id:grant.app_id,sid:grant.id},200,headers)
             : error(c,'insufficient_scope',403);
         }

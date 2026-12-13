@@ -1495,6 +1495,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const user: any = await findUserByUuid(c, token.user_id);
     if (user?.email) await enqueueEmail(c, user.email, 'password_changed', { username: user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     await logAudit(c, 'password_reset_success', true, {}, token.user_id);
+    await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, token.user_id, 'password_reset')).catch(() => 0);
     return c.json({ ok: true, message: 'Your password was reset. Sign in again.' });
   });
 
@@ -1571,6 +1572,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL').bind(nowIso(), active.user.uuid || active.user.id, active.payload.session_id || '').run();
     if (active.user.email) await enqueueEmail(c, active.user.email, 'password_changed', { username: active.user.username, action_url: `${getPublicBaseUrl(c)}/account/security`, expire_minutes: 0 });
     await logAudit(c, 'password_changed', true, {}, active.user.uuid || active.user.id);
+    await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, active.user.uuid || active.user.id, 'password_changed')).catch(() => 0);
     return c.json({ ok: true, message: 'Your password changed.' });
   });
 
@@ -1655,6 +1657,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     await c.env.DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(nowIso(), active.user.uuid || active.user.id).run();
     await c.env.DB.prepare('UPDATE user_sessions SET revoked_at = ? WHERE uuid = ? AND revoked_at IS NULL').bind(nowIso(), active.user.uuid || active.user.id).run().catch(() => null);
     await logAudit(c, 'all_sessions_revoked', true, {}, active.user.uuid || active.user.id);
+    await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, active.user.uuid || active.user.id, 'signed_out_everywhere')).catch(() => 0);
     setCookie(c, 'sso_session', '', { path: '/', maxAge: 0, secure: true, httpOnly: true, sameSite: 'Lax' });
     setCookie(c, 'auth_refresh', '', { path: '/', maxAge: 0, secure: true, httpOnly: true, sameSite: 'Lax' });
     return c.json({ ok: true });
@@ -1807,6 +1810,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     const body: any = await c.req.json().catch(() => ({}));
     const status = ['active', 'disabled', 'locked', 'pending'].includes(body.status) ? body.status : 'active';
     await c.env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE uuid = ? OR id = ?').bind(status, nowIso(), uuid, uuid).run();
+    if (status !== 'active') await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, uuid, 'account_' + status)).catch(() => 0);
     await logAudit(c, status === 'disabled' ? 'admin_disable_user' : 'admin_enable_user', true, { status, target_user: uuid }, admin.user.uuid || admin.user.id);
     const user: any = await findUserByUuid(c, uuid);
     if (user?.email) await enqueueEmail(c, user.email, status === 'disabled' ? 'account_disabled' : 'account_enabled', { username: user.username, action_url: `${getPublicBaseUrl(c)}/`, expire_minutes: 0 });
