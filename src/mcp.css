@@ -48,8 +48,12 @@
 .mcp-table code { font-size: .78rem; word-break: break-all; }
 .mcp-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .mcp-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-items: end; margin: 12px 0; }
-.mcp-form label { display: grid; gap: 4px; font-size: .8rem; }
-.mcp-form input:not([type='checkbox']):not([type='radio']), .mcp-form select { padding: 8px; border-radius: 8px; border: 1px solid color-mix(in oklab, currentColor 20%, transparent); background: transparent; color: inherit; }
+.mcp-form label, .mcp-field { display: grid; gap: 4px; font-size: .8rem; }
+.mcp-form--stack .mcp-field { font-size: .875rem; }
+.mcp-field-label { font: inherit; }
+/* Pickers use the shared listbox (admin kit Select), never native or browser-specific select styling. */
+.mcp-select { max-width: 28rem; }
+.mcp-form input:not([type='checkbox']):not([type='radio']) { padding: 8px; border-radius: 8px; border: 1px solid color-mix(in oklab, currentColor 20%, transparent); background: transparent; color: inherit; }
 .mcp-revision { padding: 10px 0; border-bottom: 1px dashed color-mix(in oklab, currentColor 15%, transparent); }
 .mcp-errors { color: #cf222e; font-size: .85rem; margin: 6px 0; }
 @media (max-width: 560px) { .mcp-consent { padding: 20px; } .mcp-actions { justify-content: stretch; } .mcp-actions button { flex: 1; } }

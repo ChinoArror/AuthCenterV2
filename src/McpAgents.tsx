@@ -4,7 +4,7 @@ import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Bot, CheckCircle2, ExternalLink, Info, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
-import { Sheet } from './admin/kit';
+import { Select, Sheet } from './admin/kit';
 import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
@@ -139,9 +139,8 @@ export function McpConsentPage() {
             <h2 id="mcp-duration">For how long</h2>
             {details.existing_grant?.adds_scopes
               ? <p className="mcp-muted">These permissions join your existing connection, which ends on {date(details.existing_grant.authorized_expires_at)}.</p>
-              : <select value={duration} onChange={(e) => setDuration(e.target.value)} aria-label="Authorization duration" disabled={busy}>
-                  {details.durations.map((value) => <option key={value} value={value}>{durationLabel(value, details.policy)}</option>)}
-                </select>}
+              : <div className="mcp-select"><Select<string> label="Authorization duration" value={duration} disabled={busy} onChange={setDuration}
+                  options={details.durations.map((value) => ({ value, label: durationLabel(value, details.policy) }))} /></div>}
             {details.scopes.some(s => s.high_risk) && <p className="mcp-muted">Delete and share permissions end after {details.policy.high_max_days} days at most,
               or earlier if this connection is not used for {details.policy.high_idle_days} days.</p>}
           </section>
@@ -415,15 +414,17 @@ function AddResource({ apps, initial, formId, onSave }: { apps: any[]; initial?:
     privacy_url: start?.privacy_url ?? '', homepage_url: start?.homepage_url ?? '', terms_url: start?.terms_url ?? '', events_url: initial?.events_url ?? '',
     allow_manual_tokens: initial ? initial.allow_manual_tokens === 1 || initial.allow_manual_tokens === true : false });
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(prev => ({ ...prev, [key]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value }));
-  const pick = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const app = apps.find(a => a.app_id === e.target.value);
-    setForm(prev => ({ ...prev, app_id: e.target.value, privacy_url: app?.privacy_url ?? '', homepage_url: app?.homepage_url ?? '', terms_url: app?.terms_url ?? '' }));
+  const pick = (appId: string) => {
+    const app = apps.find(a => a.app_id === appId);
+    setForm(prev => ({ ...prev, app_id: appId, privacy_url: app?.privacy_url ?? '', homepage_url: app?.homepage_url ?? '', terms_url: app?.terms_url ?? '' }));
   };
   if (!apps.length) return <p className="mcp-muted mcp-pad">Register a V2 App first. MCP is available for V2 Apps only.</p>;
   return (
     <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ ...form, events_url: form.events_url || undefined }).catch((err) => toast(
       err.message === 'v2_app_required' ? 'MCP is available for V2 Apps only.' : err.message === 'privacy_policy_required' ? 'A privacy policy URL is required.' : err.message === 'invalid_events_url' ? 'The events URL must be on the same origin as the resource.' : err.message, 'error')); }}>
-      <label>App<select required value={form.app_id} onChange={pick} disabled={Boolean(initial)}>{apps.map(a => <option key={a.app_id} value={a.app_id}>{a.app_name} ({a.app_id})</option>)}</select></label>
+      <div className="mcp-field"><span className="mcp-field-label">App</span>
+        <Select<string> label="App" value={form.app_id || null} disabled={Boolean(initial)} onChange={pick}
+          options={apps.map(a => ({ value: a.app_id, label: a.app_name, hint: a.app_id }))} /></div>
       <label>Resource URL<input required type="url" placeholder="https://app.example/mcp" value={form.resource_uri} onChange={set('resource_uri')} readOnly={Boolean(initial)} /></label>
       <label>Display name<input required value={form.display_name} onChange={set('display_name')} /></label>
       <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
@@ -536,8 +537,9 @@ function PersonalTokens({ onCreated }: { onCreated: () => void }) {
         <div className="mcp-actions"><button type="button" className="ui-button-secondary" onClick={() => { void navigator.clipboard.writeText(created); toast('Copied.'); }}>Copy</button>
         <button type="button" className="ui-button-ghost" onClick={() => setCreated(null)}>Done</button></div></div></div>}
       {open && <div className="mcp-form mcp-pad">
-        <label>App<select value={form.resource_id} onChange={e => setForm({ ...form, resource_id: e.target.value, scopes: new Set() })}><option value="">Choose…</option>
-          {options.resources.map((r: any) => <option key={r.resource_id} value={r.resource_id}>{r.name}</option>)}</select></label>
+        <div className="mcp-field"><span className="mcp-field-label">App</span>
+          <Select<string> label="App" value={form.resource_id || null} placeholder="Choose…" onChange={value => setForm({ ...form, resource_id: value, scopes: new Set() })}
+            options={options.resources.map((r: any) => ({ value: String(r.resource_id), label: String(r.name) }))} /></div>
         <label>Name<input value={form.label} maxLength={60} onChange={e => setForm({ ...form, label: e.target.value })} placeholder="e.g. Build server" /></label>
         <label>Expires after (days, up to {options.max_days})<input type="number" min={1} max={options.max_days} value={form.days} onChange={e => setForm({ ...form, days: Number(e.target.value) })} /></label>
         {resource && <fieldset className="mcp-group"><legend>Permissions</legend>{resource.scopes.map((sc: any) => <label key={sc.name} className="mcp-check">
@@ -580,7 +582,9 @@ function KnownClientForm({ initial, formId, onSave }: { initial?: any; formId: s
       <label>Client ID (metadata URL)<input required type="url" value={form.client_id} onChange={set('client_id')} readOnly={Boolean(initial)} /></label>
       <label>Vendor<input required value={form.vendor_name} onChange={set('vendor_name')} /></label>
       <label>Product<input required value={form.product_name} onChange={set('product_name')} /></label>
-      <label>Kind<select value={form.client_kind} onChange={set('client_kind')}><option value="local">Local</option><option value="hosted">Hosted</option></select></label>
+      <div className="mcp-field"><span className="mcp-field-label">Kind</span>
+        <Select<string> label="Kind" value={form.client_kind} onChange={value => setForm(prev => ({ ...prev, client_kind: value }))}
+          options={[{ value: 'local', label: 'Local', hint: 'Runs on the person’s computer (loopback redirect)' }, { value: 'hosted', label: 'Hosted', hint: 'Runs in the vendor’s cloud' }]} /></div>
       <label>Official redirect hosts<input placeholder="host.example, other.example" value={form.official_redirect_hosts} onChange={set('official_redirect_hosts')} /></label>
       <label>Official distribution URL<input type="url" value={form.distribution_url} onChange={set('distribution_url')} /></label>
       <label>Official documentation URL<input required type="url" value={form.documentation_url} onChange={set('documentation_url')} /></label>
