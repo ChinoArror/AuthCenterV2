@@ -62,6 +62,28 @@ function Particles({ theme, origin }: { theme: SuccessTheme; origin: React.RefOb
       }
     };
     spawn(140, 6);
+    // Pointer trail: anywhere on the screen, particles follow the mouse (or a finger) and drift along its movement.
+    const MAX = 900;
+    let last: { x: number; y: number } | null = null;
+    const onMove = (event: PointerEvent) => {
+      const point = { x: event.clientX, y: event.clientY };
+      const dx = last ? point.x - last.x : 0; const dy = last ? point.y - last.y : 0;
+      const distance = Math.hypot(dx, dy);
+      const count = Math.min(10, 2 + Math.round(distance / 6));
+      for (let i = 0; i < count && particles.length < MAX; i++) {
+        const along = Math.random();
+        const angle = Math.random() * Math.PI * 2;
+        const spread = 0.6 + Math.random() * 1.6;
+        particles.push({ x: point.x - dx * along + Math.cos(angle) * 4, y: point.y - dy * along + Math.sin(angle) * 4,
+          vx: Math.cos(angle) * spread + dx * 0.08, vy: Math.sin(angle) * spread + dy * 0.08,
+          r: 1.2 + Math.random() * 2.4, life: 0, max: 45 + Math.random() * 55, color: palette[Math.floor(Math.random() * palette.length)], square: Math.random() < 0.55 });
+      }
+      last = point;
+    };
+    const onLeave = () => { last = null; };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerdown', onMove, { passive: true });
+    document.documentElement.addEventListener('pointerleave', onLeave);
     let frame = 0; let raf = 0;
     const tick = () => {
       frame++;
@@ -79,10 +101,16 @@ function Particles({ theme, origin }: { theme: SuccessTheme; origin: React.RefOb
         else { ctx.beginPath(); ctx.arc(p.x, p.y, size, 0, Math.PI * 2); ctx.fill(); }
       }
       ctx.globalAlpha = 1;
-      if (particles.length || frame < 180) raf = requestAnimationFrame(tick);
+      raf = requestAnimationFrame(tick); // keeps running while the screen is shown, so the pointer trail always works
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', resize); };
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', onMove);
+      document.documentElement.removeEventListener('pointerleave', onLeave);
+    };
   }, [theme, origin]);
   return <canvas ref={canvas} className="success-particles" aria-hidden="true" />;
 }

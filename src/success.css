@@ -12,9 +12,9 @@
 .success-content { position: relative; display: grid; justify-items: center; gap: 14px; padding: 24px; text-align: center; max-width: 36rem; }
 
 .success-mark { display: block; overflow: visible; }
-.success-mark-frame, .success-mark-tick { fill: none; stroke: var(--success-accent); stroke-width: 7; stroke-linecap: square; stroke-linejoin: miter; }
-.success-mark-frame { stroke-dasharray: 260; stroke-dashoffset: 260; animation: success-draw 520ms cubic-bezier(.65, 0, .35, 1) 80ms forwards; }
-.success-mark-tick { stroke-dasharray: 90; stroke-dashoffset: 90; animation: success-draw 360ms cubic-bezier(.65, 0, .35, 1) 480ms forwards; }
+.success-mark-frame, .success-mark-tick { fill: none; stroke: var(--success-accent); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.success-mark-frame { stroke-dasharray: 300; stroke-dashoffset: 300; animation: success-draw 520ms cubic-bezier(.65, 0, .35, 1) 80ms forwards; }
+.success-mark-tick { stroke-dasharray: 100; stroke-dashoffset: 100; animation: success-draw 360ms cubic-bezier(.65, 0, .35, 1) 480ms forwards; }
 .success-mark-wrap { animation: success-pop 520ms cubic-bezier(.34, 1.56, .64, 1) 60ms both; }
 
 .success-title {
