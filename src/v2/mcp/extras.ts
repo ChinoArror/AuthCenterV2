@@ -417,6 +417,15 @@ async function connections(c: Context) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 export function registerMcpExtras(app: Hono<{ Bindings: any; Variables: any }>) {
+  // Deliver revocation events as soon as a change that can queue them completes; the scheduled job retries failures.
+  const deliverAfter = async (c: Context, next: () => Promise<void>) => {
+    await next();
+    if (c.req.method !== 'POST' || c.res.status >= 400) return;
+    let ctx: any = null;
+    try { ctx = c.executionCtx; } catch { return; } // no execution context (tests)
+    ctx?.waitUntil?.(deliverRevocationEvents(c.env).catch(() => null));
+  };
+  for (const path of ['/api/account/agents/*', '/admin/mcp/*', '/oauth/revoke', '/oauth/token']) app.use(path, deliverAfter);
   app.get('/api/public/app-icon/:app_id', async c => {
     const row: any = await c.env.DB.prepare('SELECT icon_png FROM app_profiles WHERE app_id=?').bind(c.req.param('app_id')).first().catch(() => null);
     return row?.icon_png ? pngResponse(row.icon_png) : c.body(null, 404, { 'Cache-Control': 'public, max-age=300' });
