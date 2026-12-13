@@ -791,7 +791,7 @@ async function accountAgents(c: Context) {
     const highDeadline = row.last_meaningful_activity_at + row.high_idle_timeout;
     const entry = { grant_id: row.grant_id, client: row.kind === 'manual' ? { ...display, title: 'Personal token “' + row.label + '”', source_notice: false } : display, kind: row.kind, label: row.label, status: row.status, status_reason: row.status_reason,
       created_at: row.created_at, last_used_at: row.last_meaningful_activity_at, selected_duration: row.selected_duration,
-      authorized_expires_at: row.authorized_expires_at, inactivity_deadline: Math.min(row.authorized_expires_at, row.last_meaningful_activity_at + row.idle_timeout),
+      authorized_expires_at: row.authorized_expires_at, revoked_at: row.revoked_at ?? null, inactivity_deadline: Math.min(row.authorized_expires_at, row.last_meaningful_activity_at + row.idle_timeout),
       high_risk_lapse_at: scopes.some(s => s.high_risk && s.state === 'active') ? Math.min(highDeadline, ...scopes.filter(s => s.high_risk && s.state === 'active').map(s => s.expires_at)) : null,
       scopes, activity_30d: { tool_calls: Number(last?.calls ?? 0), refreshes: Number(last?.refreshes ?? 0), denied_calls: Number(last?.denied ?? 0) } };
     const key = row.app_id;

@@ -156,7 +156,7 @@ export function McpConsentPage() {
 
 type AgentScope = { scope: string; title: string; description: string; risk: string; state: string; expires_at: number; billing: boolean; high_risk: boolean };
 type AgentGrant = { grant_id: string; client: ClientDisplay; kind: string; status: string; status_reason: string | null; created_at: number; last_used_at: number;
-  selected_duration: string; authorized_expires_at: number; inactivity_deadline: number; high_risk_lapse_at: number | null; scopes: AgentScope[];
+  selected_duration: string; authorized_expires_at: number; revoked_at?: number | null; inactivity_deadline: number; high_risk_lapse_at: number | null; scopes: AgentScope[];
   activity_30d: { tool_calls: number; refreshes: number; denied_calls: number } };
 type AgentGroup = { app: { app_id: string; name: string; resource: string; resource_status: string }; grants: AgentGrant[] };
 
@@ -215,9 +215,11 @@ export function ConnectedAgents() {
                 <div><dt>Connected</dt><dd>{date(grant.created_at)}</dd></div>
                 <div><dt>Last used</dt><dd>{date(grant.last_used_at)}</dd></div>
                 <div><dt>Duration</dt><dd>{grant.selected_duration === 'default' ? 'Default' : grant.selected_duration.replace(/^P(\d+)D$/, '$1 days')}</dd></div>
-                <div><dt>Expires</dt><dd>{date(grant.authorized_expires_at)}</dd></div>
-                <div><dt>Ends if unused after</dt><dd>{date(grant.inactivity_deadline)}</dd></div>
-                {grant.high_risk_lapse_at && <div><dt>Delete/share end</dt><dd>{date(grant.high_risk_lapse_at)}</dd></div>}
+                {grant.status === 'revoked' ? (grant.revoked_at ? <div><dt>Removed</dt><dd>{date(grant.revoked_at)}</dd></div> : null) : <>
+                  <div><dt>Expires</dt><dd>{date(grant.authorized_expires_at)}</dd></div>
+                  <div><dt>Ends if unused after</dt><dd>{date(grant.inactivity_deadline)}</dd></div>
+                  {grant.high_risk_lapse_at && <div><dt>Delete/share end</dt><dd>{date(grant.high_risk_lapse_at)}</dd></div>}
+                </>}
                 <div><dt>Last 30 days</dt><dd>{grant.activity_30d.tool_calls} actions · {grant.activity_30d.denied_calls} refused</dd></div>
               </dl>
               <ul className="mcp-scopes">
