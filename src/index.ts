@@ -4014,6 +4014,18 @@ app.get('*', async (c) => {
   if (path.startsWith('/assets/') || path.startsWith('/preview/') || path === '/auth-center-hero.webp') {
     return c.env.ASSETS.fetch(new URL(path, 'https://assets.local').toString());
   }
+  // MCP sign-in landing page (built from the separate LandingPage project into public/mcp-landing).
+  if (path.startsWith('/mcp-landing/')) {
+    return c.env.ASSETS.fetch(new URL(path, 'https://assets.local').toString());
+  }
+  if (path === '/mcp/success') {
+    const page = await c.env.ASSETS.fetch('https://assets.local/mcp-landing/');
+    if (!page.ok) return new Response('Page unavailable', { status: 503, headers: { 'X-Robots-Tag': 'noindex' } });
+    return new Response(await page.text(), { headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    } });
+  }
   const production = c.env.ENVIRONMENT === 'production';
   const site = seoSiteUrl(c);
   if (production && !c.get('ingressPublicOrigin') && !['localhost', '127.0.0.1'].includes(url.hostname) && url.origin !== site) {
