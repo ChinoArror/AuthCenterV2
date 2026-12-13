@@ -1,6 +1,6 @@
 # Privacy policy requirements for V2 Apps
 
-> Updated: 2026-12-13. Every V2 SubApp must publish a privacy policy and enter its URL in the App profile. It is shown to people when they approve an AI agent, and it is required before an App can expose an MCP resource.
+> Updated: 2026-12-13. A V2 SubApp that exposes an MCP resource must publish a privacy policy and enter its URL in the App profile; other V2 Apps are encouraged to. It is shown to people when they approve an AI agent.
 
 ## Where it is used {#where}
 

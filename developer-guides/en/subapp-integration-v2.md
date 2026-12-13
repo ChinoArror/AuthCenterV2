@@ -31,7 +31,7 @@ A SubApp signs people in with Aryuki Account (Authorization Code with PKCE), rec
 9. **Recognise the platform administrator by `role: admin`** from introspection, never by username.
 10. **No prices in your App.** Link to the Billing Store and workspace for purchases, plans and usage.
 11. **Never log tokens, credentials or full emails.**
-12. **Publish a privacy policy** and keep the App profile current (icon, homepage, privacy policy, terms). The privacy policy is required for every V2 App; see [Privacy policy requirements](privacy-policy-requirements.md).
+12. **Keep the App profile current** (icon, homepage, privacy policy, terms). A privacy policy is required for Apps that expose an MCP resource and recommended for every App; see [Privacy policy requirements](privacy-policy-requirements.md).
 
 ## Step 1: Register the App {#register}
 
@@ -39,7 +39,7 @@ An Aryuki Account administrator registers the App with the form under **Applicat
 
 You receive: the **App ID**, the **service credential** (store it as a Worker secret) and the registered **callback URLs**.
 
-After registration, the administrator completes the **App profile** on the App's page: the App icon (PNG, shown when people approve AI agents and in the Billing store), the **privacy policy URL** (required, [requirements](privacy-policy-requirements.md)) and the optional homepage and Terms of Service URLs. People reach these pages from the App description when they approve an agent.
+After registration, the administrator completes the **App profile** on the App's page: the App icon (PNG, shown when people approve AI agents and in the Billing store), the **privacy policy URL** (required for MCP-enabled Apps, [requirements](privacy-policy-requirements.md)) and the optional homepage and Terms of Service URLs. People reach these pages from the App description when they approve an agent.
 
 ## Step 2: Install the SDK {#install}
 

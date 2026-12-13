@@ -41,7 +41,7 @@ async function fixture(options: { access?: () => boolean } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0008_app_storage_capabilities.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql',
-    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql']) {
+    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql', '0022_mcp_reviewers.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   sqlite.exec('CREATE TABLE IF NOT EXISTS risk_user_state (user_id TEXT PRIMARY KEY, restriction TEXT)');
@@ -155,7 +155,7 @@ test('authorization validates client, redirect, PKCE and resource; sign-in is re
   assert.equal(new URL(target.headers.get('location')!).searchParams.get('iss'), issuer);
   const anonymous = await f.authorize({}, '');
   assert.equal(anonymous.status, 302);
-  assert.equal(anonymous.headers.get('location'), '/login');
+  assert.match(anonymous.headers.get('location')!, /^\/oauth\/sign-in\?continue=%2Foauth%2Fauthorize/);
   // Resource omitted: inferred from App-namespaced scopes.
   const inferred = await f.authorize({ resource: '' });
   assert.match(inferred.headers.get('location')!, /^\/oauth\/consent\?request=/);
@@ -505,4 +505,41 @@ test('SubApp connections API lists the signed-in person\'s agents for this App w
   assert.deepEqual(list.items[0].client.redirect_hosts, ['client.example.invalid']);
   assert.equal(list.items[0].resource, resourceUri);
   assert.equal((await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId }) })).status, 401);
+});
+
+test('reviewer test identities: enabled per identity, permitted Apps only, scopes by data scope, lifetime capped', async () => {
+  const f = await fixture();
+  const expires = new Date(Date.now() + 3 * day * 1000).toISOString();
+  const secretHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('test-auth:reviewer-secret-0001'))).toString('hex');
+  f.sqlite.prepare(`INSERT INTO test_identities (id,name,display_name,role,status,allowed_subapps,data_scope,expires_at,created_by,mcp_enabled) VALUES ('ti-1','reviewer','Reviewer','user','active',?, 'public_read', ?, 'admin', 0)`)
+    .run(JSON.stringify([appId]), expires);
+  f.sqlite.prepare(`INSERT INTO test_identity_secrets (id,test_identity_id,secret_hash,secret_prefix,status) VALUES ('s-1','ti-1',?,'rev','active')`).run(secretHash);
+  const start = await f.authorize({}, '');
+  const signIn = start.headers.get('location')!;
+  const resume = new URL(signIn, issuer).searchParams.get('continue')!;
+  const login = (secret = 'reviewer-secret-0001') => f.call('/oauth/sign-in/reviewer', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: issuer },
+    body: new URLSearchParams({ name: 'reviewer', secret, continue: resume }) });
+  assert.equal((await login()).status, 200);            // not enabled for MCP: form shown again with an error
+  f.sqlite.prepare("UPDATE test_identities SET mcp_enabled=1 WHERE id='ti-1'").run();
+  assert.equal((await login('wrong')).status, 200);
+  const ok = await login();
+  assert.equal(ok.status, 303);
+  const cookie = ok.headers.get('set-cookie')!.split(';')[0];
+  const consentRedirect = await f.call(resume, { headers: { cookie } });
+  const id = new URL(consentRedirect.headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = await (await f.call('/oauth/consent/request/' + id, { headers: { cookie } })).json() as any;
+  assert.equal(details.reviewer.name, 'Reviewer');
+  // public_read covers private reads in the existing expansion, but no writes or deletes.
+  assert.equal(details.scopes.find((s: any) => s.name === 'notes:documents:read').available, true);
+  assert.equal(details.scopes.find((s: any) => s.name === 'notes:documents:delete')?.available ?? false, false);
+  const decided = await (await f.call('/oauth/consent', { method: 'POST', headers: { cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ request_id: id, decision: 'allow', scopes: ['notes:documents:read'], duration: 'P365D' }) })).json() as any;
+  const grant = f.sqlite.prepare("SELECT identity_kind, authorized_expires_at FROM mcp_grants WHERE user_id='ti-1'").get() as any;
+  assert.equal(grant.identity_kind, 'test');
+  assert.ok(grant.authorized_expires_at <= Math.floor(Date.parse(expires) / 1000));
+  const tokens = await (await f.form({ grant_type: 'authorization_code', code: new URL(decided.redirect).searchParams.get('code')!, code_verifier: verifier, redirect_uri: hostedRedirect, client_id: cimd })).json() as any;
+  assert.equal(decodeJwt(tokens.access_token).sub, 'ti-1');
+  // Disabling MCP for the identity ends its grants.
+  await f.admin('/admin/mcp/test-identities/ti-1', { mcp_enabled: false });
+  assert.equal((await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd })).status, 400);
 });

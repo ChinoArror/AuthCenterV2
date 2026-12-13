@@ -323,6 +323,8 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
         <KnownClientForm onSave={async (body) => { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); load(); }} />
       </section>
 
+      <ReviewerIdentities authFetch={authFetch} />
+
       <section className="settings-card ua-card">
         <div className="ua-card-head"><h2>Clients</h2><p>Clients that asked for authorization. Blocking a client removes all of its grants.</p></div>
         <table className="mcp-table"><thead><tr><th>Client</th><th>Registration</th><th>Override</th><th>Active grants</th><th>Last used</th><th /></tr></thead>
@@ -342,6 +344,29 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
       </section>
       <p className="mcp-muted"><ShieldCheck size={14} aria-hidden="true" /> Every change here is recorded in the MCP audit log. <CheckCircle2 size={14} aria-hidden="true" /> Policy hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days.</p>
     </div>
+  );
+}
+
+/** Test identities that directory reviewers may use to authorize AI agents (decision D22). */
+function ReviewerIdentities({ authFetch }: { authFetch: AdminFetch }) {
+  const [items, setItems] = React.useState<any[] | null>(null);
+  const load = React.useCallback(() => { authFetch('/admin/mcp/test-identities').then(r => r.json()).then(d => setItems(d.items ?? [])).catch(() => setItems([])); }, [authFetch]);
+  React.useEffect(load, [load]);
+  if (!items) return null;
+  const toggle = async (id: string, enabled: boolean) => {
+    const r = await authFetch('/admin/mcp/test-identities/' + encodeURIComponent(id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mcp_enabled: enabled }) });
+    if (!r.ok) return toast('The change could not be saved.', 'error');
+    toast(enabled ? 'AI agent review enabled.' : 'AI agent review disabled; its grants were removed.'); load();
+  };
+  return (
+    <section className="settings-card ua-card">
+      <div className="ua-card-head"><h2>Reviewer test identities</h2><p>Test identities enabled here can sign in from an AI app's authorization page, only for their permitted Apps, with permissions limited by their data scope and validity. They never see real account data.</p></div>
+      <table className="mcp-table"><thead><tr><th>Name</th><th>Status</th><th>Permitted Apps</th><th>Data scope</th><th>Expires</th><th>AI agent review</th></tr></thead>
+        <tbody>{items.map(i => <tr key={i.id}><td>{i.display_name || i.name}<div className="mcp-muted">@{i.name}</div></td><td>{i.status}</td>
+          <td>{(() => { try { return JSON.parse(i.allowed_subapps).join(', '); } catch { return '—'; } })()}</td><td>{i.data_scope}</td><td>{date(Math.floor(Date.parse(i.expires_at) / 1000))}</td>
+          <td><label className="mcp-check"><input type="checkbox" checked={i.mcp_enabled === 1} onChange={e => void toggle(i.id, e.target.checked)} /> {i.mcp_enabled === 1 ? 'Enabled' : 'Off'}</label></td></tr>)}
+          {!items.length && <tr><td colSpan={6} className="mcp-muted">No test identities. Create one under Applications › Test access.</td></tr>}</tbody></table>
+    </section>
   );
 }
 
@@ -422,7 +447,7 @@ export function AppProfileCard({ appId }: { appId: string }) {
   const shown = icon === undefined ? profile.icon_url : icon;
   return (
     <section className="settings-card text-[var(--text-primary)]">
-      <div className="settings-card-head"><div><h2>App profile</h2><p>Shown to people when they approve an AI agent and in the Billing store. V2 Apps must publish a privacy policy.</p></div></div>
+      <div className="settings-card-head"><div><h2>App profile</h2><p>Shown to people when they approve an AI agent and in the Billing store. A privacy policy is required only for Apps that expose an MCP resource.</p></div></div>
       <form className="settings-card-body mcp-form" onSubmit={save}>
         <div className="mcp-profile-icon">
           <span className="mcp-app-icon" aria-hidden="true">{shown ? <img src={shown} alt="" width={48} height={48} /> : appId.slice(0, 1).toUpperCase()}</span>
@@ -431,7 +456,7 @@ export function AppProfileCard({ appId }: { appId: string }) {
           {shown && <button type="button" className="ui-button-ghost" onClick={() => setIcon(null)}>Remove</button>}
         </div>
         <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
-          <input name="privacy_url" type="url" required defaultValue={profile.privacy_url ?? ''} placeholder="https://app.example/privacy" /></label>
+          <input name="privacy_url" type="url" defaultValue={profile.privacy_url ?? ''} placeholder="https://app.example/privacy (required for MCP)" /></label>
         <label>Homepage URL (optional)<input name="homepage_url" type="url" defaultValue={profile.homepage_url ?? ''} /></label>
         <label>Terms of Service URL (optional)<input name="terms_url" type="url" defaultValue={profile.terms_url ?? ''} /></label>
         <label>Short description (optional)<input name="description" maxLength={300} defaultValue={profile.description ?? ''} /></label>

@@ -8,6 +8,7 @@ import { authenticateAdministrator } from '../../durableSession';
 import { restrictionFor } from '../../risk';
 import { appCommercialAccess, assurance, authenticateClient, centralSession, config, createLoginIntent, keys } from '../authRoutes';
 import { clientIconUrl, notifyUser, queueRevocationEvent, readAppProfile, tokenExchange } from './extras';
+import { activeTestIdentity, oauthSession, testIdentityAllowsApp, testIdentityAllowsScope, testIdentityExpiry } from './reviewer';
 import {
   allowedDownstream, canonicalResource, DAY, durationOptions, durationSeconds, evaluateGrant, expandImplied, isLoopback, needsSourceNotice,
   parseScope, policyLimits, redirectMatches, riskRank, safeJson, scopeExpiry, tierAllowsRisk, trustTier, validateManifest, validPolicy,
@@ -269,7 +270,14 @@ async function checkGrant(c: Context, grant: Grant, resource: Resource) {
   if (!['active', 'retiring'].includes(resource.status)) return { ok: false as const, reason: 'resource_unavailable' };
   const client: any = await env.DB.prepare('SELECT trust_override FROM oauth_clients WHERE client_id=?').bind(grant.client_id).first();
   if (!client || client.trust_override === 'blocked') return { ok: false as const, reason: 'client_blocked' };
-  if (grant.identity_kind !== 'admin') {
+  if (grant.identity_kind === 'test') {
+    // Reviewer grants end with the test identity (disabled, expired, MCP turned off or App no longer permitted).
+    const identity = await activeTestIdentity(env, grant.user_id);
+    if (!identity || !testIdentityAllowsApp(identity, resource.app_id)) {
+      await env.DB.prepare(`UPDATE mcp_grants SET status='expired', status_reason='test_identity_inactive', version=version+1 WHERE grant_id=? AND status IN ('active','suspended')`).bind(grant.grant_id).run();
+      return { ok: false as const, reason: 'test_identity_inactive' };
+    }
+  } else if (grant.identity_kind !== 'admin') {
     const user: any = await env.DB.prepare('SELECT status FROM users WHERE uuid=?').bind(grant.user_id).first();
     if (user?.status !== 'active') return { ok: false as const, reason: 'account_inactive' };
   }
@@ -365,13 +373,16 @@ async function authorize(c: Context) {
   if (prompt && !['login', 'consent', 'select_account', 'none'].includes(prompt)) return fail('invalid_request');
   const resume = new URL(c.req.url); resume.searchParams.delete('prompt');
   const resumePath = '/oauth/authorize?' + resume.searchParams.toString();
-  const session = await centralSession(c);
+  const session = await oauthSession(c);
   if (prompt === 'none' && !session) return fail('login_required');
   if (prompt === 'select_account') return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resumePath }));
-  if (!session || prompt === 'login') {
+  if (prompt === 'login') {
     await createLoginIntent(c, resumePath);
     return c.redirect(session ? '/login?add_account=1' : '/login');
   }
+  // Not signed in: choose between the person's account and a reviewer test identity (D22).
+  if (!session) return c.redirect('/oauth/sign-in?' + new URLSearchParams({ continue: resumePath }));
+  if (session.kind === 'test' && !testIdentityAllowsApp(session.identity, resource.app_id)) return fail('access_denied', 'this test identity is not permitted for this App');
   if (['apps', 'all'].includes(await restrictionFor(c.env.DB, session.userId))) return fail('access_denied', 'account access to Apps is paused');
   if (!await appCommercialAccess(c.env, resource.app_id, session.userId)) return fail('access_denied', 'no access to this App; see the App access page');
   // Scopes: active ones only; unknown requested scopes are dropped; none left means the manifest's initial scopes.
@@ -379,7 +390,9 @@ async function authorize(c: Context) {
   let scopes = requested.filter(s => active.some(d => d.name === s));
   const platform = requested.filter(s => ['profile', 'email'].includes(s));
   if (!scopes.length) scopes = active.filter(s => s.initial).map(s => s.name);
-  const context = await assurance(c, { device_id: session.deviceId, device_kind: session.kind as any });
+  if (session.kind === 'test') scopes = scopes.filter(s => testIdentityAllowsScope(session.identity, active.find(d => d.name === s)!));
+  if (!scopes.length) return fail('access_denied', 'no requested permission is available to this test identity');
+  const context = session.kind === 'test' ? { acr: 'aal1' as const, amr: [] as string[] } : await assurance(c, { device_id: session.deviceId, device_kind: session.kind as any });
   const request = { client_id: clientId, redirect_uri: redirect, state, code_challenge: params.get('code_challenge'), resource_uri: resource.resource_uri,
     scopes, platform, tier, acr: context.acr, prompt: prompt ?? null };
   // Consent reuse: identical, still-valid consent and a client that is not unverified.
@@ -412,7 +425,7 @@ async function createCode(c: Context, grantId: string, request: any) {
 }
 
 async function loadConsent(c: Context, id: string) {
-  const session = await centralSession(c);
+  const session = await oauthSession(c);
   if (!session || !/^[A-Za-z0-9_-]{43}$/.test(id)) return null;
   const row: any = await c.env.DB.prepare(`SELECT * FROM mcp_consent_requests WHERE request_id=? AND expires_at>? AND consumed_at IS NULL`)
     .bind(await digest(id), now()).first();
@@ -423,9 +436,9 @@ async function loadConsent(c: Context, id: string) {
   return { row, session, request: JSON.parse(row.request_json), resource, client, manifest: await activeManifest(c.env, resource) };
 }
 
-function scopeView(def: ScopeDef, lang: string, tier: Tier, resource: Resource, acr: string) {
+function scopeView(def: ScopeDef, lang: string, tier: Tier, resource: Resource, acr: string, identity?: any) {
   const text = def.text[lang] ?? def.text.en;
-  const allowed = tierAllowsRisk(tier, def.risk, resource);
+  const allowed = tierAllowsRisk(tier, def.risk, resource) && (!identity || testIdentityAllowsScope(identity, def));
   const aalMissing = def.requires_aal === 'aal2' && acr !== 'aal2';
   return { name: def.name, title: text?.title, description: text?.description, risk: def.risk, data_class: def.data_class,
     group: def.reserved ? 'billing' : def.capability, high_risk: riskRank[def.risk] >= 2, critical: def.risk === 'critical',
@@ -449,7 +462,8 @@ async function consentDetails(c: Context) {
     app: { app_id: resource.app_id, name: app?.app_name ?? resource.app_id, resource: resource.display_name, resource_uri: resource.resource_uri,
       ...(await readAppProfile(c.env, resource.app_id, publicOrigin(c))), privacy_url: (await readAppProfile(c.env, resource.app_id, publicOrigin(c))).privacy_url ?? resource.privacy_url,
       retiring: resource.status === 'retiring' },
-    scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, request.acr), already_granted: granted.includes(def.name),
+    reviewer: loaded.session.kind === 'test' ? { name: loaded.session.identity.display_name || loaded.session.identity.name, expires_at: testIdentityExpiry(loaded.session.identity) } : null,
+    scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, request.acr, loaded.session.kind === 'test' ? loaded.session.identity : undefined), already_granted: granted.includes(def.name),
       requested: request.scopes.includes(def.name) })),
     durations: durationOptions.filter(option => (durationSeconds(option, policy, now()) ?? Infinity) <= policy.std_max),
     policy: { std_max_days: policy.std_max / DAY, std_idle_days: policy.std_idle / DAY, high_max_days: policy.high_max / DAY, high_idle_days: policy.high_idle / DAY },
@@ -472,7 +486,7 @@ async function consentDecision(c: Context) {
   }
   const lang = 'en';
   const offered = manifest.scopes.filter(s => s.status === 'active' && (request.scopes.includes(s.name) || s.reserved));
-  const views = new Map(offered.map(def => [def.name, scopeView(def, lang, request.tier, resource, request.acr)]));
+  const views = new Map(offered.map(def => [def.name, scopeView(def, lang, request.tier, resource, request.acr, session.kind === 'test' ? session.identity : undefined)]));
   const selected: string[] = Array.isArray(body.scopes) ? body.scopes.filter((s: unknown) => typeof s === 'string' && views.get(s)?.available) : [];
   if (!selected.length) return apiError(c, 'no_scopes_selected', 400);
   const policy = await readPolicy(c.env, resource.resource_id);
@@ -491,7 +505,10 @@ async function consentDecision(c: Context) {
     if (seconds === null) return apiError(c, 'invalid_duration', 400);
     authorizedExpiry = t + seconds;
   }
-  const identity = session.kind === 'admin' ? 'admin' : 'user';
+  // A reviewer grant never outlives its test identity.
+  if (session.kind === 'test') authorizedExpiry = Math.min(authorizedExpiry, testIdentityExpiry(session.identity));
+  if (authorizedExpiry <= t) return apiError(c, 'invalid_duration', 400);
+  const identity = session.kind === 'admin' ? 'admin' : session.kind === 'test' ? 'test' : 'user';
   const grantId = live?.grant_id ?? existing?.grant_id ?? crypto.randomUUID();
   const defs = new Map(manifest.scopes.map(s => [s.name, s]));
   const statements: any[] = [];
@@ -678,6 +695,12 @@ export async function recordManifest(env: Env, resource: Resource, raw: unknown,
   const previous = await activeManifest(env, resource);
   const result = validateManifest(raw, { appId: resource.app_id, resource: resource.resource_uri,
     downstream: allowedDownstream(await appRegistryConfig(env, resource.app_id)), previous, billingApp: resource.app_id === 'billing' });
+  // Idempotent: resubmitting the manifest of the latest submitted or active revision returns that revision.
+  if (result.manifest) {
+    const same: any = await env.DB.prepare(`SELECT revision, state, diff_json, validation_json FROM mcp_manifest_revisions WHERE resource_id=? AND manifest_hash=? AND state IN ('submitted','approved','active')
+      ORDER BY revision DESC LIMIT 1`).bind(resource.resource_id, await digest(JSON.stringify(result.manifest))).first();
+    if (same) return { revision: same.revision, state: same.state, diff: safeJson(same.diff_json, {}), validation: safeJson(same.validation_json, {}), duplicate: true };
+  }
   const last: any = await env.DB.prepare('SELECT COALESCE(MAX(revision),0) AS r FROM mcp_manifest_revisions WHERE resource_id=?').bind(resource.resource_id).first();
   const revision = Number(last?.r ?? 0) + 1;
   const json = JSON.stringify(result.manifest ?? raw);
@@ -856,7 +879,7 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
         FROM mcp_grants g JOIN mcp_resources r USING(resource_id) ORDER BY g.created_at DESC LIMIT 100`).all(),
     ]);
     const v2: any = await c.env.DB.prepare(`SELECT a.app_id, a.app_name, p.privacy_url, p.homepage_url, p.terms_url, p.icon_key FROM apps a LEFT JOIN app_profiles p USING(app_id)
-      WHERE a.app_version='v2' AND a.status='active' AND a.app_id<>'billing' ORDER BY a.app_name`).all().catch(() => ({ results: [] }));
+      WHERE (a.app_version='v2' OR a.app_id='billing') AND a.status='active' ORDER BY a.app_name`).all().catch(() => ({ results: [] }));
     const origin = publicOrigin(c);
     const counts: any = await c.env.DB.prepare(`SELECT (SELECT COUNT(*) FROM mcp_grants WHERE status='active') AS active_grants,
       (SELECT COUNT(*) FROM mcp_audit WHERE event='grant_revoked' AND detail_json LIKE '%refresh_reuse_detected%' AND occurred_at>?) AS reuse_30d,
@@ -877,7 +900,8 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
     if (!body || typeof body.app_id !== 'string' || !appIdPattern.test(body.app_id) || !uri || typeof body.display_name !== 'string'
         || !body.display_name.trim() || body.display_name.length > 100) return apiError(c, 'invalid_request');
     const app_: any = await c.env.DB.prepare(`SELECT app_version, status FROM apps WHERE app_id=?`).bind(body.app_id).first();
-    if (!app_ || app_.app_version !== 'v2') return apiError(c, 'v2_app_required', 409);   // MCP is V2-only (09 §2.3)
+    // MCP is V2-only (09 §2.3); the Billing system App hosts the account-wide Billing resource (15 §5).
+    if (!app_ || (app_.app_version !== 'v2' && body.app_id !== 'billing')) return apiError(c, 'v2_app_required', 409);
     // A V2 App needs a privacy policy before it can expose an MCP resource (developer guide: privacy policy requirements).
     const profile: any = await c.env.DB.prepare('SELECT privacy_url FROM app_profiles WHERE app_id=?').bind(body.app_id).first().catch(() => null);
     const urlOf = (value: unknown) => typeof value === 'string' && value ? (canonicalResource(value) ? value : undefined) : null;

@@ -3,6 +3,7 @@ import { rejectIngress, resolveIngress } from './v2/ingress.mjs';
 import { cleanupV2Auth, registerV2Auth, resumeV2Authorization } from './v2/authRoutes';
 import { cleanupMcpAuthorization, registerMcpAuthorization } from './v2/mcp/routes';
 import { deliverRevocationEvents, importKnownClientIcons, registerMcpExtras, revokeUserMcpGrants } from './v2/mcp/extras';
+import { registerReviewer } from './v2/mcp/reviewer';
 import { identityAvailable } from './v2/identityAuthority';
 import { markPasskeySignIn, registerMfa, wouldRemoveLastMethod } from './v2/mfa';
 import { identityFromSession, markSignInProof, registerTrust, requireTrust, trustFor } from './trust';
@@ -159,6 +160,7 @@ app.use('*', async (c, next) => {
 // Per-tab account selection for /user/N pages (X-Aryuki-Account), resolved only through the server-side browser session.
 app.use('*', accountIndexGuard((c) => getRequestOrigin(c)));
 // MCP service operations (/v2/auth/mcp-*) must be registered before the generic /v2/auth/:operation handler.
+registerReviewer(app);
 registerMcpExtras(app);   // before /api/account/agents/:action
 registerMcpAuthorization(app);
 registerV2Auth(app);
@@ -3086,6 +3088,7 @@ app.put('/api/admin/test-identities/:id', async (c) => {
 });
 
 app.post('/api/admin/test-identities/:id/rotate-secret', async (c) => {
+  await revokeUserMcpGrants(c.env, c.req.param('id'), 'test_identity_secret_rotated').catch(() => 0);
   const id = c.req.param('id');
   const identity: any = await c.env.DB.prepare('SELECT * FROM test_identities WHERE id = ? AND deleted_at IS NULL').bind(id).first();
   if (!identity) return c.json({ error: 'Test identity not found' }, 404);
@@ -3115,6 +3118,7 @@ app.post('/api/admin/test-identities/:id/disable', async (c) => {
   const id = c.req.param('id');
   const now = new Date().toISOString();
   await c.env.DB.prepare("UPDATE test_identities SET status = 'disabled', disabled_at = ?, updated_at = ? WHERE id = ?").bind(now, now, id).run();
+  await revokeUserMcpGrants(c.env, id, 'test_identity_disabled').catch(() => 0);
   await c.env.DB.prepare("UPDATE test_sessions SET status = 'revoked', revoked_at = ? WHERE test_identity_id = ? AND revoked_at IS NULL").bind(now, id).run();
   await writeTestAudit(c, { testIdentityId: id, eventType: 'admin_disable_test_identity', success: true });
   return c.json({ ok: true });
@@ -3153,6 +3157,7 @@ app.post('/api/admin/test-identities/:id/revoke-sessions', async (c) => {
 });
 
 app.delete('/api/admin/test-identities/:id', async (c) => {
+  await revokeUserMcpGrants(c.env, c.req.param('id'), 'test_identity_deleted').catch(() => 0);
   const id = c.req.param('id');
   const now = new Date().toISOString();
   const row: any = await c.env.DB.prepare('SELECT name FROM test_identities WHERE id = ?').bind(id).first();
