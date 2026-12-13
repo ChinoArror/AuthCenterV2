@@ -117,7 +117,7 @@ export function McpConsentPage() {
       if (decision === 'deny') { window.location.assign(body.redirect); return; }
       // Show Aryuki Account's success screen briefly, then hand the browser back to the AI app.
       setAllowed(body.redirect);
-      window.setTimeout(() => window.location.assign(body.redirect), 1500);
+      window.setTimeout(() => window.location.assign(body.redirect), 1200);
     } catch (e: any) { toast(e.message, 'error'); setBusy(false); }
   };
 
@@ -130,9 +130,9 @@ export function McpConsentPage() {
   }, [details]);
 
   if (allowed && details) {
-    return <SuccessScreen theme={successThemeFor(details.client)} title="Access allowed"
-      message={<>{details.client.title} can now use {details.app.name}. Returning you to {details.client.title}…</>}
-      action={<a href={allowed}>Continue</a>} />;
+    return <SuccessScreen theme={successThemeFor(details.client)} title="Authentication successful."
+      message={<>You can close this tab and return to {details.client.title}.</>}
+      action={<>You should be redirected back to {details.client.title}. <a href={allowed}>Click here</a> if that does not happen.</>} />;
   }
 
   return (
@@ -240,7 +240,7 @@ export function McpVerifyPage() {
     <div data-theme={theme} className="dashboard-theme mcp-page">
       <main className="mcp-consent mcp-verify settings-card ua-card" id="main">
         <h1>Verify it’s you</h1>
-        {done ? <SuccessScreen title="Verified" message="You can close this window and return to the permission request."
+        {done ? <SuccessScreen title="Authentication successful." message="You can close this window and return to the permission request."
           action={<button type="button" onClick={() => window.close()}>Close window</button>} /> : <>
           <p className="mcp-muted">Some permissions need 2-step verification. Confirm with your passkey, authenticator app or email code. Nothing else changes.</p>
           <VerifyPanel api="/api/user/verify" stateQuery="?purpose=second_factor" request={userRequester} onVerified={finish} onCancel={() => window.close()} />
@@ -329,6 +329,7 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
   const [viewing, setViewing] = React.useState<{ src: string; title: string } | null>(null);
   const [sheet, setSheet] = React.useState<{ kind: 'resource'; initial?: any } | { kind: 'policy' } | { kind: 'client'; initial?: any } | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [expanded, setExpanded] = React.useState<{ clients: boolean; grants: boolean }>({ clients: false, grants: false });
   const load = React.useCallback(() => { authFetch('/admin/mcp/overview').then(r => r.json()).then(setData).catch(() => toast('MCP data could not be loaded.', 'error')); }, [authFetch]);
   React.useEffect(load, [load]);
   const post = async (path: string, body: object, method = 'POST') => {
@@ -411,20 +412,24 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
 
       <section className="settings-card ua-card">
         <div className="ua-card-head"><h2>Clients</h2><p>Clients that asked for authorization. Blocking a client removes all of its grants.</p></div>
-        <table className="mcp-table"><thead><tr><th>Client</th><th>Registration</th><th>Override</th><th>Active grants</th><th>Last used</th><th /></tr></thead>
-          <tbody>{data.clients.map((cl: any) => <tr key={cl.client_id}><td>{cl.claimed_name}<div className="mcp-muted"><code>{cl.client_id}</code></div></td><td>{cl.registration}</td>
+        <table className="mcp-table"><thead><tr><th>Client</th><th>User</th><th>Registration</th><th>Override</th><th>Active grants</th><th>Last used</th><th /></tr></thead>
+          <tbody>{(expanded.clients ? data.clients : data.clients.slice(0, COLLAPSED_ROWS)).map((cl: any) => <tr key={cl.client_id}><td>{cl.claimed_name}<div className="mcp-muted"><code>{cl.client_id}</code></div></td>
+            <td><UserLinks users={cl.users ?? []} /></td><td>{cl.registration}</td>
             <td>{cl.trust_override ?? '—'}</td><td>{cl.active_grants}</td><td>{date(cl.last_used_at)}</td>
             <td>{cl.trust_override === 'blocked'
               ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: null }).then(load)}>Unblock</button>
               : <button type="button" className="btn btn-danger-ghost btn-sm" onClick={async () => { if (await askConfirm('Block this client and remove all of its grants?', { tone: 'danger', confirmLabel: 'Block' })) post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: 'blocked', reason: 'admin' }).then(load); }}>Block</button>}</td></tr>)}</tbody></table>
+        <ShowMore total={data.clients.length} expanded={expanded.clients} onToggle={() => setExpanded(prev => ({ ...prev, clients: !prev.clients }))} noun="clients" />
       </section>
 
       <section className="settings-card ua-card">
         <div className="ua-card-head"><h2>Recent grants</h2></div>
-        <table className="mcp-table"><thead><tr><th>App</th><th>Client</th><th>Status</th><th>Created</th><th>Last used</th><th>Expires</th><th /></tr></thead>
-          <tbody>{data.grants.map((g: any) => <tr key={g.grant_id}><td>{g.app_id}</td><td><code>{g.client_id}</code></td><td>{g.status}{g.status_reason ? ` (${g.status_reason})` : ''}</td>
+        <table className="mcp-table"><thead><tr><th>App</th><th>User</th><th>Client</th><th>Status</th><th>Created</th><th>Last used</th><th>Expires</th><th /></tr></thead>
+          <tbody>{(expanded.grants ? data.grants : data.grants.slice(0, COLLAPSED_ROWS)).map((g: any) => <tr key={g.grant_id}><td>{g.app_id}</td>
+            <td><UserLinks users={[{ user_id: g.user_id, username: g.username, kind: g.identity_kind }]} /></td><td><code>{g.client_id}</code></td><td>{g.status}{g.status_reason ? ` (${g.status_reason})` : ''}</td>
             <td>{date(g.created_at)}</td><td>{date(g.last_meaningful_activity_at)}</td><td>{date(g.authorized_expires_at)}</td>
             <td>{['active', 'suspended'].includes(g.status) && <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { if (await askConfirm('Revoke this grant?', { tone: 'danger', confirmLabel: 'Revoke' })) post('/admin/mcp/grants/revoke', { grant_id: g.grant_id }).then(load); }}>Revoke</button>}</td></tr>)}</tbody></table>
+        <ShowMore total={data.grants.length} expanded={expanded.grants} onToggle={() => setExpanded(prev => ({ ...prev, grants: !prev.grants }))} noun="grants" />
       </section>
       <Sheet open={sheet?.kind === 'resource'} busy={busy} onClose={() => setSheet(null)}
         title={sheet?.kind === 'resource' && sheet.initial ? 'Edit MCP resource' : 'Add MCP resource'}
@@ -449,6 +454,25 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
       <p className="mcp-muted"><ShieldCheck size={14} aria-hidden="true" /> Every change here is recorded in the MCP audit log. <CheckCircle2 size={14} aria-hidden="true" /> Policy hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days.</p>
     </div>
   );
+}
+
+const COLLAPSED_ROWS = 5;
+
+/** Usernames linked to the user's drawer in the admin console; administrator and reviewer identities are labelled. */
+function UserLinks({ users }: { users: Array<{ user_id: string; username: string | null; kind: string }> }) {
+  if (!users.length) return <span className="mcp-muted">—</span>;
+  const shown = users.slice(0, 3);
+  return <span className="mcp-users">{shown.map((u, i) => <React.Fragment key={u.user_id}>{i > 0 && ', '}
+    {u.kind === 'user' && u.username ? <a href={'/dash?tab=users&user=' + encodeURIComponent(u.user_id)}>@{u.username}</a>
+      : u.kind === 'admin' ? <span>Platform administrator</span> : u.kind === 'test' ? <span>Reviewer {u.username ? '@' + u.username : ''}</span> : <span className="mcp-muted">Unknown</span>}
+  </React.Fragment>)}{users.length > shown.length && <span className="mcp-muted"> +{users.length - shown.length} more</span>}</span>;
+}
+
+/** Keeps long tables short: the first rows stay visible, the rest open on request. */
+function ShowMore({ total, expanded, onToggle, noun }: { total: number; expanded: boolean; onToggle: () => void; noun: string }) {
+  if (total <= COLLAPSED_ROWS) return null;
+  return <div className="mcp-show-more"><button type="button" className="btn btn-ghost btn-sm" aria-expanded={expanded} onClick={onToggle}>
+    {expanded ? 'Show fewer' : `Show all ${total} ${noun}`}</button></div>;
 }
 
 /** Test identities that directory reviewers may use to authorize AI agents (decision D22). */

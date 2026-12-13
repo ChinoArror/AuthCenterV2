@@ -95,3 +95,7 @@
 .mcp-link:hover { color: var(--primary-hover, var(--primary, currentColor)); text-decoration-thickness: 2px; }
 .mcp-link:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
 .mcp-verify { max-width: 480px; }
+/* User column and collapsed tables on the AI agents admin page. */
+.mcp-users a { color: var(--accent, var(--primary)); text-decoration: underline; text-underline-offset: .18em; }
+.mcp-users a:hover { text-decoration-thickness: 2px; }
+.mcp-show-more { display: flex; justify-content: center; padding: 8px 0 4px; }

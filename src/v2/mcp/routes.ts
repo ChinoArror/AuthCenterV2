@@ -894,9 +894,16 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
       c.env.DB.prepare(`SELECT o.client_id, o.registration, o.application_type, o.claimed_name, o.domain, o.trust_override, o.created_at, o.last_used_at,
         (SELECT COUNT(*) FROM mcp_grants g WHERE g.client_id=o.client_id AND g.status='active') AS active_grants FROM oauth_clients o ORDER BY o.last_used_at DESC LIMIT 200`).all(),
       readPolicy(c.env),
-      c.env.DB.prepare(`SELECT g.grant_id, g.user_id, g.client_id, g.status, g.status_reason, g.created_at, g.last_meaningful_activity_at, g.authorized_expires_at, r.app_id
+      c.env.DB.prepare(`SELECT g.grant_id, g.user_id, g.identity_kind, g.client_id, g.status, g.status_reason, g.created_at, g.last_meaningful_activity_at, g.authorized_expires_at, r.app_id,
+        CASE g.identity_kind WHEN 'admin' THEN 'admin' WHEN 'test' THEN (SELECT t.name FROM test_identities t WHERE t.id=g.user_id) ELSE (SELECT u.username FROM users u WHERE u.uuid=g.user_id) END AS username
         FROM mcp_grants g JOIN mcp_resources r USING(resource_id) ORDER BY g.created_at DESC LIMIT 100`).all(),
     ]);
+    // People behind each client's active grants (username links to the user in the admin console).
+    const holders: any = await c.env.DB.prepare(`SELECT DISTINCT g.client_id, g.user_id, g.identity_kind,
+        CASE g.identity_kind WHEN 'admin' THEN 'admin' WHEN 'test' THEN (SELECT t.name FROM test_identities t WHERE t.id=g.user_id) ELSE (SELECT u.username FROM users u WHERE u.uuid=g.user_id) END AS username
+      FROM mcp_grants g WHERE g.status='active' ORDER BY g.client_id`).all().catch(() => ({ results: [] }));
+    const usersByClient = new Map<string, Array<{ user_id: string; username: string | null; kind: string }>>();
+    for (const h of holders.results as any[]) usersByClient.set(h.client_id, [...(usersByClient.get(h.client_id) ?? []), { user_id: h.user_id, username: h.username, kind: h.identity_kind }]);
     const v2: any = await c.env.DB.prepare(`SELECT a.app_id, a.app_name, p.privacy_url, p.homepage_url, p.terms_url, p.icon_key FROM apps a LEFT JOIN app_profiles p USING(app_id)
       WHERE (a.app_version='v2' OR a.app_id='billing') AND a.status='active' ORDER BY a.app_name`).all().catch(() => ({ results: [] }));
     const origin = publicOrigin(c);
@@ -908,7 +915,7 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
       (SELECT COALESCE(SUM(denied_calls),0) FROM mcp_activity_daily WHERE day>=?) AS denied_30d`)
       .bind(now() - 30 * DAY, now() - 30 * DAY, new Date((now() - 30 * DAY) * 1000).toISOString().slice(0, 10), new Date((now() - 30 * DAY) * 1000).toISOString().slice(0, 10)).first().catch(() => null);
     return c.json({ resources: resources.results, known_clients: (known.results as any[]).map(k => ({ ...k, icon_url: clientIconUrl(origin, k.icon_key) })),
-      clients: clients.results, policy, grants: grants.results, metrics: counts,
+      clients: (clients.results as any[]).map(cl => ({ ...cl, users: usersByClient.get(cl.client_id) ?? [] })), policy, grants: grants.results, metrics: counts,
       v2_apps: (v2.results as any[]).map(a => ({ ...a, icon_url: a.icon_key ? `${origin}/api/public/app-icon/${encodeURIComponent(a.app_id)}?v=${a.icon_key}` : null })) }, 200, noStore);
   });
   app.post('/admin/mcp/resources', bodyLimit({ maxSize: 4096 }), async c => {

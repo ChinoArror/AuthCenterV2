@@ -2,8 +2,10 @@ import React from 'react';
 import './success.css';
 
 // Full-page success screen shown by Aryuki Account after a sign-in or permission step, before handing the browser back
-// to the AI app. A centred tick, a serif heading and particles that drift out from the tick. Themes follow the client's
-// own icon colours; only clients whose vendor Aryuki Account has confirmed (known or verified) get a vendor theme.
+// to the AI app. Behind the text, a full-screen field of short rounded dashes sits on rings around a focal point that
+// follows the pointer; every dash points at the focal point, colours change with the angle and slowly rotate, and the
+// rings ripple outwards. Themes follow the client's own icon colours; only clients whose vendor Aryuki Account has
+// confirmed (known or verified) get a vendor theme.
 
 export type SuccessTheme = 'default' | 'rainbow' | 'black';
 
@@ -16,11 +18,13 @@ export function successThemeFor(client: { title?: string | null; vendor?: string
   return 'default';
 }
 
-const PALETTES: Record<SuccessTheme, string[]> = {
-  default: ['#c96442', '#d97757', '#e0a37f', '#b85a3a'],
-  black: ['#ffffff', '#d4d4d4', '#a3a3a3', '#737373'],
-  rainbow: ['#4285f4', '#ea4335', '#fbbc05', '#34a853', '#a142f4', '#24c1e0'],
-};
+/** Dash colour for an angle (radians) and time (seconds). */
+function colourAt(theme: SuccessTheme, angle: number, time: number) {
+  const turn = angle / (Math.PI * 2) + time * 0.03;
+  if (theme === 'rainbow') return `hsl(${((turn * 360) % 360 + 360) % 360} 78% 56%)`;
+  if (theme === 'black') return `hsl(0 0% ${70 + 22 * Math.sin(turn * Math.PI * 2)}%)`;
+  return `hsl(${18 + 18 * Math.sin(turn * Math.PI * 2)} 62% ${50 + 6 * Math.cos(turn * Math.PI * 4)}%)`;
+}
 
 function useReducedMotion() {
   const [reduced, setReduced] = React.useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -34,76 +38,69 @@ function useReducedMotion() {
   return reduced;
 }
 
-/** Particles that start at the tick and diffuse outwards, slowing and fading. Drawn on a canvas behind the content. */
-function Particles({ theme, origin }: { theme: SuccessTheme; origin: React.RefObject<HTMLElement | null> }) {
+/** The dash field. With reduced motion it draws one still frame and does not follow the pointer. */
+function DashField({ theme, origin, still }: { theme: SuccessTheme; origin: React.RefObject<HTMLElement | null>; still: boolean }) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
   React.useEffect(() => {
     const el = canvas.current;
     const ctx = el?.getContext('2d');
     if (!el || !ctx) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const resize = () => { el.width = window.innerWidth * dpr; el.height = window.innerHeight * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+    let w = 0, h = 0;
+    const resize = () => { w = window.innerWidth; h = window.innerHeight; el.width = w * dpr; el.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
     resize();
-    window.addEventListener('resize', resize);
-    const palette = PALETTES[theme];
-    type P = { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number; color: string; square: boolean };
-    const particles: P[] = [];
-    const centre = () => {
+    const home = () => {
       const box = origin.current?.getBoundingClientRect();
-      return box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 - 60 };
+      return box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: w / 2, y: h / 2 };
     };
-    const spawn = (count: number, speed: number) => {
-      const c = centre();
-      for (let i = 0; i < count; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const v = speed * (0.35 + Math.random() * 0.9);
-        particles.push({ x: c.x + Math.cos(angle) * 30, y: c.y + Math.sin(angle) * 30, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-          r: 1.5 + Math.random() * 2.8, life: 0, max: 70 + Math.random() * 80, color: palette[i % palette.length], square: Math.random() < 0.55 });
-      }
-    };
-    spawn(140, 6);
-    // Pointer trail: anywhere on the screen, particles follow the mouse (or a finger) and drift along its movement.
-    const MAX = 900;
-    let last: { x: number; y: number } | null = null;
-    const onMove = (event: PointerEvent) => {
-      const point = { x: event.clientX, y: event.clientY };
-      const dx = last ? point.x - last.x : 0; const dy = last ? point.y - last.y : 0;
-      const distance = Math.hypot(dx, dy);
-      const count = Math.min(10, 2 + Math.round(distance / 6));
-      for (let i = 0; i < count && particles.length < MAX; i++) {
-        const along = Math.random();
-        const angle = Math.random() * Math.PI * 2;
-        const spread = 0.6 + Math.random() * 1.6;
-        particles.push({ x: point.x - dx * along + Math.cos(angle) * 4, y: point.y - dy * along + Math.sin(angle) * 4,
-          vx: Math.cos(angle) * spread + dx * 0.08, vy: Math.sin(angle) * spread + dy * 0.08,
-          r: 1.2 + Math.random() * 2.4, life: 0, max: 45 + Math.random() * 55, color: palette[Math.floor(Math.random() * palette.length)], square: Math.random() < 0.55 });
-      }
-      last = point;
-    };
-    const onLeave = () => { last = null; };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerdown', onMove, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onLeave);
-    let frame = 0; let raf = 0;
-    const tick = () => {
-      frame++;
-      if (frame % 6 === 0 && frame < 180) spawn(6, 2.2); // a gentle trickle after the first burst
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        p.life++; p.x += p.vx; p.y += p.vy; p.vx *= 0.965; p.vy *= 0.965; p.vy += 0.012;
-        const t = p.life / p.max;
-        if (t >= 1) { particles.splice(i, 1); continue; }
-        ctx.globalAlpha = Math.max(0, 1 - t) * 0.9;
-        ctx.fillStyle = p.color;
-        const size = p.r * (1 - t * 0.4);
-        if (p.square) ctx.fillRect(p.x - size, p.y - size, size * 2, size * 2);
-        else { ctx.beginPath(); ctx.arc(p.x, p.y, size, 0, Math.PI * 2); ctx.fill(); }
+    const focus = home();
+    let target = { ...focus };
+    const onMove = (event: PointerEvent) => { target = { x: event.clientX, y: event.clientY }; };
+    const onLeave = () => { target = home(); };
+    if (!still) {
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('pointerdown', onMove, { passive: true });
+      document.documentElement.addEventListener('pointerleave', onLeave);
+    }
+    window.addEventListener('resize', resize);
+    const RING = 48;           // distance between rings
+    const GAP = 42;            // distance between dashes along a ring
+    const start = performance.now();
+    let raf = 0;
+    const draw = (now: number) => {
+      const time = (now - start) / 1000;
+      focus.x += (target.x - focus.x) * 0.06;
+      focus.y += (target.y - focus.y) * 0.06;
+      ctx.clearRect(0, 0, w, h);
+      const reach = Math.hypot(Math.max(focus.x, w - focus.x), Math.max(focus.y, h - focus.y)) + RING;
+      const band = Math.min(w, h) * 0.42;                       // radius where dashes are strongest
+      const phase = still ? 0 : (time * 14) % RING;             // rings ripple outwards
+      ctx.lineCap = 'round';
+      for (let r = RING * 2.2 + phase; r < reach; r += RING) {
+        const strength = Math.exp(-Math.pow((r - band) / (band * 0.62), 2)); // 0..1, peaks in the band
+        const count = Math.max(8, Math.round((2 * Math.PI * r) / GAP));
+        const offset = (r / RING) * 0.37 + (still ? 0 : time * 0.02);      // stagger rings so dashes do not line up
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + offset;
+          const x = focus.x + Math.cos(a) * r, y = focus.y + Math.sin(a) * r;
+          if (x < -10 || y < -10 || x > w + 10 || y > h + 10) continue;
+          if (strength < 0.12) {                                 // far away: faint dots
+            ctx.globalAlpha = 0.22; ctx.fillStyle = theme === 'black' ? '#8a8a8a' : '#9a9a9a';
+            ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+            continue;
+          }
+          const len = 2 + 6 * strength, width = 1.2 + 2.2 * strength;
+          ctx.globalAlpha = 0.25 + 0.75 * strength;
+          ctx.strokeStyle = colourAt(theme, a, still ? 0 : time);
+          ctx.lineWidth = width;
+          const dx = Math.cos(a) * len / 2, dy = Math.sin(a) * len / 2; // radial: points at the focal point
+          ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy); ctx.stroke();
+        }
       }
       ctx.globalAlpha = 1;
-      raf = requestAnimationFrame(tick); // keeps running while the screen is shown, so the pointer trail always works
+      if (!still) raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(tick);
+    raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
@@ -111,19 +108,19 @@ function Particles({ theme, origin }: { theme: SuccessTheme; origin: React.RefOb
       window.removeEventListener('pointerdown', onMove);
       document.documentElement.removeEventListener('pointerleave', onLeave);
     };
-  }, [theme, origin]);
+  }, [theme, origin, still]);
   return <canvas ref={canvas} className="success-particles" aria-hidden="true" />;
 }
 
-/** The tick in a rounded frame (Aryuki Account's own mark for success). */
+/** Aryuki Account's success mark: a rounded tick in a rounded frame. */
 function SuccessMark({ theme }: { theme: SuccessTheme }) {
   const id = React.useId().replace(/:/g, '');
   return (
-    <svg className="success-mark" viewBox="0 0 96 96" width="96" height="96" aria-hidden="true">
+    <svg className="success-mark" viewBox="0 0 96 96" width="40" height="40" aria-hidden="true">
       {theme === 'rainbow' && <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
         <stop offset="0" stopColor="#4285f4" /><stop offset=".35" stopColor="#a142f4" /><stop offset=".6" stopColor="#ea4335" />
         <stop offset=".8" stopColor="#fbbc05" /><stop offset="1" stopColor="#34a853" /></linearGradient></defs>}
-      <rect className="success-mark-frame" x="10" y="14" width="64" height="68" rx="10" stroke={theme === 'rainbow' ? `url(#${id})` : undefined} />
+      <rect className="success-mark-frame" x="10" y="14" width="64" height="68" rx="12" stroke={theme === 'rainbow' ? `url(#${id})` : undefined} />
       <path className="success-mark-tick" d="M30 46 L44 60 L84 18" stroke={theme === 'rainbow' ? `url(#${id})` : undefined} />
     </svg>
   );
@@ -133,12 +130,12 @@ export function SuccessScreen({ title, message, theme = 'default', action }: {
   title: string; message: React.ReactNode; theme?: SuccessTheme; action?: React.ReactNode;
 }) {
   const reduced = useReducedMotion();
-  const mark = React.useRef<HTMLDivElement>(null);
+  const centre = React.useRef<HTMLDivElement>(null);
   return (
     <div className="success-screen" data-theme={theme} data-reduced={reduced || undefined} role="status" aria-live="polite">
-      {!reduced && <Particles theme={theme} origin={mark} />}
-      <div className="success-content">
-        <div ref={mark} className="success-mark-wrap"><SuccessMark theme={theme} /></div>
+      <DashField theme={theme} origin={centre} still={reduced} />
+      <div ref={centre} className="success-content">
+        <div className="success-brand"><SuccessMark theme={theme} /><span>Aryuki Account</span></div>
         <h1 className="success-title">{title}</h1>
         <p className="success-message">{message}</p>
         {action && <div className="success-action">{action}</div>}

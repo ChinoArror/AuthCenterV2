@@ -26,7 +26,10 @@ export default function AdminUsers({ authFetch }: { authFetch: AuthFetch }) {
     if (!res?.ok) { setError('Users could not be loaded. Try again.'); return; }
     const list: User[] = await res.json();
     setUsers(list); setError('');
-    setSelected(current => current ? list.find(u => u.uuid === current.uuid) ?? null : null);
+    // ?user=<uuid> (links from other admin pages) opens that person's drawer once.
+    const linked = new URLSearchParams(location.search).get('user');
+    setSelected(current => current ? list.find(u => u.uuid === current.uuid) ?? null : linked ? list.find(u => u.uuid === linked) ?? null : null);
+    if (linked) { const url = new URL(location.href); url.searchParams.delete('user'); history.replaceState(history.state, '', url.pathname + url.search); }
   }, [authFetch]);
   React.useEffect(() => { void load(); }, [load]);
   React.useEffect(() => { setPage(0); }, [query, status, source]);

@@ -43,3 +43,8 @@
   .success-screen, .success-screen * { animation: none !important; }
   .success-mark-frame, .success-mark-tick { stroke-dashoffset: 0; }
 }
+/* Brand row above the heading (mark + name), and the small redirect line. */
+.success-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; animation: success-rise 420ms ease-out 120ms both; }
+.success-brand .success-mark-frame, .success-brand .success-mark-tick { stroke-width: 9; }
+.success-content .success-action { color: var(--success-muted); font-size: .85rem; }
+.success-action a { padding: 0 2px; font-size: inherit; }
