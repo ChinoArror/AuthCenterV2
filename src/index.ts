@@ -4061,18 +4061,22 @@ export default {
   fetch: app.fetch,
   async scheduled(_event: any, env: Bindings) {
     if (!await identityAvailable(env)) return;
-    await reportNewAccounts(env).catch(() => 0);
-    await retryAppVersionCommands(env);
-    await syncStorageAppRegistry(env);
-    await cleanupExpiredAvatarDeletes(env);
-    await cleanupExpiredPendingRegistrations(env);
-    await releaseExpiredRegisterInvites(env);
-    await retryPendingEmailJobs(env);
-    await cleanupOAuthFlow(env);
-    if (env.AUTH_V2_SIGNING_JWK) await cleanupV2Auth(env.DB);
-    if (env.AUTH_V2_SIGNING_JWK) await cleanupMcpAuthorization(env.DB).catch(() => null);
-    await deliverRevocationEvents(env).catch(() => null);
-    await importKnownClientIcons(env).catch(() => null);
+    // Each step runs on its own: one failing step is logged and never skips the others.
+    const step = async (name: string, run: () => Promise<unknown>) => {
+      try { await run(); } catch (error) { console.error('scheduled_step_failed', name, String((error as any)?.message || error).slice(0, 200)); }
+    };
+    await step('report_new_accounts', () => reportNewAccounts(env));
+    await step('mcp_revocation_events', () => deliverRevocationEvents(env));
+    await step('app_version_commands', () => retryAppVersionCommands(env));
+    await step('storage_app_registry', () => syncStorageAppRegistry(env));
+    await step('avatar_deletes', () => cleanupExpiredAvatarDeletes(env));
+    await step('pending_registrations', () => cleanupExpiredPendingRegistrations(env));
+    await step('register_invites', () => releaseExpiredRegisterInvites(env));
+    await step('email_jobs', () => retryPendingEmailJobs(env));
+    await step('oauth_flow_cleanup', () => cleanupOAuthFlow(env));
+    if (env.AUTH_V2_SIGNING_JWK) await step('v2_auth_cleanup', () => cleanupV2Auth(env.DB));
+    if (env.AUTH_V2_SIGNING_JWK) await step('mcp_cleanup', () => cleanupMcpAuthorization(env.DB));
+    await step('known_client_icons', () => importKnownClientIcons(env));
   },
   async queue(batch: any, env: Bindings) {
     await consumeEmailQueue(batch, env);
