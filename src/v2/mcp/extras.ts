@@ -229,15 +229,26 @@ async function introspect(c: Context) {
     scope_states: Object.fromEntries((states as any[]).map(s => [s.scope, { state: s.state, ends_at: s.expires_at, title: defs.get(s.scope)?.text.en?.title ?? s.scope }])) };
   const client: any = await c.env.DB.prepare('SELECT claimed_name, registration, trust_override FROM oauth_clients WHERE client_id=?').bind(subject.clientId).first();
   out.client = { name: client?.claimed_name ?? subject.clientId, registration: client?.registration ?? null };
-  if (subject.scopes.includes('profile')) {
-    const profile: any = await profileClaims(c, subject.grant.user_id, 'user');
-    out.profile = { username: profile.username, name: profile.name, avatar_url: profile.avatar_url };
-  }
-  if (subject.scopes.includes('email')) {
-    const profile: any = await profileClaims(c, subject.grant.user_id, 'user');
-    out.email = profile.email; out.email_verified = profile.email_verified;
+  // Reserved identity scopes (independent): current values read from AuthCenter on every call, never stored by the SubApp.
+  const wantsProfile = subject.scopes.includes(subject.resource.app_id + ':profile:read');
+  const wantsEmail = subject.scopes.includes(subject.resource.app_id + ':email:read');
+  if (wantsProfile || wantsEmail) {
+    const identity = await identityFor(c, subject.grant);
+    if (wantsProfile) out.profile = { account_id: identity.account_id, username: identity.username, name: identity.name, avatar_url: identity.avatar_url };
+    if (wantsEmail) { out.email = identity.email; out.email_verified = identity.email_verified; }
   }
   return c.json(out, 200, noStore);
+}
+
+/** Profile and email for a grant's subject. Test identities expose only their own display data and never an email address. */
+async function identityFor(c: Context, grant: any) {
+  if (grant.identity_kind === 'test') {
+    const row: any = await c.env.DB.prepare('SELECT name, display_name FROM test_identities WHERE id=?').bind(grant.user_id).first().catch(() => null);
+    return { account_id: String(grant.user_id), username: row?.name ?? null, name: row?.display_name || row?.name || null, avatar_url: null, email: null, email_verified: false };
+  }
+  const p: any = await profileClaims(c, grant.user_id, grant.identity_kind === 'admin' ? 'admin' : 'user');
+  return { account_id: String(p.uuid ?? grant.user_id), username: p.username ?? null, name: p.name ?? null, avatar_url: p.avatar_url ?? null,
+    email: p.email ?? null, email_verified: Boolean(p.email_verified) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

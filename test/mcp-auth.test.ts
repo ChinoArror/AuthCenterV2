@@ -37,7 +37,7 @@ const manifest = (overrides: any = {}) => ({
   ...overrides,
 });
 
-async function fixture(options: { access?: () => boolean } = {}) {
+async function fixture(options: { access?: () => boolean; manifest?: any } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0008_app_storage_capabilities.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql',
@@ -79,7 +79,7 @@ async function fixture(options: { access?: () => boolean } = {}) {
     BILLING_SERVICE: { fetch: async () => Response.json({ allowed: access() }) },
   };
   const expires = new Date(Date.now() + 3600e3).toISOString();
-  sqlite.prepare("INSERT INTO users(uuid, username, name, password_hash) VALUES ('user-1','sample','Sample','unused')").run();
+  sqlite.prepare("INSERT INTO users(uuid, username, name, email, email_verified, password_hash) VALUES ('user-1','sample','Sample','sample@example.invalid',1,'unused')").run();
   sqlite.prepare("INSERT INTO auth_sessions(id,user_id,refresh_token_hash,created_at,expires_at) VALUES ('device-1','user-1','placeholder',?,?)").run(new Date().toISOString(), expires);
   sqlite.prepare("INSERT INTO user_sessions(session_id,uuid,username,expires_at) VALUES ('device-1','user-1','sample',?)").run(expires);
   sqlite.prepare("INSERT INTO apps(app_id,app_name,callback_url,secret_key,app_version) VALUES (?, 'Notes', 'https://notes.example.invalid/cb', '', 'v2')").run(appId);
@@ -102,7 +102,7 @@ async function fixture(options: { access?: () => boolean } = {}) {
   const created = JSON.parse(createdText);
   void createdText;
   const submitted = await (await call('/v2/auth/mcp-manifest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service },
-    body: JSON.stringify({ client_id: appId, resource: resourceUri, manifest: manifest() }) })).json() as any;
+    body: JSON.stringify({ client_id: appId, resource: resourceUri, manifest: manifest(options.manifest) }) })).json() as any;
   assert.equal(submitted.state, 'submitted', JSON.stringify(submitted.validation));
   assert.equal((await admin(`/admin/mcp/resources/${created.resource_id}/revisions/${submitted.revision}/decision`, { decision: 'approve' })).status, 200);
   assert.equal((await admin('/admin/mcp/resources', { app_id: appId, resource_uri: resourceUri, display_name: 'Notes MCP', status: 'active' })).status, 200);
@@ -512,6 +512,111 @@ test('SubApp connections API lists the signed-in person\'s agents for this App w
   assert.deepEqual(list.items[0].client.redirect_hosts, ['client.example.invalid']);
   assert.equal(list.items[0].resource, resourceUri);
   assert.equal((await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId }) })).status, 401);
+});
+
+test('identity scopes: reserved names, independent opt-in, no implied email', async () => {
+  const { validateManifest } = await import('../src/v2/mcp/policy');
+  const ctx = { appId, resource: resourceUri, downstream: new Set(['billing:read']), previous: null };
+  const ok = validateManifest(manifest({ identity_tools: ['profile', 'email'] }), ctx);
+  assert.deepEqual(ok.errors, []);
+  const profile = ok.manifest!.scopes.find(s => s.name === 'notes:profile:read')!;
+  const email = ok.manifest!.scopes.find(s => s.name === 'notes:email:read')!;
+  assert.ok(profile.reserved && email.reserved);
+  assert.deepEqual(profile.implies, []);
+  assert.deepEqual(email.implies, []);
+  assert.equal(validateManifest(manifest({ identity_tools: ['profile'] }), ctx).manifest!.scopes.some(s => s.name === 'notes:email:read'), false);
+  assert.ok(validateManifest(manifest({ identity_tools: ['phone'] }), ctx).errors.includes('invalid_identity_tools'));
+  const declared = manifest(); declared.scopes.push({ name: 'notes:profile:read', major: 1, data_class: 'private', text: declared.scopes[0].text });
+  assert.ok(validateManifest(declared, ctx).errors.includes('reserved_capability:notes:profile:read'));
+  // The authorization server no longer advertises bare profile or email scopes.
+  const f = await fixture();
+  const meta = await (await f.call('/.well-known/oauth-authorization-server')).json() as any;
+  assert.deepEqual(meta.scopes_supported, ['offline_access']);
+});
+
+test('identity scopes: explicit consent, independent enforcement, current values, removal and revocation', async () => {
+  const f = await fixture({ manifest: { identity_tools: ['profile', 'email'] } });
+  const introspect = async (token: string) => (await f.call('/oauth/introspect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicApp }, body: new URLSearchParams({ token }) })).json() as any;
+  // Offered in the Account information group, never preselected, even when not requested.
+  const { details, tokens } = await f.fullGrant(['notes:documents:read', 'notes:profile:read'], { scope: 'notes:documents:read' });
+  const account = details.scopes.filter((s: any) => s.group === 'account').map((s: any) => [s.name, s.default_selected, s.available]);
+  assert.deepEqual(account.sort(), [['notes:email:read', false, true], ['notes:profile:read', false, true]]);
+  assert.deepEqual(String(decodeJwt(tokens.access_token).scope).split(' ').sort(), ['notes:documents:read', 'notes:profile:read']);
+  const first = await introspect(tokens.access_token);
+  assert.deepEqual(first.profile, { account_id: 'user-1', username: 'sample', name: 'Sample', avatar_url: null });
+  assert.equal(first.email, undefined);
+  // Current values: a profile change is visible on the next call; nothing is copied into the token.
+  f.sqlite.prepare("UPDATE users SET name='Sample Renamed' WHERE uuid='user-1'").run();
+  assert.equal((await introspect(tokens.access_token)).profile.name, 'Sample Renamed');
+  assert.equal(decodeJwt(tokens.access_token).name, undefined);
+  // Renewal keeps exactly the granted scopes.
+  const renewed = await (await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd })).json() as any;
+  assert.deepEqual(String(renewed.scope).split(' ').sort(), ['notes:documents:read', 'notes:profile:read']);
+  // Removing the profile permission takes effect immediately, before the access token expires.
+  const gid = String(decodeJwt(renewed.access_token).gid);
+  const reduce = await f.call('/api/account/agents/reduce', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' }, body: JSON.stringify({ grant_id: gid, remove: ['notes:profile:read'] }) });
+  assert.equal(reduce.status, 200);
+  const reduced = await introspect(renewed.access_token);
+  assert.equal(reduced.active, true);
+  assert.equal(reduced.profile, undefined);
+  // Email needs its own consent: a step-up that selects only email adds email and nothing else.
+  const step = await f.fullGrant(['notes:email:read'], { scope: 'notes:email:read', prompt: 'consent' });
+  const both = await introspect(step.tokens.access_token);
+  assert.deepEqual({ email: both.email, verified: both.email_verified }, { email: 'sample@example.invalid', verified: true });
+  assert.equal(both.profile, undefined);
+  // Revocation ends both at once.
+  await f.call('/api/account/agents/revoke', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' }, body: JSON.stringify({ grant_id: gid }) });
+  assert.equal((await introspect(step.tokens.access_token)).active, false);
+});
+
+test('identity scopes: existing grants are never expanded when an App opts in later; personal tokens can carry them', async () => {
+  const f = await fixture();
+  const { tokens } = await f.fullGrant(['notes:documents:read']);
+  const submitted = await (await f.call('/v2/auth/mcp-manifest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service },
+    body: JSON.stringify({ client_id: appId, resource: resourceUri, manifest: manifest({ identity_tools: ['profile', 'email'] }) }) })).json() as any;
+  assert.deepEqual(submitted.diff.added.sort(), ['notes:email:read', 'notes:profile:read']);
+  assert.equal((await f.admin(`/admin/mcp/resources/${f.resourceId}/revisions/${submitted.revision}/decision`, { decision: 'approve' })).status, 200);
+  const renewed = await (await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd })).json() as any;
+  assert.equal(renewed.scope, 'notes:documents:read');
+  f.sqlite.prepare("UPDATE auth_sessions SET mfa_verified=1, mfa_method='totp' WHERE id='device-1'").run();
+  const created = await (await f.call('/api/account/agents/tokens', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ resource_id: f.resourceId, label: 'Profile only', scopes: ['notes:profile:read'], expires_in_days: 7 }) })).json() as any;
+  const info = await (await f.call('/oauth/introspect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicApp }, body: new URLSearchParams({ token: created.token }) })).json() as any;
+  assert.equal(info.profile.account_id, 'user-1');
+  assert.equal(info.email, undefined);
+});
+
+test('identity scopes: a reviewer test identity sees only its own profile and never an email permission', async () => {
+  const f = await fixture({ manifest: { identity_tools: ['profile', 'email'] } });
+  const expires = new Date(Date.now() + 3 * day * 1000).toISOString();
+  const secretHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('test-auth:reviewer-secret-0002'))).toString('hex');
+  f.sqlite.prepare(`INSERT INTO test_identities (id,name,display_name,role,status,allowed_subapps,data_scope,expires_at,created_by,mcp_enabled) VALUES ('ti-2','reviewer2','Reviewer Two','user','active',?, 'public_read', ?, 'admin', 1)`)
+    .run(JSON.stringify([appId]), expires);
+  f.sqlite.prepare(`INSERT INTO test_identity_secrets (id,test_identity_id,secret_hash,secret_prefix,status) VALUES ('s-2','ti-2',?,'rev','active')`).run(secretHash);
+  const start = await f.authorize({ scope: 'notes:documents:read' }, '');
+  const resume = new URL(start.headers.get('location')!, issuer).searchParams.get('continue')!;
+  const ok = await f.call('/oauth/sign-in/reviewer', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: issuer },
+    body: new URLSearchParams({ name: 'reviewer2', secret: 'reviewer-secret-0002', continue: resume }) });
+  const cookie = ok.headers.get('set-cookie')!.split(';')[0];
+  const id = new URL((await f.call(resume, { headers: { cookie } })).headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = await (await f.call('/oauth/consent/request/' + id, { headers: { cookie } })).json() as any;
+  assert.equal(details.scopes.find((s: any) => s.name === 'notes:profile:read').available, true);
+  assert.equal(details.scopes.find((s: any) => s.name === 'notes:email:read').available, false);
+  const refused = await f.call('/oauth/consent', { method: 'POST', headers: { cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ request_id: id, decision: 'allow', scopes: ['notes:documents:read', 'notes:email:read'], duration: 'default' }) });
+  const decision = await refused.json() as any;
+  const dropped = await (await f.form({ grant_type: 'authorization_code', code: new URL(decision.redirect).searchParams.get('code')!, code_verifier: verifier, redirect_uri: hostedRedirect, client_id: cimd })).json() as any;
+  assert.equal(dropped.scope, 'notes:documents:read');
+  // Email was silently dropped (not offered to test identities); ask again with forced consent to add the profile permission.
+  assert.ok(decision.redirect);
+  const again = await f.authorize({ scope: 'notes:documents:read', prompt: 'consent' }, cookie);
+  const id2 = new URL(again.headers.get('location')!, issuer).searchParams.get('request')!;
+  const decided = await (await f.call('/oauth/consent', { method: 'POST', headers: { cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ request_id: id2, decision: 'allow', scopes: ['notes:documents:read', 'notes:profile:read'], duration: 'default' }) })).json() as any;
+  const tokens = await (await f.form({ grant_type: 'authorization_code', code: new URL(decided.redirect).searchParams.get('code')!, code_verifier: verifier, redirect_uri: hostedRedirect, client_id: cimd })).json() as any;
+  const info = await (await f.call('/oauth/introspect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicApp }, body: new URLSearchParams({ token: tokens.access_token }) })).json() as any;
+  assert.deepEqual(info.profile, { account_id: 'ti-2', username: 'reviewer2', name: 'Reviewer Two', avatar_url: null });
+  assert.equal(info.email, undefined);
 });
 
 test('reviewer test identities: enabled per identity, permitted Apps only, scopes by data scope, lifetime capped', async () => {

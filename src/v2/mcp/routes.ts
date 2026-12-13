@@ -11,7 +11,7 @@ import { clientIconUrl, notifyUser, queueRevocationEvent, readAppProfile, tokenE
 import { activeTestIdentity, oauthSession, testIdentityAllowsApp, testIdentityAllowsScope, testIdentityExpiry } from './reviewer';
 import {
   allowedDownstream, canonicalResource, DAY, durationOptions, durationSeconds, evaluateGrant, expandImplied, isLoopback, needsSourceNotice,
-  parseScope, policyLimits, redirectMatches, riskRank, safeJson, scopeExpiry, tierAllowsRisk, trustTier, validateManifest, validPolicy,
+  parseScope, policyLimits, redirectMatches, reservedGroup, riskRank, safeJson, scopeExpiry, tierAllowsRisk, trustTier, validateManifest, validPolicy,
   validRedirectUri, type KnownClient, type Manifest, type Policy, type ScopeDef, type Tier,
 } from './policy';
 
@@ -388,13 +388,12 @@ async function authorize(c: Context) {
   // Scopes: active ones only; unknown requested scopes are dropped; none left means the manifest's initial scopes.
   const active = manifest.scopes.filter(s => s.status === 'active');
   let scopes = requested.filter(s => active.some(d => d.name === s));
-  const platform = requested.filter(s => ['profile', 'email'].includes(s));
   if (!scopes.length) scopes = active.filter(s => s.initial).map(s => s.name);
   if (session.kind === 'test') scopes = scopes.filter(s => testIdentityAllowsScope(session.identity, active.find(d => d.name === s)!));
   if (!scopes.length) return fail('access_denied', 'no requested permission is available to this test identity');
   const context = session.kind === 'test' ? { acr: 'aal1' as const, amr: [] as string[] } : await assurance(c, { device_id: session.deviceId, device_kind: session.kind as any });
   const request = { client_id: clientId, redirect_uri: redirect, state, code_challenge: params.get('code_challenge'), resource_uri: resource.resource_uri,
-    scopes, platform, tier, acr: context.acr, prompt: prompt ?? null };
+    scopes, tier, acr: context.acr, prompt: prompt ?? null };
   // Consent reuse: identical, still-valid consent and a client that is not unverified.
   const existing: Grant | null = await c.env.DB.prepare(`SELECT * FROM mcp_grants WHERE user_id=? AND client_id=? AND resource_id=? AND kind='oauth' AND status='active'`)
     .bind(session.userId, clientId, resource.resource_id).first();
@@ -441,7 +440,7 @@ function scopeView(def: ScopeDef, lang: string, tier: Tier, resource: Resource, 
   const allowed = tierAllowsRisk(tier, def.risk, resource) && (!identity || testIdentityAllowsScope(identity, def));
   const aalMissing = def.requires_aal === 'aal2' && acr !== 'aal2';
   return { name: def.name, title: text?.title, description: text?.description, risk: def.risk, data_class: def.data_class,
-    group: def.reserved ? 'billing' : def.capability, high_risk: riskRank[def.risk] >= 2, critical: def.risk === 'critical',
+    group: reservedGroup(def) ?? def.capability, high_risk: riskRank[def.risk] >= 2, critical: def.risk === 'critical',
     available: allowed && !aalMissing, unavailable_reason: !allowed ? 'client_not_trusted_for_this_permission' : aalMissing ? 'requires_two_step_verification' : null,
     default_selected: !def.reserved && riskRank[def.risk] < 2 };
 }
@@ -780,7 +779,7 @@ async function accountAgents(c: Context) {
     const scopes = (await grantScopes(c.env, row.grant_id)).filter(s => s.state !== 'removed').map(s => {
       const def = defs.get(s.scope); const text = def?.text[lang] ?? def?.text.en;
       return { scope: s.scope, title: text?.title ?? s.scope, description: text?.description ?? '', risk: def?.risk ?? 'medium',
-        state: s.state, expires_at: s.expires_at, billing: Boolean(def?.reserved), high_risk: s.high_risk === 1 };
+        state: s.state, expires_at: s.expires_at, billing: def ? reservedGroup(def) === 'billing' : false, account: def ? reservedGroup(def) === 'account' : false, high_risk: s.high_risk === 1 };
     });
     const redirects = await redirectsOf(c.env, row.client_id);
     const known = await knownClient(c.env, row.client_id);
@@ -1063,7 +1062,8 @@ export function registerMcpAuthorization(app: Hono<{ Bindings: any; Variables: a
         grant_types_supported: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:token-exchange'],
         code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'],
         token_endpoint_auth_signing_alg_values_supported: ['ES256', 'RS256'], revocation_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'],
-        scopes_supported: ['profile', 'email', 'offline_access'], acr_values_supported: ['aal1', 'aal2'],
+        // Resource scopes, including the reserved profile and email scopes, are listed in each resource's metadata (RFC 9728).
+        scopes_supported: ['offline_access'], acr_values_supported: ['aal1', 'aal2'],
         client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true, service_documentation: issuer + '/dev/docs/en',
       }, 200, { 'Cache-Control': 'public, max-age=300' });
     } catch { return c.json({ error: 'temporarily_unavailable' }, 503, noStore); }

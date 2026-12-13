@@ -28,8 +28,16 @@ const classMinimum: Record<Classification, { risk: Risk; aal: Aal }> = {
   'external-effect': { risk: 'high', aal: 'aal1' }, destructive: { risk: 'high', aal: 'aal2' }, administrative: { risk: 'critical', aal: 'aal2' },
 };
 
-export const platformScopes = ['profile', 'email', 'offline_access'] as const;
-export const reservedCapabilities = ['billing', 'billing_history'] as const;
+export const platformScopes = ['offline_access'] as const;
+/** Capabilities defined by the platform; SubApps opt in through `billing_tools` and `identity_tools` and never declare them. */
+export const reservedCapabilities = ['billing', 'billing_history', 'profile', 'email'] as const;
+export const identityCapabilities = ['profile', 'email'] as const;
+
+/** Consent and Connected agents group of a reserved scope: 'account' for identity scopes, 'billing' for Billing scopes. */
+export function reservedGroup(def: { reserved: boolean; capability: string }): 'account' | 'billing' | null {
+  if (!def.reserved) return null;
+  return (identityCapabilities as readonly string[]).includes(def.capability) ? 'account' : 'billing';
+}
 const appIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const scopePattern = /^([A-Za-z0-9][A-Za-z0-9_.-]{0,99}):([a-z0-9_-]{1,32}):([a-z0-9_]{1,32})$/;
 const toolNamePattern = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -112,7 +120,7 @@ export type ScopeDef = { name: string; major: number; capability: string; action
 export type ToolDef = { name: string; title: string; required: { all?: string[]; any_of?: string[][] };
   annotations: Record<string, boolean>; status_check: 'none' | 'cached' | 'sync'; downstream: string[] };
 export type Manifest = { manifest_version: 1; app_id: string; resource: string; scopes: ScopeDef[]; tools: ToolDef[];
-  actions: Record<string, { classification: Classification; risk: Risk; requires_aal: Aal }>; billing_tools: string[] };
+  actions: Record<string, { classification: Classification; risk: Risk; requires_aal: Aal }>; billing_tools: string[]; identity_tools?: string[] };
 
 const texts = (value: any, max: [number, number], keys: [string, string] = ['title', 'description']) => {
   if (!value || typeof value !== 'object') return null;
@@ -138,6 +146,23 @@ export function reservedBillingScopes(appId: string, include: string[]): ScopeDe
   if (include.includes('usage_history')) defs.push({ ...base, name: `${appId}:billing_history:read`, capability: 'billing_history', text: {
     en: { title: 'View usage history for this App', description: 'Read-only: usage history of this App for your account. AI usage is shown as request counts only.' },
     ja: { title: 'このアプリの利用履歴を表示', description: '読み取り専用: このアカウントでのこのアプリの利用履歴。AI 利用はリクエスト数のみ表示されます。' } } });
+  return defs;
+}
+
+/**
+ * Platform-defined identity scopes. Text and risk are fixed; SubApps only opt in with `identity_tools`.
+ * Each is independent: profile never implies email and email never implies profile.
+ */
+export function reservedIdentityScopes(appId: string, include: string[]): ScopeDef[] {
+  const base = { major: 1, classification: 'read' as const, data_class: 'private' as const, risk: 'medium' as const, requires_aal: 'aal1' as const,
+    requires_role: null, implies: [], downstream: [], initial: false, status: 'active' as const, reserved: true, action: 'read' };
+  const defs: ScopeDef[] = [];
+  if (include.includes('profile')) defs.push({ ...base, name: `${appId}:profile:read`, capability: 'profile', text: {
+    en: { title: 'View your profile', description: 'Your account ID, username, full name and profile picture. Does not include your email address.' },
+    ja: { title: 'プロフィールを表示', description: 'アカウント ID、ユーザー名、氏名、プロフィール画像。メールアドレスは含まれません。' } } });
+  if (include.includes('email')) defs.push({ ...base, name: `${appId}:email:read`, capability: 'email', text: {
+    en: { title: 'View your email address', description: 'Your current email address and whether it is verified. Does not include your profile.' },
+    ja: { title: 'メールアドレスを表示', description: '現在のメールアドレスと、確認済みかどうか。プロフィールは含まれません。' } } });
   return defs;
 }
 
@@ -176,6 +201,8 @@ export function validateManifest(raw: any, ctx: { appId: string; resource: strin
   }
   const billingTools: string[] = Array.isArray(raw.billing_tools) ? raw.billing_tools : [];
   if (billingTools.some(item => !['status', 'usage_history'].includes(item))) fail('invalid_billing_tools');
+  const identityTools: string[] = Array.isArray(raw.identity_tools) ? raw.identity_tools : [];
+  if (identityTools.some(item => !(identityCapabilities as readonly string[]).includes(item)) || new Set(identityTools).size !== identityTools.length) fail('invalid_identity_tools');
   const scopes: ScopeDef[] = [];
   const names = new Set<string>();
   for (const item of Array.isArray(raw.scopes) ? raw.scopes : []) {
@@ -210,7 +237,7 @@ export function validateManifest(raw: any, ctx: { appId: string; resource: strin
       implies: Array.isArray(item.implies) ? item.implies : [], downstream, initial: item.initial === true, status, reserved: false, text: text ?? {} });
     if (riskRank[risk] >= 2 && !ctx.previous?.scopes.some(s => s.name === item.name)) warnings.push('new_high_risk_scope:' + item.name);
   }
-  scopes.push(...reservedBillingScopes(ctx.appId, billingTools));
+  scopes.push(...reservedBillingScopes(ctx.appId, billingTools), ...reservedIdentityScopes(ctx.appId, identityTools));
   const byName = new Map(scopes.map(s => [s.name, s]));
   for (const scope of scopes) for (const implied of scope.implies) {
     const target = byName.get(implied);
@@ -253,7 +280,8 @@ export function validateManifest(raw: any, ctx: { appId: string; resource: strin
   if (/delete|remove|destroy|purge/i.test([...toolNames].join(' '))) {
     for (const tool of tools) if (/delete|remove|destroy|purge/i.test(tool.name) && tool.annotations.destructiveHint !== true) warnings.push('tool_name_suggests_destructive:' + tool.name);
   }
-  const manifest: Manifest = { manifest_version: 1, app_id: ctx.appId, resource: ctx.resource, scopes, tools, actions, billing_tools: billingTools };
+  const manifest: Manifest = { manifest_version: 1, app_id: ctx.appId, resource: ctx.resource, scopes, tools, actions, billing_tools: billingTools,
+    ...(identityTools.length ? { identity_tools: identityTools } : {}) };
   const diff = diffManifests(ctx.previous, manifest);
   for (const name of diff.material_without_major) fail('material_change_requires_major:' + name);
   for (const name of diff.removed) fail('scope_removed_without_retire:' + name);

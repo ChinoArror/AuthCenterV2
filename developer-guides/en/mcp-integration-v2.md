@@ -29,6 +29,7 @@ Write a capability manifest: the permissions (scopes) your tools need and which 
 - At least one scope is `initial`: it is requested first.
 - Changing a permission's meaning (higher risk, private data, more downstream use) requires a new `major` version; people then approve it again.
 - Optional: `billing_tools: ["status", "usage_history"]` adds the standard read-only Billing tools (see Step 6).
+- Optional: `identity_tools: ["profile", "email"]` (either or both) adds the standard account information tools (see Step 7).
 
 Submit it with your service credential: `POST /v2/auth/mcp-manifest` with `{ client_id, resource, manifest }`. An administrator reviews the revision, then it becomes active. Unapproved tools are hidden and refused.
 
@@ -67,13 +68,30 @@ Read the active scopes and tools from `POST /v2/auth/app-config` (field `mcp`). 
 - To use AI, meters or storage for the person, exchange the MCP token for a short-lived **delegated token** (RFC 8693) at `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, and call Billing with it as you do today. It carries only capabilities the person approved.
 - With `billing_tools`, the standard read-only tools return this App's access, subscription status (no prices), AI allowance percentages and reset times, AI Credits, meters, storage and usage history. They never buy, pay, redeem or change plans.
 
+## Step 7: Profile and email {#identity}
+
+Two reserved platform permissions let an agent read who the person is, each approved separately:
+
+| Opt in with | Scope (defined by the platform) | Standard tool | Returns |
+| --- | --- | --- | --- |
+| `identity_tools: ["profile"]` | `<app_id>:profile:read` | `get_profile` | Account ID, username, full name, avatar URL |
+| `identity_tools: ["email"]` | `<app_id>:email:read` | `get_email` | Current email address, verification status |
+
+- You cannot declare these scopes yourself; their text and risk are fixed. Profile never includes the email address, and email never includes the profile.
+- The consent page shows them under **Account information**. They are never preselected; the person ticks each one. Existing grants never gain them when you opt in later: people approve them on their next consent.
+- Read the values from AuthCenter on every call: introspect the MCP token (`POST /oauth/introspect`). The response contains `profile` only while the profile permission is active, and `email` with `email_verified` only while the email permission is active. Removing a permission, ending a grant or revoking it takes effect on the next call. Do not store the values in your database.
+- `identityTools()` in `@aryuki-dev/mcp-auth` provides both tools and does the introspection for you.
+- The avatar URL is a public AuthCenter address that changes when the picture changes; it carries no credentials. It is `null` when the person has no picture.
+- Personal MCP tokens can carry these permissions. Reviewer test identities can grant profile (their own test name, no picture) but never email.
+- Keep your existing `whoami` tool as it is; it returns only the opaque account ID.
+
 ## See the agents connected to your App {#connections}
 
 Your backend can list the agents the signed-in person connected to your App: `POST /v2/auth/mcp-connections` with your service credential and the person's App session token. Each item has the client name, vendor, verification tier, **icon URL**, redirect hosts, your resource endpoint, permissions, status, created and last-used times. Use it to show people which agents act in your App.
 
 ## Reference implementation {#sample}
 
-`BillingCenter/examples/mcp-sample-app` is a complete, independent SubApp Worker (Sample Notes) that implements every step above with the SDKs: V2 sign-in, protected resource metadata, `createMcpServer` from `@aryuki-dev/mcp-auth` (verification, approved-manifest tool filtering, scope enforcement, status checks, activity reporting), a custom permission action, read-only Billing tools through delegated tokens, revocation events and an inspection page. Copy its structure for a new SubApp.
+`BillingCenter/examples/mcp-sample-app` is a complete, independent SubApp Worker (Sample Notes) that implements every step above with the SDKs: V2 sign-in, protected resource metadata, `createMcpServer` from `@aryuki-dev/mcp-auth` (verification, approved-manifest tool filtering, scope enforcement, status checks, activity reporting), a custom permission action, the profile and email tools, read-only Billing tools through delegated tokens, revocation events and an inspection page. Copy its structure for a new SubApp.
 
 The account-wide Billing information (all Apps, transactions, Reset Cards) is a separate MCP resource, `https://billing.aryuki.com/mcp`, authorized independently of your App.
 
@@ -83,4 +101,5 @@ The account-wide Billing information (all Apps, transactions, Reset Cards) is a 
 - [ ] Manifest approved; destructive tools use `sync` status checks.
 - [ ] 401 and 403 challenges as above; tokens verified on every request.
 - [ ] Activity marks sent; Billing calls use delegated tokens only.
+- [ ] Profile and email, if used, read through introspection on every call and not stored.
 - [ ] Tested with an AI client in a test environment before release.

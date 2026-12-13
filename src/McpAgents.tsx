@@ -88,7 +88,9 @@ export function McpConsentPage() {
   const groups = React.useMemo(() => {
     const map = new Map<string, ConsentScope[]>();
     for (const scope of details?.scopes ?? []) map.set(scope.group, [...(map.get(scope.group) ?? []), scope]);
-    return [...map.entries()].sort(([a], [b]) => (a === 'billing' ? 1 : 0) - (b === 'billing' ? 1 : 0));
+    // App permissions first, then Account information, then Billing information.
+    const rank = (group: string) => group === 'billing' ? 2 : group === 'account' ? 1 : 0;
+    return [...map.entries()].sort(([a], [b]) => rank(a) - rank(b));
   }, [details]);
 
   return (
@@ -114,6 +116,7 @@ export function McpConsentPage() {
             <h2 id="mcp-perms">It will be able to</h2>
             {groups.map(([group, scopes]) => (
               <fieldset key={group} className="mcp-group">
+                {group === 'account' && <legend>Account information (read-only) — each item needs its own permission</legend>}
                 {group === 'billing' && <legend>Billing information (read-only) — cannot buy, pay, change plans or manage Billing</legend>}
                 {scopes.map((scope) => (
                   <label key={scope.name} className="mcp-scope" data-disabled={!scope.available || undefined}>
@@ -154,7 +157,7 @@ export function McpConsentPage() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-type AgentScope = { scope: string; title: string; description: string; risk: string; state: string; expires_at: number; billing: boolean; high_risk: boolean };
+type AgentScope = { scope: string; title: string; description: string; risk: string; state: string; expires_at: number; billing: boolean; account?: boolean; high_risk: boolean };
 type AgentGrant = { grant_id: string; client: ClientDisplay; kind: string; status: string; status_reason: string | null; created_at: number; last_used_at: number;
   selected_duration: string; authorized_expires_at: number; revoked_at?: number | null; inactivity_deadline: number; high_risk_lapse_at: number | null; scopes: AgentScope[];
   activity_30d: { tool_calls: number; refreshes: number; denied_calls: number } };
@@ -225,7 +228,7 @@ export function ConnectedAgents() {
               <ul className="mcp-scopes">
                 {grant.scopes.map((scope) => (
                   <li key={scope.scope} data-state={scope.state}>
-                    <span>{scope.billing && <span className="mcp-chip">Billing (read-only)</span>} {scope.title} <span className="mcp-risk" data-risk={scope.risk}>{riskLabel(scope.risk)}</span>
+                    <span>{scope.billing && <span className="mcp-chip">Billing (read-only)</span>}{scope.account && <span className="mcp-chip">Account information</span>} {scope.title} <span className="mcp-risk" data-risk={scope.risk}>{riskLabel(scope.risk)}</span>
                       {scope.state !== 'active' && <span className="mcp-muted"> · {scopeState(scope)}</span>}</span>
                     {scope.state === 'active' && grant.status !== 'revoked' && <button type="button" className="ui-button-ghost" aria-label={'Remove permission ' + scope.title}
                       onClick={() => void run(`Remove “${scope.title}” from ${grant.client.title}?`, 'reduce', { grant_id: grant.grant_id, remove: [scope.scope] }, 'Remove permission?')}>Remove</button>}

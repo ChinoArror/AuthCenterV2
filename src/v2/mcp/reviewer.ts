@@ -41,6 +41,8 @@ function effectiveDataScopes(scope: string) {
 /** A test identity may receive a scope only when its data scope covers the scope's data class and action. */
 export function testIdentityAllowsScope(identity: any, def: ScopeDef) {
   if (def.risk === 'critical' || def.requires_role) return false;
+  // Test identities have no email address; their profile comes from the test identity itself (never a real account).
+  if (def.reserved && def.capability === 'email') return false;
   const granted = effectiveDataScopes(String(identity?.data_scope || 'public_read'));
   const read = def.classification === 'read';
   return granted.includes(`${def.data_class}_${read ? 'read' : 'write'}`);
