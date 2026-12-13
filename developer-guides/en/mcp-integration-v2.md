@@ -71,6 +71,12 @@ Read the active scopes and tools from `POST /v2/auth/app-config` (field `mcp`). 
 
 Your backend can list the agents the signed-in person connected to your App: `POST /v2/auth/mcp-connections` with your service credential and the person's App session token. Each item has the client name, vendor, verification tier, **icon URL**, redirect hosts, your resource endpoint, permissions, status, created and last-used times. Use it to show people which agents act in your App.
 
+## Reference implementation {#sample}
+
+`BillingCenter/examples/mcp-sample-app` is a complete, independent SubApp Worker (Sample Notes) that implements every step above with the SDKs: V2 sign-in, protected resource metadata, `createMcpServer` from `@aryuki-dev/mcp-auth` (verification, approved-manifest tool filtering, scope enforcement, status checks, activity reporting), a custom permission action, read-only Billing tools through delegated tokens, revocation events and an inspection page. Copy its structure for a new SubApp.
+
+The account-wide Billing information (all Apps, transactions, Reset Cards) is a separate MCP resource, `https://billing.aryuki.com/mcp`, authorized independently of your App.
+
 ## Checklist {#checklist}
 
 - [ ] Privacy policy published and entered; icon and homepage set.
