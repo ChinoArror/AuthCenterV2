@@ -71,4 +71,18 @@
 .mcp-profile-icon { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
 .mcp-token { display: block; word-break: break-all; padding: 8px; margin: 6px 0; border-radius: 8px; background: color-mix(in oklab, currentColor 6%, transparent); font-size: .8rem; }
 .mcp-table button { white-space: nowrap; }
-.mcp-icon-preview img { width: 128px; height: 128px; object-fit: contain; }
+/* Full-size view of a configured image: shown large, never upscaled beyond the dialog. */
+.mcp-icon-preview img { width: min(512px, 70vw); height: auto; max-height: 70vh; object-fit: contain; image-rendering: auto; }
+/* Forms inside right-hand drawers: one column, full-width fields. */
+.mcp-form--stack { grid-template-columns: 1fr; align-items: stretch; margin: 0; gap: 14px; }
+.mcp-form--stack label { font-size: .875rem; }
+/* Configured image thumbnail; opens the full-size view. */
+.mcp-thumb { display: inline-grid; place-items: center; padding: 0; border-radius: 10px; overflow: hidden; flex: none; cursor: zoom-in;
+  border: 1px solid color-mix(in oklab, currentColor 15%, transparent); background: color-mix(in oklab, currentColor 4%, transparent); }
+.mcp-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mcp-thumb:hover { border-color: var(--primary, currentColor); }
+.mcp-thumb:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
+.mcp-thumb--empty { width: 32px; height: 32px; cursor: default; font-weight: 700; font-size: .85rem; color: color-mix(in oklab, currentColor 55%, transparent); }
+/* Buttons with an icon in the MCP admin page: icon and label on one line. */
+.mcp-admin :is(.ui-button-ghost, .ui-button-secondary, .ui-button-primary, .ui-button-danger) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mcp-admin .mcp-app-head > button { flex: none; }

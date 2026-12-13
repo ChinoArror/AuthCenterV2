@@ -2,8 +2,9 @@
 // Design: design/mcp-authorization/11-ui-requirements.md.
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Bot, CheckCircle2, ExternalLink, Image as ImageIcon, Info, KeyRound, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, ExternalLink, Info, KeyRound, Pencil, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { adminRequest } from './adminSessionClient';
+import { Sheet } from './admin/kit';
 import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
@@ -259,6 +260,8 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
   const [data, setData] = React.useState<any>(null);
   const [revisions, setRevisions] = React.useState<Record<string, any[]>>({});
   const [viewing, setViewing] = React.useState<{ src: string; title: string } | null>(null);
+  const [sheet, setSheet] = React.useState<{ kind: 'resource'; initial?: any } | { kind: 'policy' } | { kind: 'client'; initial?: any } | null>(null);
+  const [busy, setBusy] = React.useState(false);
   const load = React.useCallback(() => { authFetch('/admin/mcp/overview').then(r => r.json()).then(setData).catch(() => toast('MCP data could not be loaded.', 'error')); }, [authFetch]);
   React.useEffect(load, [load]);
   const post = async (path: string, body: object, method = 'POST') => {
@@ -282,13 +285,15 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
           <div><dt>Automatic registrations</dt><dd>{data.metrics.dcr_30d}</dd></div><div><dt>Undelivered revocation events</dt><dd>{data.metrics.events_pending}</dd></div>
         </dl></section>}
       <section className="settings-card ua-card">
-        <div className="ua-card-head"><h2>MCP resources</h2><p>Each SubApp MCP endpoint is a protected resource. Approve capability manifests before they take effect.</p></div>
-        <AddResource apps={data.v2_apps ?? []} onSave={async (body) => { await post('/admin/mcp/resources', body); toast('Resource saved.'); load(); }} />
+        <div className="ua-card-head mcp-app-head"><div><h2>MCP resources</h2><p>Each SubApp MCP endpoint is a protected resource. Approve capability manifests before they take effect.</p></div>
+          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'resource' })}><Plus size={16} aria-hidden="true" /> Add resource</button></div>
+        {!(data.v2_apps ?? []).length && <p className="mcp-muted mcp-pad">Register a V2 App first. MCP is available for V2 Apps only.</p>}
         <table className="mcp-table"><thead><tr><th>App</th><th>Resource</th><th>Status</th><th>Revision</th><th>Active grants</th><th>Pending</th><th /></tr></thead>
           <tbody>{data.resources.map((r: any) => (
             <React.Fragment key={r.resource_id}>
               <tr><td>{r.app_name ?? r.app_id}</td><td><code>{r.resource_uri}</code></td><td>{r.status}</td><td>{r.active_revision ?? '—'}</td><td>{r.active_grants}</td><td>{r.pending_revisions}</td>
                 <td className="mcp-row-actions">
+                  <button type="button" className="ui-button-ghost" aria-label={'Edit ' + r.resource_uri} onClick={() => setSheet({ kind: 'resource', initial: r })}><Pencil size={14} aria-hidden="true" /> Edit</button>
                   <button type="button" className="ui-button-ghost" onClick={() => void showRevisions(r.resource_id)}>Revisions</button>
                   {['draft', 'suspended'].includes(r.status) && r.active_revision && <button type="button" className="ui-button-secondary" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'active' }).then(load).catch(e => toast(e.message === 'privacy_policy_required' ? 'Add the App’s privacy policy first.' : e.message, 'error'))}>Activate</button>}
                   {r.status === 'active' && <button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'suspended' }).then(load).catch(e => toast(e.message, 'error'))}>Suspend</button>}
@@ -312,20 +317,27 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
       </section>
 
       <section className="settings-card ua-card">
-        <div className="ua-card-head"><h2>Authorization policy</h2><p>Defaults apply to new consents. Shorter limits also apply to existing grants; longer limits never apply retroactively.</p></div>
-        <PolicyForm policy={policy} onSave={async (next) => { await post('/admin/mcp/policy', { ...next, expected_version: policy.version }, 'PUT'); toast('Policy saved.'); load(); }} />
+        <div className="ua-card-head mcp-app-head"><div><h2>Authorization policy</h2><p>Defaults apply to new consents. Shorter limits also apply to existing grants; longer limits never apply retroactively.</p></div>
+          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'policy' })}><Pencil size={16} aria-hidden="true" /> Edit policy</button></div>
+        <dl className="mcp-facts mcp-pad">
+          <div><dt>Access token</dt><dd>{policy.access_ttl / 60} minutes</dd></div>
+          <div><dt>Standard inactivity</dt><dd>{days(policy.std_idle)} days</dd></div><div><dt>Standard maximum</dt><dd>{days(policy.std_max)} days</dd></div>
+          <div><dt>High-risk inactivity</dt><dd>{days(policy.high_idle)} days</dd></div><div><dt>High-risk maximum</dt><dd>{days(policy.high_max)} days</dd></div>
+          <div><dt>Personal token maximum</dt><dd>{days(policy.manual_max)} days</dd></div><div><dt>Refresh retry window</dt><dd>{policy.replay_window} seconds</dd></div>
+        </dl>
       </section>
 
       <section className="settings-card ua-card">
-        <div className="ua-card-head"><h2>Known AI clients</h2><p>Official vendor metadata. Only these entries show a vendor or product name; local apps always show the official-source notice.</p></div>
+        <div className="ua-card-head mcp-app-head"><div><h2>Known AI clients</h2><p>Official vendor metadata. Only these entries show a vendor or product name; local apps always show the official-source notice.</p></div>
+          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'client' })}><Plus size={16} aria-hidden="true" /> Add known client</button></div>
         <div className="mcp-actions mcp-pad"><button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/known-clients/import-icons', {}).then(() => { toast('Icons imported from official client metadata where published.'); load(); }).catch(e => toast(e.message, 'error'))}>Import icons from official metadata</button></div>
         <table className="mcp-table"><thead><tr><th>Icon</th><th>Product</th><th>Vendor</th><th>Kind</th><th>Client ID</th><th>Status</th><th /></tr></thead>
           <tbody>{data.known_clients.map((k: any) => <tr key={k.client_id}>
-            <td>{k.icon_url ? <button type="button" className="ui-button-ghost" onClick={() => setViewing({ src: k.icon_url, title: k.product_name })}><ImageIcon size={14} aria-hidden="true" /> View icon</button> : <span className="mcp-muted">None</span>}</td>
+            <td>{k.icon_url ? <Thumb src={k.icon_url} label={k.product_name + ' icon'} onOpen={() => setViewing({ src: k.icon_url, title: k.product_name })} /> : <span className="mcp-thumb mcp-thumb--empty" title="No icon">{String(k.product_name || '?').slice(0, 1)}</span>}</td>
             <td>{k.product_name}</td><td>{k.vendor_name}</td><td>{k.client_kind}</td><td><code>{k.client_id}</code></td><td>{k.status}</td>
-            <td><IconUpload label={'Upload icon for ' + k.product_name} onFile={async (dataUrl) => { await post('/admin/mcp/known-clients/icon', { client_id: k.client_id, icon_png: dataUrl }, 'PUT'); toast('Icon saved.'); load(); }} /></td></tr>)}</tbody></table>
+            <td className="mcp-row-actions"><button type="button" className="ui-button-ghost" aria-label={'Edit ' + k.product_name} onClick={() => setSheet({ kind: 'client', initial: k })}><Pencil size={14} aria-hidden="true" /> Edit</button>
+              <IconUpload label={'Upload icon for ' + k.product_name} onFile={async (dataUrl) => { await post('/admin/mcp/known-clients/icon', { client_id: k.client_id, icon_png: dataUrl }, 'PUT'); toast('Icon saved.'); load(); }} /></td></tr>)}</tbody></table>
         {viewing && <Modal open title={viewing.title + ' icon'} onClose={() => setViewing(null)}><div className="mcp-icon-preview"><img src={viewing.src} alt={viewing.title + ' icon'} /></div></Modal>}
-        <KnownClientForm onSave={async (body) => { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); load(); }} />
       </section>
 
       <ReviewerIdentities authFetch={authFetch} />
@@ -347,6 +359,26 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
             <td>{date(g.created_at)}</td><td>{date(g.last_meaningful_activity_at)}</td><td>{date(g.authorized_expires_at)}</td>
             <td>{['active', 'suspended'].includes(g.status) && <button type="button" className="ui-button-ghost" onClick={async () => { if (await askConfirm('Revoke this grant?', { tone: 'danger', confirmLabel: 'Revoke' })) post('/admin/mcp/grants/revoke', { grant_id: g.grant_id }).then(load); }}>Revoke</button>}</td></tr>)}</tbody></table>
       </section>
+      <Sheet open={sheet?.kind === 'resource'} busy={busy} onClose={() => setSheet(null)}
+        title={sheet?.kind === 'resource' && sheet.initial ? 'Edit MCP resource' : 'Add MCP resource'}
+        description="The App's MCP endpoint. Its manifest is submitted by the App and approved in the Revisions list."
+        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-resource-form" className="ui-button-primary" disabled={busy}>Save resource</button></>}>
+        {sheet?.kind === 'resource' && <AddResource formId="mcp-resource-form" apps={data.v2_apps ?? []} initial={sheet.initial}
+          onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/resources', body); toast('Resource saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
+      </Sheet>
+      <Sheet open={sheet?.kind === 'policy'} busy={busy} onClose={() => setSheet(null)} title="Authorization policy"
+        description="Hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days."
+        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-policy-form" className="ui-button-primary" disabled={busy}>Save policy</button></>}>
+        {sheet?.kind === 'policy' && <PolicyForm formId="mcp-policy-form" policy={policy}
+          onSave={async (next) => { setBusy(true); try { await post('/admin/mcp/policy', { ...next, expected_version: policy.version }, 'PUT'); toast('Policy saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
+      </Sheet>
+      <Sheet open={sheet?.kind === 'client'} busy={busy} onClose={() => setSheet(null)}
+        title={sheet?.kind === 'client' && sheet.initial ? 'Edit known client' : 'Add known client'}
+        description="Use only values published by the vendor: its Client ID Metadata Document, official download page and documentation."
+        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-client-form" className="ui-button-primary" disabled={busy}>Save known client</button></>}>
+        {sheet?.kind === 'client' && <KnownClientForm formId="mcp-client-form" initial={sheet.initial}
+          onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
+      </Sheet>
       <p className="mcp-muted"><ShieldCheck size={14} aria-hidden="true" /> Every change here is recorded in the MCP audit log. <CheckCircle2 size={14} aria-hidden="true" /> Policy hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days.</p>
     </div>
   );
@@ -377,9 +409,11 @@ function ReviewerIdentities({ authFetch }: { authFetch: AdminFetch }) {
 
 export const PRIVACY_REQUIREMENTS_URL = '/dev/docs/en/privacy-policy-requirements';
 
-function AddResource({ apps, onSave }: { apps: any[]; onSave: (body: object) => Promise<void> }) {
-  const [form, setForm] = React.useState({ app_id: apps[0]?.app_id ?? '', resource_uri: '', display_name: '', privacy_url: apps[0]?.privacy_url ?? '', homepage_url: apps[0]?.homepage_url ?? '',
-    terms_url: apps[0]?.terms_url ?? '', events_url: '', allow_manual_tokens: false });
+function AddResource({ apps, initial, formId, onSave }: { apps: any[]; initial?: any; formId: string; onSave: (body: object) => Promise<void> }) {
+  const start = apps.find(a => a.app_id === initial?.app_id) ?? apps[0];
+  const [form, setForm] = React.useState({ app_id: initial?.app_id ?? start?.app_id ?? '', resource_uri: initial?.resource_uri ?? '', display_name: initial?.display_name ?? '',
+    privacy_url: start?.privacy_url ?? '', homepage_url: start?.homepage_url ?? '', terms_url: start?.terms_url ?? '', events_url: initial?.events_url ?? '',
+    allow_manual_tokens: initial ? initial.allow_manual_tokens === 1 || initial.allow_manual_tokens === true : false });
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(prev => ({ ...prev, [key]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value }));
   const pick = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const app = apps.find(a => a.app_id === e.target.value);
@@ -387,10 +421,10 @@ function AddResource({ apps, onSave }: { apps: any[]; onSave: (body: object) => 
   };
   if (!apps.length) return <p className="mcp-muted mcp-pad">Register a V2 App first. MCP is available for V2 Apps only.</p>;
   return (
-    <form className="mcp-form" onSubmit={(e) => { e.preventDefault(); onSave({ ...form, events_url: form.events_url || undefined }).catch((err) => toast(
+    <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ ...form, events_url: form.events_url || undefined }).catch((err) => toast(
       err.message === 'v2_app_required' ? 'MCP is available for V2 Apps only.' : err.message === 'privacy_policy_required' ? 'A privacy policy URL is required.' : err.message === 'invalid_events_url' ? 'The events URL must be on the same origin as the resource.' : err.message, 'error')); }}>
-      <label>App<select required value={form.app_id} onChange={pick}>{apps.map(a => <option key={a.app_id} value={a.app_id}>{a.app_name} ({a.app_id})</option>)}</select></label>
-      <label>Resource URL<input required type="url" placeholder="https://app.example/mcp" value={form.resource_uri} onChange={set('resource_uri')} /></label>
+      <label>App<select required value={form.app_id} onChange={pick} disabled={Boolean(initial)}>{apps.map(a => <option key={a.app_id} value={a.app_id}>{a.app_name} ({a.app_id})</option>)}</select></label>
+      <label>Resource URL<input required type="url" placeholder="https://app.example/mcp" value={form.resource_uri} onChange={set('resource_uri')} readOnly={Boolean(initial)} /></label>
       <label>Display name<input required value={form.display_name} onChange={set('display_name')} /></label>
       <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
         <input required type="url" placeholder="https://app.example/privacy" value={form.privacy_url} onChange={set('privacy_url')} /></label>
@@ -398,9 +432,15 @@ function AddResource({ apps, onSave }: { apps: any[]; onSave: (body: object) => 
       <label>Terms of Service URL (optional)<input type="url" value={form.terms_url} onChange={set('terms_url')} /></label>
       <label>Revocation events URL (optional)<input type="url" placeholder="https://app.example/.well-known/mcp-auth/events" value={form.events_url} onChange={set('events_url')} /></label>
       <label className="mcp-check"><input type="checkbox" checked={form.allow_manual_tokens} onChange={set('allow_manual_tokens')} /> Allow personal MCP tokens</label>
-      <button type="submit" className="ui-button-secondary">Add or update resource</button>
+      <p className="mcp-muted">Privacy, homepage and terms links are saved to the App profile and shown on the consent page.</p>
     </form>
   );
+}
+
+/** A configured image as a thumbnail; clicking opens it at full size. */
+function Thumb({ src, label, size = 32, onOpen }: { src: string; label: string; size?: number; onOpen: () => void }) {
+  return <button type="button" className="mcp-thumb" style={{ width: size, height: size }} onClick={onOpen} aria-label={'View ' + label + ' at full size'} title="View full size">
+    <img src={src} alt="" width={size} height={size} /></button>;
 }
 
 function readPng(file: File) {
@@ -455,9 +495,9 @@ export function AppProfileCard({ appId }: { appId: string }) {
       <div className="settings-card-head"><div><h2>App profile</h2><p>Shown to people when they approve an AI agent and in the Billing store. A privacy policy is required only for Apps that expose an MCP resource.</p></div></div>
       <form className="settings-card-body mcp-form" onSubmit={save}>
         <div className="mcp-profile-icon">
-          <span className="mcp-app-icon" aria-hidden="true">{shown ? <img src={shown} alt="" width={48} height={48} /> : appId.slice(0, 1).toUpperCase()}</span>
+          {shown ? <Thumb src={shown} size={56} label="App icon" onOpen={() => setViewing(true)} /> : <span className="mcp-app-icon" aria-hidden="true">{appId.slice(0, 1).toUpperCase()}</span>}
           <IconUpload label="Upload App icon" onFile={async (dataUrl) => setIcon(dataUrl)} />
-          {shown && <button type="button" className="ui-button-ghost" onClick={() => setViewing(true)}><ImageIcon size={14} aria-hidden="true" /> View icon</button>}
+          {icon !== undefined && <span className="mcp-muted">{icon ? 'New icon selected; save to apply.' : 'Icon will be removed when you save.'}</span>}
           {shown && <button type="button" className="ui-button-ghost" onClick={() => setIcon(null)}>Remove</button>}
         </div>
         <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
@@ -510,31 +550,34 @@ function PersonalTokens({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function PolicyForm({ policy, onSave }: { policy: any; onSave: (next: any) => Promise<void> }) {
+function PolicyForm({ policy, formId, onSave }: { policy: any; formId: string; onSave: (next: any) => Promise<void> }) {
   const [form, setForm] = React.useState({ access_minutes: policy.access_ttl / 60, std_idle: days(policy.std_idle), std_max: days(policy.std_max),
     high_idle: days(policy.high_idle), high_max: days(policy.high_max), manual_max: days(policy.manual_max), replay_window: policy.replay_window });
   const field = (key: keyof typeof form, label: string) => <label>{label}<input type="number" min={0} value={form[key]} onChange={(e) => setForm(prev => ({ ...prev, [key]: Number(e.target.value) }))} /></label>;
   return (
-    <form className="mcp-form" onSubmit={(e) => { e.preventDefault(); onSave({ access_ttl: form.access_minutes * 60, std_idle: form.std_idle * 86400, std_max: form.std_max * 86400,
+    <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ access_ttl: form.access_minutes * 60, std_idle: form.std_idle * 86400, std_max: form.std_max * 86400,
       high_idle: form.high_idle * 86400, high_max: form.high_max * 86400, manual_max: form.manual_max * 86400, replay_window: form.replay_window,
       consent_reuse: policy.consent_reuse }).catch((err) => toast(err.message === 'invalid_policy' ? 'Values are outside the allowed limits.' : err.message, 'error')); }}>
       {field('access_minutes', 'Access token (minutes)')}{field('std_idle', 'Standard inactivity (days)')}{field('std_max', 'Standard maximum (days)')}
       {field('high_idle', 'High-risk inactivity (days)')}{field('high_max', 'High-risk maximum (days)')}{field('manual_max', 'Personal token maximum (days)')}
       {field('replay_window', 'Refresh retry window (seconds)')}
-      <button type="submit" className="ui-button-primary">Save policy</button>
     </form>
   );
 }
 
-function KnownClientForm({ onSave }: { onSave: (body: object) => Promise<void> }) {
-  const [form, setForm] = React.useState({ client_id: '', vendor_name: '', product_name: '', client_kind: 'local', official_redirect_hosts: '', distribution_url: '', documentation_url: '', reauth_en: '', expected_version: '' });
+function KnownClientForm({ initial, formId, onSave }: { initial?: any; formId: string; onSave: (body: object) => Promise<void> }) {
+  const hosts = (() => { try { return (JSON.parse(initial?.official_redirect_hosts_json || '[]') as string[]).join(', '); } catch { return ''; } })();
+  const reauth = (() => { try { return JSON.parse(initial?.reauth_text_json || '{}') as Record<string, string>; } catch { return {} as Record<string, string>; } })();
+  const [form, setForm] = React.useState({ client_id: initial?.client_id ?? '', vendor_name: initial?.vendor_name ?? '', product_name: initial?.product_name ?? '',
+    client_kind: initial?.client_kind ?? 'local', official_redirect_hosts: hosts, distribution_url: initial?.distribution_url ?? '', documentation_url: initial?.documentation_url ?? '',
+    reauth_en: reauth.en ?? '', expected_version: initial?.version ? String(initial.version) : '' });
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(prev => ({ ...prev, [key]: e.target.value }));
   return (
-    <form className="mcp-form" onSubmit={(e) => { e.preventDefault(); onSave({ client_id: form.client_id, vendor_name: form.vendor_name, product_name: form.product_name, client_kind: form.client_kind,
+    <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ client_id: form.client_id, vendor_name: form.vendor_name, product_name: form.product_name, client_kind: form.client_kind,
       official_redirect_hosts: form.official_redirect_hosts.split(',').map(s => s.trim()).filter(Boolean), distribution_url: form.distribution_url || null,
-      documentation_url: form.documentation_url, reauth_text: { en: form.reauth_en, ja: '' }, expected_version: form.expected_version ? Number(form.expected_version) : undefined })
+      documentation_url: form.documentation_url, reauth_text: { ...reauth, en: form.reauth_en }, expected_version: form.expected_version ? Number(form.expected_version) : undefined })
       .catch((err) => toast(err.message === 'version_conflict' ? 'Enter the current version to change an existing entry.' : err.message, 'error')); }}>
-      <label>Client ID (metadata URL)<input required type="url" value={form.client_id} onChange={set('client_id')} /></label>
+      <label>Client ID (metadata URL)<input required type="url" value={form.client_id} onChange={set('client_id')} readOnly={Boolean(initial)} /></label>
       <label>Vendor<input required value={form.vendor_name} onChange={set('vendor_name')} /></label>
       <label>Product<input required value={form.product_name} onChange={set('product_name')} /></label>
       <label>Kind<select value={form.client_kind} onChange={set('client_kind')}><option value="local">Local</option><option value="hosted">Hosted</option></select></label>
@@ -542,8 +585,7 @@ function KnownClientForm({ onSave }: { onSave: (body: object) => Promise<void> }
       <label>Official distribution URL<input type="url" value={form.distribution_url} onChange={set('distribution_url')} /></label>
       <label>Official documentation URL<input required type="url" value={form.documentation_url} onChange={set('documentation_url')} /></label>
       <label>Reauthorization steps<input value={form.reauth_en} onChange={set('reauth_en')} /></label>
-      <label>Current version (when editing)<input type="number" value={form.expected_version} onChange={set('expected_version')} /></label>
-      <button type="submit" className="ui-button-secondary">Save known client</button>
+      {initial && <p className="mcp-muted">Editing version {initial.version}. Saving fails if someone else changed this entry first.</p>}
     </form>
   );
 }
