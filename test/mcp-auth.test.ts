@@ -272,6 +272,13 @@ test('activity marks are accepted only from the owning App and only for recent h
     body: JSON.stringify({ client_id: appId, marks: [{ gid: grant, hour, source: 'tool' }] }) });
   assert.equal((await send('wrong-credential-000000000000', t)).status, 401);
   assert.equal(((await (await send(service, t - 72 * 3600)).json()) as any).accepted, 0);
+  const day = new Date().toISOString().slice(0, 10);
+  const counts = (mode?: string) => f.call('/v2/auth/mcp-activity', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + service },
+    body: JSON.stringify({ client_id: appId, marks: [], daily: [{ gid: grant, day, tool_calls: 2, denied_calls: 1 }], ...(mode ? { daily_mode: mode } : {}) }) });
+  await counts('increment'); await counts('increment');
+  assert.deepEqual({ ...(f.sqlite.prepare('SELECT tool_calls, denied_calls FROM mcp_activity_daily WHERE grant_id=? AND day=?').get(grant, day) as any) }, { tool_calls: 4, denied_calls: 2 });
+  await counts();
+  assert.equal((f.sqlite.prepare('SELECT tool_calls FROM mcp_activity_daily WHERE grant_id=? AND day=?').get(grant, day) as any).tool_calls, 4);
 });
 
 test('entitlement-only suspension keeps only the granted Billing status scope (restricted renewal)', async () => {

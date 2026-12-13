@@ -736,8 +736,12 @@ async function activityMarks(c: Context) {
     const owned = await c.env.DB.prepare(`SELECT 1 FROM mcp_grants g JOIN mcp_resources r USING(resource_id) WHERE g.grant_id=? AND r.app_id=?`).bind(item.gid, appId).first();
     if (!owned) continue;
     const calls = Math.max(0, Math.min(1e7, Number(item.tool_calls) || 0)); const denied = Math.max(0, Math.min(1e7, Number(item.denied_calls) || 0));
-    await c.env.DB.prepare(`INSERT INTO mcp_activity_daily (grant_id,day,tool_calls,denied_calls) VALUES (?,?,?,?) ON CONFLICT(grant_id,day) DO UPDATE SET
-      tool_calls=MAX(tool_calls, excluded.tool_calls), denied_calls=MAX(denied_calls, excluded.denied_calls)`).bind(item.gid, item.day, calls, denied).run();
+    // 'increment' (the SDK): counts since the previous send, added up. Default: running totals for the day, kept at the maximum.
+    const merge = body.daily_mode === 'increment'
+      ? 'tool_calls=tool_calls+excluded.tool_calls, denied_calls=denied_calls+excluded.denied_calls'
+      : 'tool_calls=MAX(tool_calls, excluded.tool_calls), denied_calls=MAX(denied_calls, excluded.denied_calls)';
+    await c.env.DB.prepare(`INSERT INTO mcp_activity_daily (grant_id,day,tool_calls,denied_calls) VALUES (?,?,?,?) ON CONFLICT(grant_id,day) DO UPDATE SET ${merge}`)
+      .bind(item.gid, item.day, calls, denied).run();
   }
   return c.json({ accepted }, 200, noStore);
 }
