@@ -63,7 +63,7 @@ export function isKnownPrivatePath(pathname: string): boolean {
   if (new Set([
     '/dash', '/dash/verify', '/app-access', '/login', '/register', '/register/code', '/register/email', '/welcomenewuser',
     '/verify-email', '/forgot-password', '/reset-password', '/account/security', '/account/notifications', '/user',
-    '/session', '/preview', '/admin/passkey', '/admin/security', '/logout', '/accounts/choose', '/oauth/consent',
+    '/session', '/preview', '/admin/passkey', '/admin/security', '/logout', '/accounts/choose', '/oauth/consent', '/oauth/verify',
   ]).has(path)) return true;
   return /^\/(?:user\/[^/]+(?:\/[^/]+){0,3}|users(?:\/.*)?|app\/[^/]+|dev\/@[^/]+|@[^/]+|[0-9a-f-]{36}(?:\/(?:edit|change-password|passkey))?)$/i.test(path);
 }

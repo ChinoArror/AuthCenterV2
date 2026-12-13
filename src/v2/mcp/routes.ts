@@ -8,7 +8,8 @@ import { authenticateAdministrator } from '../../durableSession';
 import { restrictionFor } from '../../risk';
 import { appCommercialAccess, assurance, authenticateClient, centralSession, config, createLoginIntent, keys } from '../authRoutes';
 import { clientIconUrl, notifyUser, queueRevocationEvent, readAppProfile, tokenExchange } from './extras';
-import { activeTestIdentity, oauthSession, testIdentityAllowsApp, testIdentityAllowsScope, testIdentityExpiry } from './reviewer';
+import { activeTestIdentity, oauthSession, testIdentityAllowsApp, testIdentityAllowsScope, testIdentityExpiry, type OAuthSession } from './reviewer';
+import { methodsFor } from '../mfa';
 import {
   allowedDownstream, canonicalResource, DAY, durationOptions, durationSeconds, evaluateGrant, expandImplied, isLoopback, needsSourceNotice,
   parseScope, policyLimits, redirectMatches, reservedGroup, riskRank, safeJson, scopeExpiry, tierAllowsRisk, trustTier, validateManifest, validPolicy,
@@ -456,18 +457,32 @@ async function consentDetails(c: Context) {
     .bind(loaded.row.user_id, client.client_id, resource.resource_id).first();
   const granted = existing ? (await grantScopes(c.env, existing.grant_id)).filter(r => r.state === 'active').map(r => r.scope) : [];
   const offered = manifest.scopes.filter(s => s.status === 'active' && (request.scopes.includes(s.name) || s.reserved));
+  const acr = await effectiveAcr(c, loaded.session, request);
+  const twoStep = loaded.session.kind === 'user' ? { enabled: (await methodsFor(c.env.DB, loaded.session.userId).catch(() => ({ enabled: false }))).enabled, verified: acr === 'aal2' } : null;
   return c.json({
+    two_step: twoStep,
     client: await clientDisplay(c.env, client, request.redirect_uri, request.tier, lang),
     app: { app_id: resource.app_id, name: app?.app_name ?? resource.app_id, resource: resource.display_name, resource_uri: resource.resource_uri,
       ...(await readAppProfile(c.env, resource.app_id, publicOrigin(c))), privacy_url: (await readAppProfile(c.env, resource.app_id, publicOrigin(c))).privacy_url ?? resource.privacy_url,
       retiring: resource.status === 'retiring' },
     reviewer: loaded.session.kind === 'test' ? { name: loaded.session.identity.display_name || loaded.session.identity.name, expires_at: testIdentityExpiry(loaded.session.identity) } : null,
-    scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, request.acr, loaded.session.kind === 'test' ? loaded.session.identity : undefined), already_granted: granted.includes(def.name),
+    scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, acr, loaded.session.kind === 'test' ? loaded.session.identity : undefined), already_granted: granted.includes(def.name),
       requested: request.scopes.includes(def.name) })),
     durations: durationOptions.filter(option => (durationSeconds(option, policy, now()) ?? Infinity) <= policy.std_max),
     policy: { std_max_days: policy.std_max / DAY, std_idle_days: policy.std_idle / DAY, high_max_days: policy.high_max / DAY, high_idle_days: policy.high_idle / DAY },
     existing_grant: existing ? { authorized_expires_at: existing.authorized_expires_at, adds_scopes: request.scopes.some((s: string) => !granted.includes(s)) } : null,
   }, 200, noStore);
+}
+
+/**
+ * The sign-in level for a consent: the session's current level, so 2-step verification completed after the AI app
+ * started the request (set up, or "verify it's you") unlocks permissions that need it. Never lower than at the start.
+ */
+async function effectiveAcr(c: Context, session: OAuthSession, request: { acr: string }): Promise<'aal1' | 'aal2'> {
+  if (request.acr === 'aal2') return 'aal2';
+  if (session.kind !== 'user') return 'aal1';
+  const live = await assurance(c, { device_id: session.deviceId, device_kind: 'user' } as any).catch(() => ({ acr: 'aal1' as const }));
+  return live.acr === 'aal2' ? 'aal2' : 'aal1';
 }
 
 async function consentDecision(c: Context) {
@@ -485,7 +500,8 @@ async function consentDecision(c: Context) {
   }
   const lang = 'en';
   const offered = manifest.scopes.filter(s => s.status === 'active' && (request.scopes.includes(s.name) || s.reserved));
-  const views = new Map(offered.map(def => [def.name, scopeView(def, lang, request.tier, resource, request.acr, session.kind === 'test' ? session.identity : undefined)]));
+  const acr = await effectiveAcr(c, session, request);
+  const views = new Map(offered.map(def => [def.name, scopeView(def, lang, request.tier, resource, acr, session.kind === 'test' ? session.identity : undefined)]));
   const selected: string[] = Array.isArray(body.scopes) ? body.scopes.filter((s: unknown) => typeof s === 'string' && views.get(s)?.available) : [];
   if (!selected.length) return apiError(c, 'no_scopes_selected', 400);
   const policy = await readPolicy(c.env, resource.resource_id);
@@ -514,14 +530,14 @@ async function consentDecision(c: Context) {
   if (existing) {
     statements.push(c.env.DB.prepare(`UPDATE mcp_grants SET status='active', status_reason=NULL, version=version+1, selected_duration=?, authorized_expires_at=?,
       idle_timeout=?, high_idle_timeout=?, last_meaningful_activity_at=?, policy_version=?, acr=?, consented_at=?, revoked_at=NULL, revoked_by=? WHERE grant_id=?`)
-      .bind(duration, authorizedExpiry, policy.std_idle, policy.high_idle, t, policy.version, request.acr, t, null, grantId));
+      .bind(duration, authorizedExpiry, policy.std_idle, policy.high_idle, t, policy.version, acr, t, null, grantId));
     if (!live) statements.push(c.env.DB.prepare('DELETE FROM mcp_grant_scopes WHERE grant_id=?').bind(grantId));
     else if (!addsScopes) statements.push(c.env.DB.prepare(`UPDATE mcp_grant_scopes SET expires_at=MIN(?, CASE WHEN high_risk=1 THEN ? ELSE ? END) WHERE grant_id=? AND state='active'`)
       .bind(authorizedExpiry, t + policy.high_max, authorizedExpiry, grantId));
   } else {
     statements.push(c.env.DB.prepare(`INSERT INTO mcp_grants (grant_id,user_id,identity_kind,client_id,resource_id,kind,status,selected_duration,authorized_expires_at,
       idle_timeout,high_idle_timeout,last_meaningful_activity_at,policy_version,acr,consented_at,created_at) VALUES (?,?,?,?,?,'oauth','active',?,?,?,?,?,?,?,?,?)`)
-      .bind(grantId, session.userId, identity, request.client_id, resource.resource_id, duration, authorizedExpiry, policy.std_idle, policy.high_idle, t, policy.version, request.acr, t, t));
+      .bind(grantId, session.userId, identity, request.client_id, resource.resource_id, duration, authorizedExpiry, policy.std_idle, policy.high_idle, t, policy.version, acr, t, t));
   }
   for (const name of selected) {
     const def = defs.get(name)!; const high = riskRank[def.risk] >= 2;

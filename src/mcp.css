@@ -88,3 +88,10 @@
 .mcp-thumb:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
 .mcp-thumb--empty { width: 32px; height: 32px; cursor: default; font-weight: 700; font-size: .85rem; color: color-mix(in oklab, currentColor 55%, transparent); }
 .mcp-admin .mcp-app-head > button { flex: none; }
+/* 2-step actions on the consent page and the small verification window. */
+.mcp-two-step { display: block; }
+.mcp-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--primary, currentColor); font: inherit; font-weight: 600;
+  text-decoration: underline; text-underline-offset: .18em; cursor: pointer; border-radius: 4px; transition: color var(--motion-fast, .12s) ease; }
+.mcp-link:hover { color: var(--primary-hover, var(--primary, currentColor)); text-decoration-thickness: 2px; }
+.mcp-link:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
+.mcp-verify { max-width: 480px; }

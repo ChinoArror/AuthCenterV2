@@ -8,6 +8,7 @@ import { Select, Sheet } from './admin/kit';
 import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
+import { VerifyPanel, userRequester } from './SecurityVerify';
 import './mcp.css';
 
 type ClientDisplay = { client_id: string; tier: string; title: string; vendor: string | null; claimed_name: string; domain: string | null;
@@ -17,7 +18,19 @@ type ConsentScope = { name: string; title: string; description: string; risk: st
 type ConsentDetails = { client: ClientDisplay; app: { app_id: string; name: string; resource: string; resource_uri: string; privacy_url: string | null; retiring: boolean;
     icon_url: string | null; homepage_url: string | null; terms_url: string | null; description: string | null };
   scopes: ConsentScope[]; durations: string[]; policy: { std_max_days: number; std_idle_days: number; high_max_days: number; high_idle_days: number };
-  existing_grant: { authorized_expires_at: number; adds_scopes: boolean } | null };
+  existing_grant: { authorized_expires_at: number; adds_scopes: boolean } | null;
+  two_step?: { enabled: boolean; verified: boolean } | null };
+
+const TWO_STEP_DONE = 'aryuki-two-step-done';
+const TWO_STEP_SETUP_URL = '/user?to=' + encodeURIComponent('security/two-step');
+
+/** Opens a small window next to this one; falls back to a new tab when pop-ups are blocked. Returns the window. */
+function openSmallWindow(url: string, name: string) {
+  const width = 520, height = 720;
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+  return window.open(url, name, `popup=yes,width=${width},height=${height},left=${left},top=${top}`) ?? window.open(url, '_blank', 'noopener');
+}
 
 const tierBadge: Record<string, string> = { first_party: 'Platform app', verified: 'Verified', known_local: 'Known app', domain: 'Domain', unverified: 'Unverified' };
 const durationLabel = (value: string, policy: ConsentDetails['policy']) => ({
@@ -64,13 +77,30 @@ export function McpConsentPage() {
   const [duration, setDuration] = React.useState('default');
   const [busy, setBusy] = React.useState(false);
 
-  React.useEffect(() => {
-    document.title = 'Allow access · Aryuki Account';
+  const [watching, setWatching] = React.useState<Window | null>(null);
+  const loaded = React.useRef(false);
+  // First load preselects as before; later loads (after 2-step setup or verification) keep the person's ticks and add none.
+  const load = React.useCallback(() => {
     fetch('/oauth/consent/request/' + encodeURIComponent(request), { credentials: 'include' })
       .then(async (r) => { if (!r.ok) throw new Error(r.status === 404 ? 'This request has expired. Start the connection again from your AI app.' : 'The request could not be loaded.'); return r.json(); })
-      .then((d: ConsentDetails) => { setDetails(d); setSelected(new Set(d.scopes.filter(s => s.available && s.requested && s.default_selected || s.already_granted && s.available).map(s => s.name))); })
-      .catch((e) => setError(e.message));
+      .then((d: ConsentDetails) => {
+        setDetails(d);
+        if (!loaded.current) setSelected(new Set(d.scopes.filter(s => s.available && s.requested && s.default_selected || s.already_granted && s.available).map(s => s.name)));
+        else setSelected(prev => new Set([...prev].filter(name => d.scopes.some(s => s.name === name && s.available))));
+        loaded.current = true;
+      })
+      .catch((e) => { if (!loaded.current) setError(e.message); });
   }, [request]);
+  React.useEffect(() => { document.title = 'Allow access · Aryuki Account'; load(); }, [load]);
+  // Refresh when the pop-up reports success, when it closes, or when this window regains focus.
+  React.useEffect(() => {
+    const onMessage = (event: MessageEvent) => { if (event.origin === window.location.origin && event.data?.type === TWO_STEP_DONE) load(); };
+    const onFocus = () => { if (watching) load(); };
+    window.addEventListener('message', onMessage); window.addEventListener('focus', onFocus);
+    const timer = watching ? window.setInterval(() => { if (watching.closed) { setWatching(null); load(); } }, 800) : 0;
+    return () => { window.removeEventListener('message', onMessage); window.removeEventListener('focus', onFocus); if (timer) window.clearInterval(timer); };
+  }, [watching, load]);
+  const openTwoStep = (mode: 'setup' | 'verify') => setWatching(openSmallWindow(mode === 'setup' ? TWO_STEP_SETUP_URL : '/oauth/verify', 'aryuki-two-step'));
 
   const decide = async (decision: 'allow' | 'deny') => {
     if (!details) return;
@@ -127,8 +157,11 @@ export function McpConsentPage() {
                       <span className="mcp-scope-title">{scope.title} <span className="mcp-risk" data-risk={scope.risk}>{riskLabel(scope.risk)}</span>
                         {scope.already_granted && <span className="mcp-muted"> · already allowed</span>}</span>
                       <span className="mcp-muted">{scope.description}</span>
-                      {!scope.available && <span className="mcp-muted">{scope.unavailable_reason === 'requires_two_step_verification'
-                        ? 'Sign in with 2-step verification to allow this.' : 'Not available to this app.'}</span>}
+                      {!scope.available && (scope.unavailable_reason === 'requires_two_step_verification'
+                        ? <span className="mcp-muted mcp-two-step">{details.two_step && !details.two_step.enabled
+                            ? <>Needs 2-step verification on your account. <button type="button" className="mcp-link" onClick={() => openTwoStep('setup')}>Set up 2-step verification <ExternalLink size={12} aria-hidden="true" /></button></>
+                            : <>Needs a recent 2-step check. <button type="button" className="mcp-link" onClick={() => openTwoStep('verify')}>Need to verify it’s you <ExternalLink size={12} aria-hidden="true" /></button></>}</span>
+                        : <span className="mcp-muted">Not available to this app.</span>)}
                     </span>
                   </label>
                 ))}
@@ -182,6 +215,29 @@ async function agentAction(action: string, body: object) {
 }
 
 /** Account area: authorizations grouped by SubApp (11 §3). */
+/** Small window opened from the consent page: proves the second factor so 2-step-only permissions can be allowed. */
+export function McpVerifyPage() {
+  const { theme } = useThemeMode('light');
+  const [done, setDone] = React.useState(false);
+  React.useEffect(() => { document.title = 'Verify it’s you · Aryuki Account'; }, []);
+  const finish = () => {
+    window.opener?.postMessage({ type: TWO_STEP_DONE }, window.location.origin);
+    setDone(true);
+    window.setTimeout(() => window.close(), 400);
+  };
+  return (
+    <div data-theme={theme} className="dashboard-theme mcp-page">
+      <main className="mcp-consent mcp-verify settings-card ua-card" id="main">
+        <h1>Verify it’s you</h1>
+        {done ? <p role="status">Verified. You can close this window and return to the permission request.</p> : <>
+          <p className="mcp-muted">Some permissions need 2-step verification. Confirm with your passkey, authenticator app or email code. Nothing else changes.</p>
+          <VerifyPanel api="/api/user/verify" stateQuery="?purpose=second_factor" request={userRequester} onVerified={finish} onCancel={() => window.close()} />
+        </>}
+      </main>
+    </div>
+  );
+}
+
 export function ConnectedAgents() {
   const [groups, setGroups] = React.useState<AgentGroup[] | null>(null);
   const [error, setError] = React.useState(false);

@@ -63,8 +63,10 @@ const errorText = (data: any, fallback: string) => (typeof data?.error === 'stri
  * Lets the person prove who they are with any method the server offers for this session.
  * `api` is '/api/user/verify' for accounts or '/admin/verify' for the administrator.
  */
-export function VerifyPanel({ api, request, onVerified, onCancel, intro }: {
+export function VerifyPanel({ api, request, onVerified, onCancel, intro, stateQuery = '' }: {
   api: string; request: Requester; onVerified: () => void; onCancel?: () => void; intro?: React.ReactNode;
+  /** Added to the status request only, for example '?purpose=second_factor'. */
+  stateQuery?: string;
 }) {
   const [state, setState] = React.useState<TrustState | null>(null);
   const [loadError, setLoadError] = React.useState('');
@@ -77,7 +79,7 @@ export function VerifyPanel({ api, request, onVerified, onCancel, intro }: {
 
   React.useEffect(() => {
     let cancelled = false;
-    request(api).then(async (res) => {
+    request(api + stateQuery).then(async (res) => {
       const data = await res.json().catch(() => ({}));
       if (cancelled) return;
       if (!res.ok) { setLoadError(errorText(data, 'Your account could not be checked. Refresh the page to try again.')); return; }
@@ -86,7 +88,7 @@ export function VerifyPanel({ api, request, onVerified, onCancel, intro }: {
       if ((data.methods || []).length === 1) setMethod(first);
     }).catch(() => { if (!cancelled) setLoadError('Your account could not be checked. Check your connection and try again.'); });
     return () => { cancelled = true; };
-  }, [api, request]);
+  }, [api, request, stateQuery]);
 
   React.useEffect(() => { if (method && method !== 'passkey') inputRef.current?.focus(); }, [method, sent]);
 

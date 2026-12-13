@@ -514,6 +514,26 @@ test('SubApp connections API lists the signed-in person\'s agents for this App w
   assert.equal((await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId }) })).status, 401);
 });
 
+test('consent re-reads the sign-in level: 2-step verification completed mid-request unlocks 2-step permissions', async () => {
+  const f = await fixture();
+  const first = await f.authorize({ scope: 'notes:documents:read notes:documents:delete' });
+  const id = new URL(first.headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = async () => (await f.call('/oauth/consent/request/' + id, { headers: { cookie: f.cookie } })).json() as Promise<any>;
+  const before = await details();
+  assert.equal(before.two_step.verified, false);
+  assert.equal(before.scopes.find((s: any) => s.name === 'notes:documents:delete').unavailable_reason, 'requires_two_step_verification');
+  // The person verifies in the small window: the session becomes 2-step verified.
+  f.sqlite.prepare("UPDATE auth_sessions SET mfa_verified=1, mfa_method='totp' WHERE id='device-1'").run();
+  const after = await details();
+  assert.equal(after.two_step.verified, true);
+  assert.equal(after.scopes.find((s: any) => s.name === 'notes:documents:delete').available, true);
+  const decided = await (await f.call('/oauth/consent', { method: 'POST', headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json' },
+    body: JSON.stringify({ request_id: id, decision: 'allow', scopes: ['notes:documents:read', 'notes:documents:delete'], duration: 'default' }) })).json() as any;
+  const tokens = await (await f.form({ grant_type: 'authorization_code', code: new URL(decided.redirect).searchParams.get('code')!, code_verifier: verifier, redirect_uri: hostedRedirect, client_id: cimd })).json() as any;
+  assert.deepEqual(String(tokens.scope).split(' ').sort(), ['notes:documents:delete', 'notes:documents:read']);
+  assert.equal(decodeJwt(tokens.access_token).acr, 'aal2');
+});
+
 test('identity scopes: reserved names, independent opt-in, no implied email', async () => {
   const { validateManifest } = await import('../src/v2/mcp/policy');
   const ctx = { appId, resource: resourceUri, downstream: new Set(['billing:read']), previous: null };

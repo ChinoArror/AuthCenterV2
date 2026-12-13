@@ -3,7 +3,7 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@si
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { assessRisk, currentRisk, type RiskLevel } from './risk';
 import { bump } from './humanCheck';
-import { checkAuthenticator } from './v2/mfa';
+import { checkAuthenticator, methodsFor } from './v2/mfa';
 
 // Trust-based re-verification ("Verify it's you").
 //
@@ -61,6 +61,27 @@ async function availableMethods(c: any, id: Identity) {
   if (await deps!.hasPassword(c, id.userId)) methods.push('password');
   if (id.email && id.emailVerified) methods.push('email');
   return methods;
+}
+
+/**
+ * The account's own 2-Step Verification methods, in verify-panel names. Empty when 2-Step Verification is off.
+ * A re-verification with one of these proves the second factor, so the session counts as 2-step verified.
+ */
+export async function secondFactorMethods(db: any, userId: string): Promise<string[]> {
+  const m = await methodsFor(db, userId);
+  if (!m.enabled) return [];
+  return [m.passkey ? 'passkey' : '', m.authenticator ? 'totp' : '', m.email_otp ? 'email' : ''].filter(Boolean);
+}
+
+/** Marks the session 2-step verified after a second-factor re-verification (used to unlock 2-step-only permissions). */
+async function promoteSession(db: any, id: Identity, method: ProofMethod) {
+  if (id.userId === 'admin') return false;
+  const factors = await secondFactorMethods(db, id.userId);
+  const name = method === 'email_code' ? 'email' : method;
+  if (!factors.includes(name)) return false;
+  const stored: Record<string, string> = { passkey: 'passkey', totp: 'totp', email: 'email' };
+  await db.prepare('UPDATE auth_sessions SET mfa_verified = 1, mfa_method = ? WHERE id = ? AND user_id = ?').bind(stored[name], id.sessionId, id.userId).run();
+  return true;
 }
 
 /** Whether this session may perform a sensitive action now, and what a check would require. */
@@ -122,6 +143,7 @@ function verifyRoutes(app: Hono<any>, prefix: string, identify: (c: any) => Prom
 
   async function succeed(c: any, id: Identity, method: ProofMethod) {
     await recordVerification(c.env.DB, id.sessionId, id.userId, method);
+    await promoteSession(c.env.DB, id, method).catch(() => false);
     await deps!.audit(c, id.userId, 'reauth_success', { method }, true).catch(() => null);
     const decision = await trustFor(c, id);
     return c.json({ ok: true, trusted: decision.trusted, expires_in: decision.expires_in }, 200, noStore);
@@ -142,8 +164,15 @@ function verifyRoutes(app: Hono<any>, prefix: string, identify: (c: any) => Prom
   app.get(prefix, async (c) => {
     const id = await who(c);
     if (!id) return unauth(c);
+    const hint = id.email && id.emailVerified ? maskEmail(id.email) : null;
+    // purpose=second_factor: only the account's own 2-Step Verification methods, for permissions that need 2-step sign-in.
+    if (c.req.query('purpose') === 'second_factor') {
+      const methods = await secondFactorMethods(c.env.DB, id.userId);
+      const session: any = await c.env.DB.prepare('SELECT mfa_verified FROM auth_sessions WHERE id = ? AND user_id = ?').bind(id.sessionId, id.userId).first().catch(() => null);
+      return c.json({ trusted: session?.mfa_verified === 1, expires_in: 0, methods, strong_required: true, email_hint: hint, name: id.name }, 200, noStore);
+    }
     const decision = await trustFor(c, id);
-    return c.json({ ...decision, email_hint: id.email && id.emailVerified ? maskEmail(id.email) : null, name: id.name }, 200, noStore);
+    return c.json({ ...decision, email_hint: hint, name: id.name }, 200, noStore);
   });
 
   app.post(`${prefix}/passkey/options`, async (c) => {
