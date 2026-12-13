@@ -9,6 +9,7 @@ import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
 import { VerifyPanel, userRequester } from './SecurityVerify';
+import { SuccessScreen, successThemeFor } from './SuccessScreen';
 import './mcp.css';
 
 type ClientDisplay = { client_id: string; tier: string; title: string; vendor: string | null; claimed_name: string; domain: string | null;
@@ -77,6 +78,7 @@ export function McpConsentPage() {
   const [duration, setDuration] = React.useState('default');
   const [busy, setBusy] = React.useState(false);
 
+  const [allowed, setAllowed] = React.useState<string | null>(null);
   const [watching, setWatching] = React.useState<Window | null>(null);
   const loaded = React.useRef(false);
   // First load preselects as before; later loads (after 2-step setup or verification) keep the person's ticks and add none.
@@ -112,7 +114,10 @@ export function McpConsentPage() {
         body: JSON.stringify({ request_id: request, decision, scopes: [...selected], duration }) });
       const body = await r.json();
       if (!r.ok || !body.redirect) throw new Error(body.code === 'no_scopes_selected' ? 'Choose at least one permission.' : 'The decision could not be saved. Start again from your AI app.');
-      window.location.assign(body.redirect);
+      if (decision === 'deny') { window.location.assign(body.redirect); return; }
+      // Show Aryuki Account's success screen briefly, then hand the browser back to the AI app.
+      setAllowed(body.redirect);
+      window.setTimeout(() => window.location.assign(body.redirect), 1500);
     } catch (e: any) { toast(e.message, 'error'); setBusy(false); }
   };
 
@@ -123,6 +128,12 @@ export function McpConsentPage() {
     const rank = (group: string) => group === 'billing' ? 2 : group === 'account' ? 1 : 0;
     return [...map.entries()].sort(([a], [b]) => rank(a) - rank(b));
   }, [details]);
+
+  if (allowed && details) {
+    return <SuccessScreen theme={successThemeFor(details.client)} title="Access allowed"
+      message={<>{details.client.title} can now use {details.app.name}. Returning you to {details.client.title}…</>}
+      action={<a href={allowed}>Continue</a>} />;
+  }
 
   return (
     <div data-theme={theme} className="dashboard-theme mcp-page">
@@ -223,13 +234,14 @@ export function McpVerifyPage() {
   const finish = () => {
     window.opener?.postMessage({ type: TWO_STEP_DONE }, window.location.origin);
     setDone(true);
-    window.setTimeout(() => window.close(), 400);
+    window.setTimeout(() => window.close(), 1400);
   };
   return (
     <div data-theme={theme} className="dashboard-theme mcp-page">
       <main className="mcp-consent mcp-verify settings-card ua-card" id="main">
         <h1>Verify it’s you</h1>
-        {done ? <p role="status">Verified. You can close this window and return to the permission request.</p> : <>
+        {done ? <SuccessScreen title="Verified" message="You can close this window and return to the permission request."
+          action={<button type="button" onClick={() => window.close()}>Close window</button>} /> : <>
           <p className="mcp-muted">Some permissions need 2-step verification. Confirm with your passkey, authenticator app or email code. Nothing else changes.</p>
           <VerifyPanel api="/api/user/verify" stateQuery="?purpose=second_factor" request={userRequester} onVerified={finish} onCancel={() => window.close()} />
         </>}
