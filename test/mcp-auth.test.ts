@@ -41,7 +41,7 @@ async function fixture(options: { access?: () => boolean } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0008_app_storage_capabilities.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql',
-    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql', '0022_mcp_reviewers.sql']) {
+    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql', '0022_mcp_reviewers.sql', '0023_mcp_known_client_codex.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   sqlite.exec('CREATE TABLE IF NOT EXISTS risk_user_state (user_id TEXT PRIMARY KEY, restriction TEXT)');
