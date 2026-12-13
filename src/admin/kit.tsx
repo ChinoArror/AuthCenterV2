@@ -147,7 +147,9 @@ export function Select<T extends string | number>({ value, onChange, options, la
     <div id={uid} ref={panel} popover="auto" className="popover listbox-panel" role="listbox" aria-label={label}
       onToggle={event => { if ((event as unknown as ToggleEvent).newState === 'closed') setOpen(false); }}>
       {options.map((option, index) => <div key={String(option.value)} id={`${uid}-${index}`} className="option" role="option" aria-selected={option.value === value}
-        aria-disabled={option.disabled || undefined} data-active={index === active} onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(index)} onClick={() => choose(index)}>
+        aria-disabled={option.disabled || undefined} data-active={index === active} onMouseDown={event => event.preventDefault()} onMouseMove={() => setActive(index)}
+        // preventDefault: inside a <label>, the click would otherwise activate the label's control (for example a date field).
+        onClick={event => { event.preventDefault(); choose(index); }}>
         <span className="option-copy"><span>{option.label}</span>{option.hint && <small>{option.hint}</small>}</span>
         {option.value === value && <Check className="option-check" size={16} aria-hidden="true" />}
       </div>)}

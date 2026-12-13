@@ -1,5 +1,6 @@
 import React from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Select } from './admin/kit';
 
 // Themed, keyboard-accessible date picker (value: YYYY-MM-DD).
 // Keyboard: arrows move by day/week, PageUp/PageDown by month (Shift: by year), Home/End to week edges,
@@ -104,18 +105,18 @@ export default function DatePicker({
       </button>
       <input className="visually-hidden" tabIndex={-1} aria-hidden="true" name={name} value={selected} required={required} readOnly
         onInvalid={() => trigger.current?.focus()} />
-      <div ref={panel} id={panelId} popover="auto" className="ui-calendar" role="dialog" aria-label={`Choose ${label || 'a date'}`}>
+      <div ref={panel} id={panelId} popover="auto" className="ui-calendar" role="dialog" aria-label={`Choose ${label || 'a date'}`}
+        // Inside a <label>, clicks on non-interactive parts would activate the date button and close the calendar.
+        onClick={(event) => { if (!(event.target as Element).closest('button, a, input')) event.preventDefault(); }}>
         <div className="ui-calendar-head">
           <button type="button" className="ui-icon-button" aria-label="Previous month" onClick={() => move(0, -1)}><ChevronLeft size={16} aria-hidden="true" /></button>
-          <span style={{ display: 'flex', gap: 4 }}>
-            <select className="ui-input" aria-label="Month" value={focus.getMonth()} style={{ minHeight: 32, paddingBlock: 2 }}
-              onChange={(e) => { const d = new Date(focus); d.setMonth(Number(e.target.value)); setFocus(d); }}>
-              {months.map((m, i) => <option key={m} value={i}>{m}</option>)}
-            </select>
-            <select className="ui-input" aria-label="Year" value={focus.getFullYear()} style={{ minHeight: 32, paddingBlock: 2 }}
-              onChange={(e) => { const d = new Date(focus); d.setFullYear(Number(e.target.value)); setFocus(d); }}>
-              {Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i).map((y) => <option key={y} value={y}>{y}</option>)}
-            </select>
+          <span className="ui-compact-select ui-calendar-pickers">
+            <span className="ui-compact-select-month"><Select<number> label="Month" value={focus.getMonth()}
+              onChange={(value) => { const d = new Date(focus); d.setMonth(value); setFocus(d); }}
+              options={months.map((m, i) => ({ value: i, label: m }))} /></span>
+            <span className="ui-compact-select-year"><Select<number> label="Year" value={focus.getFullYear()}
+              onChange={(value) => { const d = new Date(focus); d.setFullYear(value); setFocus(d); }}
+              options={Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i).map((y) => ({ value: y, label: String(y) }))} /></span>
           </span>
           <button type="button" className="ui-icon-button" aria-label="Next month" onClick={() => move(0, 1)}><ChevronRight size={16} aria-hidden="true" /></button>
         </div>
@@ -143,16 +144,12 @@ export function TimePicker({ value, onChange, label = 'Time' }: { value: string;
   const [h, m] = /^\d{2}:\d{2}$/.test(value) ? value.split(':') : ['', ''];
   const set = (hh: string, mm: string) => onChange(hh && mm ? `${hh}:${mm}` : '');
   return (
-    <span role="group" aria-label={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <select className="ui-input" aria-label={`${label}, hour`} value={h} onChange={(e) => set(e.target.value, m || '00')}>
-        <option value="">--</option>
-        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((x) => <option key={x} value={x}>{x}</option>)}
-      </select>
+    <span role="group" aria-label={label} className="ui-compact-select ui-time-pickers">
+      <span className="ui-compact-select-time"><Select<string> label={`${label}, hour`} value={h} onChange={(value) => set(value, m || '00')}
+        options={[{ value: '', label: '--' }, ...Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((x) => ({ value: x, label: x }))]} /></span>
       <span aria-hidden="true">:</span>
-      <select className="ui-input" aria-label={`${label}, minute`} value={m} onChange={(e) => set(h || '00', e.target.value)}>
-        <option value="">--</option>
-        {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0')).map((x) => <option key={x} value={x}>{x}</option>)}
-      </select>
+      <span className="ui-compact-select-time"><Select<string> label={`${label}, minute`} value={m} onChange={(value) => set(h || '00', value)}
+        options={[{ value: '', label: '--' }, ...Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0')).map((x) => ({ value: x, label: x }))]} /></span>
     </span>
   );
 }

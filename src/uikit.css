@@ -72,25 +72,12 @@ input[type='checkbox'][role='switch'][aria-busy='true'] { opacity: .7; cursor: p
 /* Legacy check rows keep the label beside the control, vertically centred. */
 label.check-row, .admin-grid label.check-row, .inline-form label.check-row { display: flex; align-items: center; gap: 10px; min-block-size: 40px; cursor: pointer; }
 
-/* ---------- Select: themed custom dropdown on fine pointers (customizable select), native on touch ---------- */
-select.ui-input { cursor: pointer; }
-@media (pointer: fine) {
-  @supports (appearance: base-select) {
-    select.ui-input, select.ui-input::picker(select) { appearance: base-select; }
-    select.ui-input { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline-end: 12px; }
-    select.ui-input::picker-icon { content: ''; inline-size: 10px; block-size: 6px; background: var(--text-secondary);
-      clip-path: polygon(0 0, 100% 0, 50% 100%); transition: rotate var(--motion-normal) var(--motion-ease); }
-    select.ui-input:open::picker-icon { rotate: 180deg; }
-    select.ui-input::picker(select) {
-      margin-block: 6px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md);
-      background: var(--surface); color: var(--text-primary); box-shadow: var(--shadow-overlay); max-block-size: min(22rem, 60dvh);
-    }
-    select.ui-input option { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-xs); cursor: pointer; }
-    select.ui-input option:hover, select.ui-input option:focus-visible { background: var(--surface-alt); outline: none; }
-    select.ui-input option:checked { background: var(--primary-soft); color: var(--text-primary); font-weight: 600; }
-    select.ui-input option::checkmark { content: '✓'; color: var(--primary); }
-  }
-}
+/* ---------- Pickers: the shared listbox (admin kit Select) everywhere; no native or browser-specific select styling ---------- */
+.ui-compact-select { display: inline-flex; align-items: center; gap: 4px; }
+.ui-compact-select .listbox-trigger { min-height: 32px; padding-inline: 8px 6px; font-size: var(--text-sm, .875rem); }
+.ui-compact-select-month { inline-size: 7.5rem; }
+.ui-compact-select-year { inline-size: 5.5rem; }
+.ui-compact-select-time { inline-size: 4.75rem; }
 
 
 }
@@ -549,7 +536,6 @@ li[data-severity='critical'] .notice-severity-icon { color: var(--danger); }
 .risk-bar > span { display: block; block-size: 100%; border-radius: inherit; }
 .risk-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .risk-filters .ua-search { inline-size: 240px; max-inline-size: 100%; }
-.dashboard-theme .risk-filters select { inline-size: auto; min-inline-size: 140px; }
 .ua-row-actions a.ui-button-secondary { display: inline-flex; align-items: center; font-weight: 500; text-decoration: none; }
 }
 

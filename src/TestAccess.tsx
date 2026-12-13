@@ -21,6 +21,7 @@ import {
 import { Link, useParams } from 'react-router-dom';
 import { ThemeToggle, useThemeMode } from './theme';
 import DatePicker from './DatePicker';
+import { Select } from './admin/kit';
 
 const API_BASE = '';
 
@@ -498,9 +499,8 @@ function EditAccessDialog({
         </div>
         <div className="space-y-2">
           <FieldLabel htmlFor="ta-data-scope-485">Data Scope</FieldLabel>
-          <select id="ta-data-scope-485" value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
-            {DATA_SCOPE_OPTIONS.map((scope) => <option key={scope} value={scope}>{DATA_SCOPE_LABELS[scope]}</option>)}
-          </select>
+          <Select<string> id="ta-data-scope-485" label="Data scope" value={form.data_scope} onChange={(value) => setForm({ ...form, data_scope: value })}
+            options={DATA_SCOPE_OPTIONS.map((scope) => ({ value: scope, label: DATA_SCOPE_LABELS[scope] }))} />
           <p className="text-xs text-[var(--text-tertiary)]">{DATA_SCOPE_HINTS[form.data_scope]}</p>
         </div>
         <div className="space-y-2">
@@ -703,15 +703,13 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <FieldLabel htmlFor="ta-role-690">Role</FieldLabel>
-                <select id="ta-role-690" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })} className="ui-input w-full">
-                  {ROLE_OPTIONS.map((role) => <option key={role} value={role}>{role}</option>)}
-                </select>
+                <Select<string> id="ta-role-690" label="Role" value={form.role} onChange={(value) => setForm({ ...form, role: value })}
+                  options={ROLE_OPTIONS.map((role) => ({ value: role, label: role }))} />
               </div>
               <div className="space-y-2">
                 <FieldLabel htmlFor="ta-data-scope-696">Data Scope</FieldLabel>
-                <select id="ta-data-scope-696" value={form.data_scope} onChange={(event) => setForm({ ...form, data_scope: event.target.value })} className="ui-input w-full">
-                  {DATA_SCOPE_OPTIONS.map((scope) => <option key={scope} value={scope}>{DATA_SCOPE_LABELS[scope]}</option>)}
-                </select>
+                <Select<string> id="ta-data-scope-696" label="Data scope" value={form.data_scope} onChange={(value) => setForm({ ...form, data_scope: value })}
+                  options={DATA_SCOPE_OPTIONS.map((scope) => ({ value: scope, label: DATA_SCOPE_LABELS[scope] }))} />
                 <p className="text-xs text-[var(--text-tertiary)]">{DATA_SCOPE_HINTS[form.data_scope]}</p>
               </div>
             </div>
@@ -731,10 +729,8 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
             </div>
             <div className="space-y-2">
               <FieldLabel htmlFor="ta-default-target-app-718">Default target app</FieldLabel>
-              <select id="ta-default-target-app-718" value={form.target_default_subapp} onChange={(event) => setForm({ ...form, target_default_subapp: event.target.value })} className="ui-input w-full">
-                <option value="">No default</option>
-                {selectedTargetApps.map((app) => <option key={app.app_id} value={app.app_id}>{app.app_id}</option>)}
-              </select>
+              <Select<string> id="ta-default-target-app-718" label="Default App" value={form.target_default_subapp} onChange={(value) => setForm({ ...form, target_default_subapp: value })}
+                options={[{ value: '', label: 'No default' }, ...selectedTargetApps.map((app) => ({ value: app.app_id, label: app.app_id }))]} />
               <p className="text-xs leading-5 text-[var(--text-tertiary)]">Prefill target_subapp in generated commands.</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -744,9 +740,8 @@ export function TestAccess({ authFetch, apps }: { authFetch: AuthFetch; apps: an
               </div>
               <div className="space-y-2">
                 <FieldLabel htmlFor="ta-session-731">Session</FieldLabel>
-                <select id="ta-session-731" value={form.session_ttl_minutes} onChange={(event) => setForm({ ...form, session_ttl_minutes: Number(event.target.value) })} className="ui-input w-full">
-                  {[5, 15, 30, 60, 120].map((ttl) => <option key={ttl} value={ttl}>{ttl} minutes</option>)}
-                </select>
+                <Select<number> id="ta-session-731" label="Session length" value={form.session_ttl_minutes} onChange={(value) => setForm({ ...form, session_ttl_minutes: value })}
+                  options={[5, 15, 30, 60, 120].map((ttl) => ({ value: ttl, label: `${ttl} minutes` }))} />
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
