@@ -9,6 +9,7 @@ import { emailAdapter, isSuppressed, maxEmailAttempts, nextAttemptAt, permanentE
 import { createVersionedPasswordHash, verifyVersionedPassword } from './passwordKdf';
 import { humanCheck, recordFailure } from './humanCheck';
 import { identityFromSession, markSignInProof, requireTrust } from './trust';
+import { requestIpPrefix } from './auditIp';
 import { assessRisk } from './risk';
 
 type Ctx = any;
@@ -142,7 +143,7 @@ function publicRegistrationRules(c: Ctx) {
   };
 }
 
-async function publicRegistrationRulesAsync(c: Ctx) {
+export async function publicRegistrationRulesAsync(c: Ctx) {
   return {
     ...publicRegistrationRules(c),
     external_registration_enabled: await externalRegistrationEnabled(c),
@@ -259,7 +260,7 @@ async function applyPermissionConfig(c: Ctx, uuid: string, config: any, replace 
 
 // R01: Default Registration permissions are retired. Only the session lifetime setting remains;
 // new accounts never receive App permissions automatically.
-async function defaultRegistrationConfig(c: Ctx) {
+export async function defaultRegistrationConfig(c: Ctx) {
   const config = normalizePermissionConfig(await getSetting(c, 'default_registration_config', { cookie_expiry_days: 7, permissions: [] }));
   return { ...config, permissions: [] };
 }
@@ -268,7 +269,7 @@ function billingRegistrationGiftsUrl(c: Ctx) {
   return (c.env.BILLING_PUBLIC_ORIGIN || 'https://billing.aryuki.com') + '/dash/registration-gifts';
 }
 
-async function externalRegistrationEnabled(c: Ctx) {
+export async function externalRegistrationEnabled(c: Ctx) {
   const value = await getSetting(c, 'external_registration_enabled', true);
   return value !== false;
 }
@@ -438,13 +439,14 @@ export async function cleanupExpiredPendingRegistrations(env: any) {
 
 async function logAudit(c: Ctx, eventType: string, success: boolean, detail: Record<string, unknown> = {}, userId: string | null = null) {
   await c.env.DB.prepare(`
-    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, user_agent, success, detail, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, ip_prefix, user_agent, success, detail, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).bind(
     crypto.randomUUID(),
     userId,
     eventType,
     await ipHash(c),
+    requestIpPrefix(c),
     getUserAgent(c),
     success ? 1 : 0,
     JSON.stringify(detail),
@@ -1693,17 +1695,6 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     return c.json({ ok: true, message: 'Register code configuration applied.' });
   });
 
-  app.get('/admin/auth/users', async (c) => {
-    const admin = await requireAdmin(c);
-    if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const { results } = await c.env.DB.prepare(`
-      SELECT uuid, id, username, name, email, email_verified, role, status, auth_provider, created_at, last_login_at
-      FROM users
-      ORDER BY created_at DESC
-      LIMIT 200
-    `).all();
-    return c.json({ ok: true, users: results || [] });
-  });
 
   app.get('/admin/auth/users/:uuid/detail', async (c) => {
     const admin = await requireAdmin(c);
@@ -1803,30 +1794,7 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     return c.json({ ok: true });
   });
 
-  app.post('/admin/auth/users/:uuid/status', async (c) => {
-    const admin = await requireAdmin(c);
-    if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const uuid = c.req.param('uuid');
-    const body: any = await c.req.json().catch(() => ({}));
-    const status = ['active', 'disabled', 'locked', 'pending'].includes(body.status) ? body.status : 'active';
-    await c.env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE uuid = ? OR id = ?').bind(status, nowIso(), uuid, uuid).run();
-    if (status !== 'active') await import('./v2/mcp/extras').then(m => m.revokeUserMcpGrants(c.env, uuid, 'account_' + status)).catch(() => 0);
-    await logAudit(c, status === 'disabled' ? 'admin_disable_user' : 'admin_enable_user', true, { status, target_user: uuid }, admin.user.uuid || admin.user.id);
-    const user: any = await findUserByUuid(c, uuid);
-    if (user?.email) await enqueueEmail(c, user.email, status === 'disabled' ? 'account_disabled' : 'account_enabled', { username: user.username, action_url: `${getPublicBaseUrl(c)}/`, expire_minutes: 0 });
-    return c.json({ ok: true });
-  });
 
-  app.post('/admin/auth/users/:uuid/role', async (c) => {
-    const admin = await requireAdmin(c);
-    if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const uuid = c.req.param('uuid');
-    const body: any = await c.req.json().catch(() => ({}));
-    const role = ['admin', 'moderator', 'user', 'disabled'].includes(body.role) ? body.role : 'user';
-    await c.env.DB.prepare('UPDATE users SET role = ?, updated_at = ? WHERE uuid = ? OR id = ?').bind(role, nowIso(), uuid, uuid).run();
-    await logAudit(c, 'admin_update_user_role', true, { role, target_user: uuid }, admin.user.uuid || admin.user.id);
-    return c.json({ ok: true });
-  });
 
   app.post('/admin/auth/users/:uuid/revoke-sessions', async (c) => {
     const admin = await requireAdmin(c);
@@ -2011,27 +1979,6 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     return c.json({ ok: true, external_registration_enabled: body.external_registration_enabled !== false, oauth_turnstile_threshold_per_ip_hour: threshold, config });
   });
 
-  app.get('/admin/auth/audit-logs', async (c) => {
-    const admin = await requireAdmin(c);
-    if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const user = c.req.query('user') || null;
-    const event = c.req.query('event_type') || null;
-    const success = c.req.query('success');
-    const from = c.req.query('from') || null;
-    const to = c.req.query('to') || null;
-    const ip = c.req.query('ip_hash') || null;
-    let sql = 'SELECT * FROM auth_audit_logs WHERE 1 = 1';
-    const values: any[] = [];
-    if (user) { sql += ' AND user_id = ?'; values.push(user); }
-    if (event) { sql += ' AND event_type = ?'; values.push(event); }
-    if (success === '0' || success === '1') { sql += ' AND success = ?'; values.push(Number(success)); }
-    if (from) { sql += ' AND created_at >= ?'; values.push(from); }
-    if (to) { sql += ' AND created_at <= ?'; values.push(to); }
-    if (ip) { sql += ' AND ip_hash = ?'; values.push(ip); }
-    sql += ' ORDER BY created_at DESC LIMIT 200';
-    const { results } = await c.env.DB.prepare(sql).bind(...values).all();
-    return c.json({ ok: true, logs: results || [] });
-  });
 
   app.get('/admin/auth/email-jobs', async (c) => {
     const admin = await requireAdmin(c);
@@ -2088,17 +2035,4 @@ export function registerEmailAuthFeature(app: Hono<any>) {
     return c.json({ ok: true });
   });
 
-  app.post('/admin/auth/email-test', async (c) => {
-    const admin = await requireAdmin(c);
-    if (!admin) return c.json({ error: 'Forbidden' }, 403);
-    const body: any = await c.req.json().catch(() => ({}));
-    const to = normalizeEmail(body.to_email || body.email);
-    if (!to) return c.json({ error: 'Valid to_email is required' }, 400);
-    const id = await enqueueEmail(c, to, 'test_email', {
-      username: 'there',
-      action_url: `${getPublicBaseUrl(c)}/login`,
-      expire_minutes: 0,
-    }, 'Test message - Auth Center');
-    return c.json({ ok: true, job_id: id });
-  });
 }

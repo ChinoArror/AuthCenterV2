@@ -29,6 +29,9 @@ import { buildRegistrationSeries, parseRegistrationRange } from './registrationS
 import { passwordProblem } from './passwordPolicy';
 import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, docsAlias, normalizedPath, type SeoPage } from './seo';
 import { reportNewAccounts } from './v2/billingAccountEvents';
+import { requestIpPrefix } from './auditIp';
+import { registerManagers } from './v2/managers';
+import { recordScheduledRun, registerAdminInsights } from './v2/adminInsights';
 
 type D1Database = any;
 type AnalyticsEngineDataset = any;
@@ -159,6 +162,7 @@ app.use('*', async (c, next) => {
 });
 // Per-tab account selection for /user/N pages (X-Aryuki-Account), resolved only through the server-side browser session.
 app.use('*', accountIndexGuard((c) => getRequestOrigin(c)));
+registerManagers(app);    // manager guard first: covers every administration route registered below
 // MCP service operations (/v2/auth/mcp-*) must be registered before the generic /v2/auth/:operation handler.
 registerReviewer(app);
 registerMcpExtras(app);   // before /api/account/agents/:action
@@ -1810,8 +1814,8 @@ app.delete('/api/account/oauth-bindings/:provider', async (c) => {
   const result = await c.env.DB.prepare('DELETE FROM oauth_identities WHERE user_uuid = ? AND provider = ?').bind(active.user.uuid, provider).run();
   if (!result.meta?.changes) return c.json({ error: 'Binding not found' }, 404);
   if (provider === 'github') await c.env.DB.prepare('UPDATE users SET github_id = NULL WHERE uuid = ?').bind(active.user.uuid).run();
-  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, success, detail, created_at)
-    VALUES (?, ?, 'oauth_unlink', 1, ?, ?)`).bind(crypto.randomUUID(), active.user.uuid, JSON.stringify({ provider }), new Date().toISOString()).run();
+  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, ip_prefix, success, detail, created_at)
+    VALUES (?, ?, 'oauth_unlink', ?, 1, ?, ?)`).bind(crypto.randomUUID(), active.user.uuid, requestIpPrefix(c), JSON.stringify({ provider }), new Date().toISOString()).run();
   return c.json({ ok: true });
 });
 
@@ -2659,12 +2663,14 @@ async function checkAccountPassword(c: any, userId: string, password: string) {
 // --- Admin Routes ---
 
 async function adminAuthGuard(c: any, next: any) {
-  if (c.req.method==='GET' && ['/admin/passkey','/admin/security'].includes(new URL(c.req.url).pathname)) return next();
+  if (c.req.method==='GET' && ['/admin/passkey'].includes(new URL(c.req.url).pathname)) return next();
   if (await authenticateAdministrator(c)) return next();
   return c.json({ error: 'Admin authentication required' }, 401);
 }
 
-// Apply admin auth to all admin routes. New code must use role=admin for JWTs.
+// The old security administration page moved into the console (System audit, Email, System health).
+app.get('/admin/security', (c) => c.redirect('/dash?tab=audit', 302));
+// Apply admin auth to all admin routes. Administrators have role=admin; managers are accepted by authenticateAdministrator.
 app.use('/admin/*', adminAuthGuard);
 app.on(['PUT', 'DELETE', 'POST', 'PATCH'], ['/admin/apps/:app_id', '/admin/apps/:app_id/storage'], async (c, next) => {
   if (await systemAppProtected(c, c.req.param('app_id'))) {
@@ -2673,6 +2679,7 @@ app.on(['PUT', 'DELETE', 'POST', 'PATCH'], ['/admin/apps/:app_id', '/admin/apps/
   return next();
 });
 app.use('/api/admin/*', adminAuthGuard);
+registerAdminInsights(app);   // System audit and System health
 // Registered after the administrator guard so '/admin/*' security routes are always protected.
 registerAccountSecurity(app, {
   userSession: (c) => authenticateCookieSession(c),
@@ -3199,9 +3206,12 @@ app.post('/api/test-auth/usage', async (c) => {
 // Users CRUD
 app.get('/admin/users', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT user_id, id, uuid, username, name, email, email_verified, role, status, account_type, creation_source, auth_provider, cookie_expiry_days, created_at, updated_at, last_login_at, github_id, birthday, avatar_data, avatar_key FROM users'
+    `SELECT u.user_id, u.id, u.uuid, u.username, u.name, u.email, u.email_verified, u.role, u.status, u.account_type, u.creation_source, u.auth_provider, u.cookie_expiry_days,
+      u.created_at, u.updated_at, u.last_login_at, u.github_id, u.birthday, u.avatar_data, u.avatar_key,
+      CASE WHEN d.revoked_at IS NULL AND d.expires_at > unixepoch() THEN d.expires_at END AS manager_until
+     FROM users u LEFT JOIN admin_delegations d ON d.user_id = u.uuid`
   ).all();
-  return c.json((results || []).map((user: any) => toUserSummary(c, user)));
+  return c.json((results || []).map((user: any) => ({ ...toUserSummary(c, user), manager_until: user.manager_until ?? null })));
 });
 
 app.post('/admin/users', async (c) => {
@@ -3280,9 +3290,9 @@ app.post('/admin/users/:uuid/oauth-bind-token', async (c) => {
   const linked = await c.env.DB.prepare('SELECT 1 FROM oauth_identities WHERE provider = ? AND user_uuid = ?').bind(provider, uuid).first();
   if (linked) return c.json({ error: 'This provider is already linked' }, 409);
   const proof = await generateJWT({ action: 'bind', uuid, provider }, c.env.JWT_SECRET, 5 / 1440);
-  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, success, detail, created_at)
-    VALUES (?, ?, 'admin_oauth_bind_started', 1, ?, ?)`)
-    .bind(crypto.randomUUID(), uuid, JSON.stringify({ provider }), new Date().toISOString()).run();
+  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, ip_prefix, success, detail, created_at)
+    VALUES (?, ?, 'admin_oauth_bind_started', ?, 1, ?, ?)`)
+    .bind(crypto.randomUUID(), uuid, requestIpPrefix(c), JSON.stringify({ provider }), new Date().toISOString()).run();
   c.header('Cache-Control', 'no-store');
   return c.json({ ok: true, authorize_url: `/api/${provider}/login?bind_token=${encodeURIComponent(proof)}` });
 });
@@ -3302,8 +3312,8 @@ app.delete('/admin/users/:uuid/oauth-bindings/:provider', async (c) => {
   const result = await c.env.DB.prepare('DELETE FROM oauth_identities WHERE user_uuid = ? AND provider = ?').bind(uuid, provider).run();
   if (!result.meta?.changes) return c.json({ error: 'Binding not found' }, 404);
   if (provider === 'github') await c.env.DB.prepare('UPDATE users SET github_id = NULL WHERE uuid = ?').bind(uuid).run();
-  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, success, detail, created_at)
-    VALUES (?, ?, 'admin_oauth_unlink', 1, ?, ?)`).bind(crypto.randomUUID(), uuid, JSON.stringify({ provider, actor: 'admin' }), new Date().toISOString()).run();
+  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, ip_prefix, success, detail, created_at)
+    VALUES (?, ?, 'admin_oauth_unlink', ?, 1, ?, ?)`).bind(crypto.randomUUID(), uuid, requestIpPrefix(c), JSON.stringify({ provider, actor: 'admin' }), new Date().toISOString()).run();
   return c.json({ ok: true });
 });
 
@@ -3463,13 +3473,14 @@ function computePermissionCell(user: any, app: any, permission: any, threshold =
 
 async function permissionAudit(c: any, action: string, detail: Record<string, unknown>, success = true) {
   await c.env.DB.prepare(`
-    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, user_agent, success, detail, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, ip_prefix, user_agent, success, detail, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
   `).bind(
     crypto.randomUUID(),
     'admin',
     action,
     await sha256Hex(getClientIp(c)),
+    requestIpPrefix(c),
     c.req.header('User-Agent') || '',
     success ? 1 : 0,
     JSON.stringify(detail)
@@ -4062,8 +4073,9 @@ export default {
   async scheduled(_event: any, env: Bindings) {
     if (!await identityAvailable(env)) return;
     // Each step runs on its own: one failing step is logged and never skips the others.
+    const startedAt = Date.now(); const failedSteps: string[] = [];
     const step = async (name: string, run: () => Promise<unknown>) => {
-      try { await run(); } catch (error) { console.error('scheduled_step_failed', name, String((error as any)?.message || error).slice(0, 200)); }
+      try { await run(); } catch (error) { failedSteps.push(name); console.error('scheduled_step_failed', name, String((error as any)?.message || error).slice(0, 200)); }
     };
     await step('report_new_accounts', () => reportNewAccounts(env));
     await step('mcp_revocation_events', () => deliverRevocationEvents(env));
@@ -4077,6 +4089,7 @@ export default {
     if (env.AUTH_V2_SIGNING_JWK) await step('v2_auth_cleanup', () => cleanupV2Auth(env.DB));
     if (env.AUTH_V2_SIGNING_JWK) await step('mcp_cleanup', () => cleanupMcpAuthorization(env.DB));
     await step('known_client_icons', () => importKnownClientIcons(env));
+    await recordScheduledRun(env.DB, failedSteps, startedAt);   // shown in System health
   },
   async queue(batch: any, env: Bindings) {
     await consumeEmailQueue(batch, env);

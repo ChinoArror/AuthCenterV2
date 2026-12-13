@@ -198,7 +198,7 @@ export default function AdminPasskeyManage() {
         onSignOut: () => void logoutAdmin(),
         links: [
           { label: 'Admin workspace', href: '/dash' },
-          { label: 'Account security', href: '/admin/security' },
+          { label: 'System audit', href: '/dash?tab=audit' },
           { label: 'Billing administration', href: billingUrl('/dash') },
         ],
       }} />

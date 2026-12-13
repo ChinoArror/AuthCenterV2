@@ -3,11 +3,12 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { startAuthentication } from '@simplewebauthn/browser';
 import {
   Activity, BarChart3, BookOpen, ChevronDown, ChevronsLeft, ChevronsRight, Github, KeyRound, LayoutDashboard, LayoutGrid, Mail, Menu, Receipt,
-  Bot, Shield, ShieldAlert, ShieldCheck, Ticket, Users,
+  Bot, FileClock, HeartPulse, ScrollText, Shield, ShieldAlert, ShieldCheck, Ticket, Users,
 } from 'lucide-react';
 import { toast } from '../ui';
 import { useThemeMode, ThemeToggle } from '../theme';
 import { fetchCurrentUserSession } from '../userSession';
+import { hasConsoleAccess } from '../adminSessionClient';
 import { AccountMenu } from '../AppTopBar';
 import { AccountNotices } from '../AccountNotices';
 import LegalFooter from '../LegalFooter';
@@ -22,6 +23,7 @@ import AdminUsers from './Users';
 import AdminApps from './Apps';
 import AdminStatistics from './Statistics';
 import { AdminMcp } from '../McpAgents';
+import { EmailInsights, McpAudit, SystemAudit, SystemHealth } from './Insights';
 
 export type AuthFetch = (path: string, options?: RequestInit & { headers?: Record<string, string> }) => Promise<Response>;
 const API_BASE = '';
@@ -31,8 +33,8 @@ const API_BASE = '';
 const groups: Array<{ id: string; label: string; items: Array<{ id: string; label: string; icon: React.ComponentType<{ size?: number }> }> }> = [
   { id: 'identity', label: 'Identity', items: [{ id: 'users', label: 'Users', icon: Users }, { id: 'register', label: 'Registration', icon: Ticket }] },
   { id: 'apps', label: 'Applications', items: [{ id: 'apps', label: 'Applications', icon: LayoutGrid }, { id: 'permissions', label: 'Legacy App access', icon: KeyRound }, { id: 'test-access', label: 'Test access', icon: Shield }, { id: 'mcp', label: 'AI agents (MCP)', icon: Bot }] },
-  { id: 'security', label: 'Security', items: [{ id: 'risk', label: 'Risk and alerts', icon: ShieldAlert }, { id: 'my-security', label: 'My sign-in and security', icon: ShieldCheck }] },
-  { id: 'insights', label: 'Insights', items: [{ id: 'statistics', label: 'Statistics', icon: BarChart3 }] },
+  { id: 'security', label: 'Security', items: [{ id: 'risk', label: 'Risk and alerts', icon: ShieldAlert }, { id: 'audit', label: 'System audit', icon: ScrollText }, { id: 'mcp-audit', label: 'MCP audit', icon: FileClock }, { id: 'my-security', label: 'My sign-in and security', icon: ShieldCheck }] },
+  { id: 'insights', label: 'Insights', items: [{ id: 'statistics', label: 'Statistics', icon: BarChart3 }, { id: 'health', label: 'System health', icon: HeartPulse }, { id: 'email', label: 'Email', icon: Mail }] },
 ];
 const tabs = ['overview', ...groups.flatMap(group => group.items.map(item => item.id))];
 
@@ -77,8 +79,8 @@ export default function AdminConsole() {
     let redirected = false;
     fetch(`${API_BASE}/api/auth/session/continue`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(res => res.ok ? res.json() : null)
-      .then(data => {
-        if (data?.ok && (data.user?.role === 'admin' || data.role === 'admin') && data.token) {
+      .then(async data => {
+        if (await hasConsoleAccess(data)) {
           setAuthHeader(`Bearer ${data.token}`);
           // Existing admin panels (risk, own security) read the bearer through adminSessionClient.
           localStorage.setItem('sso_admin_auth', `Bearer ${data.token}`);
@@ -103,7 +105,7 @@ export default function AdminConsole() {
     if (res.status === 401) {
       const continued = await fetch(`${API_BASE}/api/auth/session/continue`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const data = continued.ok ? await continued.json() : null;
-      if (data?.ok && data.user?.role === 'admin') { const next = `Bearer ${data.token}`; setAuthHeader(next); localStorage.setItem('sso_admin_auth', next); res = await send(next); }
+      if (await hasConsoleAccess(data)) { const next = `Bearer ${data.token}`; setAuthHeader(next); localStorage.setItem('sso_admin_auth', next); res = await send(next); }
       else { setState('signed-out'); navigate('/login', { replace: true }); }
     }
     return res;
@@ -171,6 +173,10 @@ export default function AdminConsole() {
         {tab === 'my-security' && <AdminOwnSecurity />}
         {tab === 'statistics' && <AdminStatistics authFetch={authFetch} apps={apps} />}
         {tab === 'mcp' && <AdminMcp authFetch={authFetch as any} />}
+        {tab === 'audit' && <SystemAudit authFetch={authFetch} />}
+        {tab === 'mcp-audit' && <McpAudit authFetch={authFetch} />}
+        {tab === 'health' && <SystemHealth authFetch={authFetch} />}
+        {tab === 'email' && <EmailInsights authFetch={authFetch} />}
         <LegalFooter />
       </main>
     </div>

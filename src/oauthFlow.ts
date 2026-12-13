@@ -5,6 +5,7 @@ import { oauthDecision, oauthEmail, oauthHourBucket, safeOAuthName } from './oau
 import { exchangeGithub, exchangeGoogle, googleAuthorizeUrl, type OAuthProfile, type OAuthProvider } from './oauthProviders';
 import { enqueueEmail } from './emailAuthFeature';
 import { resolveAppCallback } from './appCallback';
+import { requestIpPrefix } from './auditIp';
 
 type Ctx = any;
 type Target = { app_id?: string; app_redirect?: string };
@@ -127,9 +128,9 @@ async function counter(c: Ctx, type: string, key: string, windowMs: number, max?
 
 async function log(c: Ctx, event: string, success: boolean, userId: string | null, detail: Record<string, unknown>) {
   await c.env.DB.prepare(`
-    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, user_agent, success, detail, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(crypto.randomUUID(), userId, event, await hashIp(c), c.req.header('User-Agent') || '', success ? 1 : 0, JSON.stringify(detail), new Date().toISOString()).run();
+    INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, ip_prefix, user_agent, success, detail, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(crypto.randomUUID(), userId, event, await hashIp(c), requestIpPrefix(c), c.req.header('User-Agent') || '', success ? 1 : 0, JSON.stringify(detail), new Date().toISOString()).run();
 }
 
 async function lookupPending(c: Ctx) {

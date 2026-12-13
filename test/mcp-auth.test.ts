@@ -41,11 +41,13 @@ async function fixture(options: { access?: () => boolean; manifest?: any } = {})
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_auth_base.sql', '0002_disallow_plain_password.sql', '0003_app_sessions.sql', '0008_app_storage_capabilities.sql', '0009_app_version.sql', '0010_billing_admin_grants.sql',
-    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql', '0022_mcp_reviewers.sql', '0023_mcp_known_client_codex.sql']) {
+    '0013_email_delivery.sql', '0017_email_sender.sql', '0020_mcp_authorization.sql', '0021_mcp_profiles_p3.sql', '0022_mcp_reviewers.sql', '0023_mcp_known_client_codex.sql', '0024_managers_audit.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   sqlite.exec('CREATE TABLE IF NOT EXISTS risk_user_state (user_id TEXT PRIMARY KEY, restriction TEXT)');
   sqlite.exec('ALTER TABLE auth_sessions ADD COLUMN mfa_verified INTEGER; ALTER TABLE auth_sessions ADD COLUMN mfa_method TEXT;');
+  // Columns from migrations 0007 and 0012 that the admin users list reads.
+  sqlite.exec("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT 'standard'; ALTER TABLE users ADD COLUMN creation_source TEXT;");
   const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
   const db = {
     prepare(sql: string) {
@@ -512,6 +514,61 @@ test('SubApp connections API lists the signed-in person\'s agents for this App w
   assert.deepEqual(list.items[0].client.redirect_hosts, ['client.example.invalid']);
   assert.equal(list.items[0].resource, resourceUri);
   assert.equal((await f.call('/v2/auth/mcp-connections', { method: 'POST', headers: svc, body: JSON.stringify({ client_id: appId }) })).status, 401);
+});
+
+test('audit IP addresses are truncated to a network', async () => {
+  const { truncateIp } = await import('../src/auditIp');
+  assert.equal(truncateIp('203.0.113.42'), '203.0.113.x');
+  assert.equal(truncateIp('2001:db8:85a3::8a2e:370:7334'), '2001:db8:85a3::/48');
+  assert.equal(truncateIp('::ffff:198.51.100.7'), '198.51.100.x');
+  assert.equal(truncateIp('not-an-ip'), null);
+});
+
+test('managers: console access with a delegation, no deletion or policy changes, revocation and expiry end access', async () => {
+  const f = await fixture();
+  const asUser = (path: string, init: RequestInit = {}) => f.call(path, { ...init, headers: { cookie: f.cookie, origin: issuer, 'content-type': 'application/json', ...(init.headers as any ?? {}) } });
+  assert.equal((await asUser('/admin/access')).status, 401);             // an ordinary user has no console access
+  const t = Math.floor(Date.now() / 1000);
+  f.sqlite.prepare('INSERT INTO admin_delegations (user_id, granted_by, granted_at, expires_at) VALUES (?,?,?,?)').run('user-1', 'admin', t, t + 7 * day);
+  const access = await (await asUser('/admin/access')).json() as any;
+  assert.equal(access.scope, 'manager');
+  assert.ok(access.manager_until > t);
+  const users = await (await asUser('/admin/users')).json() as any[];
+  assert.ok(users.find(u => u.uuid === 'user-1').manager_until > t);
+  // Refused for managers, whatever the interface shows.
+  for (const [method, path, body] of [['DELETE', '/admin/users/user-1'], ['PUT', '/admin/mcp/policy', '{}'], ['POST', '/admin/managers', '{"user_id":"user-1","days":7}'],
+      ['POST', '/admin/register-codes/bulk-action', '{"codes":["X"],"action":"delete"}'], ['PUT', '/admin/mcp/known-clients', '{}']] as Array<[string, string, string?]>) {
+    const res = await asUser(path, { method, body });
+    assert.equal(res.status, 403, method + ' ' + path);
+    assert.equal(((await res.json()) as any).code, 'manager_not_allowed');
+  }
+  assert.ok(f.sqlite.prepare("SELECT 1 FROM auth_audit_logs WHERE event_type='manager_action_refused'").get());
+  // The manager's token still says role 'user' (SubApps never see administrator rights).
+  assert.notEqual(((await (await f.admin('/admin/access', undefined, 'GET')).json()) as any).scope, 'manager');
+  // Revocation and expiry end access at once.
+  f.sqlite.prepare('UPDATE admin_delegations SET revoked_at=? WHERE user_id=?').run(t, 'user-1');
+  assert.equal((await asUser('/admin/access')).status, 401);
+  f.sqlite.prepare('UPDATE admin_delegations SET revoked_at=NULL, expires_at=? WHERE user_id=?').run(t - 1, 'user-1');
+  assert.equal((await asUser('/admin/access')).status, 401);
+  // Granting needs an administrator session that has just verified it's the administrator (Basic auth has no session).
+  const grant = await f.admin('/admin/managers', { user_id: 'user-1', days: 7 });
+  assert.equal(grant.status, 403);
+  assert.equal(((await grant.json()) as any).code, 'reauth_required');
+  assert.equal((await f.admin('/admin/managers', { user_id: 'user-1', days: 45 })).status, 400);
+});
+
+test('system audit filters by person, outcome and IP and pages by time', async () => {
+  const f = await fixture();
+  const insert = f.sqlite.prepare('INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, ip_prefix, success, detail, created_at) VALUES (?,?,?,?,?,?,?,?)');
+  insert.run('a1', 'user-1', 'login_success', 'h1', '203.0.113.x', 1, '{}', '2026-12-01T10:00:00.000Z');
+  insert.run('a2', 'user-1', 'login_failed', 'h2', '198.51.100.x', 0, '{}', '2026-12-02T10:00:00.000Z');
+  insert.run('a3', 'admin', 'admin_disable_user', null, null, 1, '{"target_user":"user-1"}', '2026-12-03T10:00:00.000Z');
+  const get = async (query: string) => (await (await f.admin('/admin/audit?' + query, undefined, 'GET')).json()) as any;
+  assert.deepEqual((await get('user=sample')).items.map((r: any) => r.id).sort(), ['a1', 'a2', 'a3']);   // by and about the person
+  assert.deepEqual((await get('user=sample&outcome=failure')).items.map((r: any) => r.id), ['a2']);
+  assert.deepEqual((await get('ip=203.0.113')).items.map((r: any) => r.id), ['a1']);
+  assert.deepEqual((await get('from=2026-12-02&to=2026-12-02')).items.map((r: any) => r.id), ['a2']);
+  assert.ok((await get('')).events.includes('login_failed'));
 });
 
 test('consent re-reads the sign-in level: 2-step verification completed mid-request unlocks 2-step permissions', async () => {

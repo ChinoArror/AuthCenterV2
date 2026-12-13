@@ -176,14 +176,20 @@ export async function authenticateAdministrator(c: any) {
       const split = raw.indexOf(':');
       const password = c.env.ADMIN_PASSWORD_SECRET || (c.env.ENVIRONMENT !== 'production' ? c.env.ADMIN_PASSWORD : '');
       if (split > 0 && password && raw.slice(0, split) === c.env.ADMIN_USERNAME && raw.slice(split + 1) === password) {
-        return { sub:'admin', uuid:'admin', username:c.env.ADMIN_USERNAME, role:'admin' };
+        return { sub:'admin', uuid:'admin', username:c.env.ADMIN_USERNAME, role:'admin', admin_scope:'admin' };
       }
       return null;
     }
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : !auth ? getCookie(c,'sso_session') : undefined;
     if (!token) return null;
     const payload = await verifyJWT(token,c.env.JWT_SECRET);
-    return payload.role === 'admin' && await durableSessionActive(c,payload) ? payload : null;
+    if (payload.role === 'admin') return await durableSessionActive(c,payload) ? { ...payload, admin_scope:'admin' } : null;
+    // A manager: an ordinary user with an active, time-limited delegation. Their role stays 'user' outside the dashboard.
+    if (!payload.sub || payload.sub === 'admin' || payload.identity_type === 'test') return null;
+    const delegation: any = await c.env.DB.prepare(`SELECT d.expires_at FROM admin_delegations d JOIN users u ON u.uuid = d.user_id
+      WHERE d.user_id = ? AND d.revoked_at IS NULL AND d.expires_at > ? AND u.status = 'active'`).bind(payload.sub, Math.floor(Date.now() / 1000)).first().catch(() => null);
+    if (!delegation) return null;
+    return await durableSessionActive(c,payload) ? { ...payload, admin_scope:'manager', manager_until: Number(delegation.expires_at) } : null;
   } catch {
     return null;
   }

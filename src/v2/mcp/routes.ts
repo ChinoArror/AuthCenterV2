@@ -1065,8 +1065,25 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
   });
   app.get('/admin/mcp/audit', async c => {
     if (!await admin(c, false)) return apiError(c, 'admin_authentication_required', 401);
-    const { results } = await c.env.DB.prepare('SELECT * FROM mcp_audit ORDER BY occurred_at DESC LIMIT 200').all();
-    return c.json({ items: results }, 200, noStore);
+    // Filters: event, person (username, email or ID), client, date range (YYYY-MM-DD) and paging by time.
+    const q = (name: string) => (c.req.query(name) || '').trim();
+    const where: string[] = []; const values: any[] = [];
+    if (q('event')) { where.push('a.event = ?'); values.push(q('event')); }
+    const user = q('user');
+    if (user) {
+      const found: any = await c.env.DB.prepare('SELECT uuid FROM users WHERE uuid = ? OR lower(username) = lower(?) OR lower(email) = lower(?)').bind(user, user.replace(/^@/, ''), user).first();
+      where.push('a.user_id = ?'); values.push(found?.uuid ?? user);
+    }
+    if (q('client')) { where.push('a.client_id LIKE ?'); values.push('%' + q('client').replace(/[%_]/g, '') + '%'); }
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (day.test(q('from'))) { where.push('a.occurred_at >= ?'); values.push(Math.floor(Date.parse(q('from') + 'T00:00:00Z') / 1000)); }
+    if (day.test(q('to'))) { where.push('a.occurred_at <= ?'); values.push(Math.floor(Date.parse(q('to') + 'T23:59:59Z') / 1000)); }
+    if (Number(q('before')) > 0) { where.push('a.occurred_at < ?'); values.push(Number(q('before'))); }
+    const { results } = await c.env.DB.prepare(`SELECT a.*, u.username, r.resource_uri, r.app_id FROM mcp_audit a LEFT JOIN users u ON u.uuid = a.user_id
+      LEFT JOIN mcp_resources r ON r.resource_id = a.resource_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.occurred_at DESC LIMIT 101`).bind(...values).all();
+    const rows = (results as any[]) ?? [];
+    const events: any = await c.env.DB.prepare('SELECT DISTINCT event FROM mcp_audit ORDER BY event').all().catch(() => ({ results: [] }));
+    return c.json({ items: rows.slice(0, 100), next_before: rows.length > 100 ? rows[99].occurred_at : null, events: (events.results as any[]).map(r => r.event) }, 200, noStore);
   });
 }
 

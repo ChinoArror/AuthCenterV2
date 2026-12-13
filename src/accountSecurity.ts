@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { deviceLabel, parseClientEnv } from './clientEnv';
+import { requestIpPrefix } from './auditIp';
 
 // Account Security: session overview, revocation (single session, device, everywhere),
 // the security event timeline and administrator-assisted MFA reset.
@@ -29,9 +30,9 @@ function clientIp(c: any) {
 
 export async function securityAudit(c: any, actor: string, event: string, detail: Record<string, unknown>, success = true) {
   const ip = clientIp(c);
-  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, user_agent, success, detail, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(crypto.randomUUID(), actor, event, ip ? await sha256(`${c.env.PASSWORD_PEPPER || ''}:${ip}`) : null,
+  await c.env.DB.prepare(`INSERT INTO auth_audit_logs (id, user_id, event_type, ip_hash, ip_prefix, user_agent, success, detail, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(crypto.randomUUID(), actor, event, ip ? await sha256(`${c.env.PASSWORD_PEPPER || ''}:${ip}`) : null, requestIpPrefix(c),
       c.req.header('User-Agent') || '', success ? 1 : 0, JSON.stringify(detail), nowIso()).run();
 }
 

@@ -8,6 +8,7 @@ export default function AdminOverview({ authFetch, apps, onOpen }: { authFetch: 
   const [users, setUsers] = React.useState<any[] | null>(null);
   const [risk, setRisk] = React.useState<any>(null);
   const [registrations, setRegistrations] = React.useState<any>(null);
+  const [managers, setManagers] = React.useState<number>(0);
   const [loading, setLoading] = React.useState(true);
   const [failed, setFailed] = React.useState<string[]>([]);
   const [fetchedAt, setFetchedAt] = React.useState<number | null>(null);
@@ -17,6 +18,7 @@ export default function AdminOverview({ authFetch, apps, onOpen }: { authFetch: 
     await Promise.all([
       authFetch('/admin/users').then(async r => r.ok ? setUsers(await r.json()) : missing.push('users')).catch(() => missing.push('users')),
       authFetch('/admin/risk/overview?level=all').then(async r => r.ok ? setRisk(await r.json()) : missing.push('risk')).catch(() => missing.push('risk')),
+      authFetch('/admin/managers').then(async r => { const body = r.ok ? await r.json().catch(() => null) : null; setManagers((body?.items ?? []).filter((m: any) => m.active === 1).length); }).catch(() => null),
       authFetch('/admin/stats/external-registrations?granularity=day').then(async r => { const body = await r.json().catch(() => null); if (r.ok && body?.ok) setRegistrations(body); else missing.push('registrations'); }).catch(() => missing.push('registrations')),
     ]);
     setFailed(missing); setFetchedAt(Date.now()); setLoading(false);
@@ -28,7 +30,9 @@ export default function AdminOverview({ authFetch, apps, onOpen }: { authFetch: 
   const legacyApps = apps.filter(app => app.app_version === 'legacy').length;
   const pendingApps = apps.filter(app => app.status === 'pending').length;
   const recent = [...(users ?? [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 6);
-  const attention: Array<[string, number, string]> = [
+  // Danger items first: active managers have elevated dashboard access until their delegation ends.
+  const attention: Array<[string, number, string, ('danger' | 'warning')?]> = [
+    ['Managers with dashboard access (high risk)', managers, 'users', 'danger'],
     ['High-risk accounts', risk?.counts?.high ?? 0, 'risk'], ['Unreviewed high-risk alerts', risk?.counts?.alerts ?? 0, 'risk'],
     ['Accounts with paused functions', risk?.counts?.restricted ?? 0, 'risk'], ['App registrations waiting to finish', pendingApps, 'apps'],
   ];
@@ -59,7 +63,7 @@ export default function AdminOverview({ authFetch, apps, onOpen }: { authFetch: 
         <div className="panel-head"><div><h2>Needs attention</h2><p>Security and setup items</p></div></div>
         {!risk && loading ? <div className="panel-body"><span className="skeleton" style={{ height: 80, display: 'block' }} /></div>
           : open.length === 0 ? <div className="panel-body row" style={{ color: 'var(--success)' }}><CheckCircle2 size={18} aria-hidden="true" />Nothing needs attention right now.</div>
-          : <div className="attention-list">{open.map(([label, value, tab]) => <a key={label} className="attention-item" href={'/dash?tab=' + tab} onClick={event => { event.preventDefault(); onOpen(tab); }}><AlertTriangle size={16} aria-hidden="true" style={{ color: 'var(--warning)' }} /><span>{label}</span><span className="count">{value}</span></a>)}</div>}
+          : <div className="attention-list">{open.map(([label, value, tab, tone]) => <a key={label} className="attention-item" href={'/dash?tab=' + tab} onClick={event => { event.preventDefault(); onOpen(tab); }}><AlertTriangle size={16} aria-hidden="true" style={{ color: tone === 'danger' ? 'var(--danger)' : 'var(--warning)' }} /><span>{label}</span><span className="count">{value}</span></a>)}</div>}
       </div>
     </section>
   </>;

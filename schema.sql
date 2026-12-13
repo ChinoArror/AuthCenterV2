@@ -288,7 +288,8 @@ CREATE TABLE auth_audit_logs (
     user_agent TEXT,
     success INTEGER NOT NULL,
     detail TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    ip_prefix TEXT
 );
 CREATE INDEX idx_auth_audit_logs_user ON auth_audit_logs(user_id);
 CREATE INDEX idx_auth_audit_logs_event ON auth_audit_logs(event_type, success, created_at);
@@ -439,3 +440,13 @@ ALTER TABLE email_jobs ADD COLUMN sender_name TEXT;
 ALTER TABLE email_jobs ADD COLUMN sender_email TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_email_jobs_dedupe ON email_jobs(dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_email_jobs_due ON email_jobs(status, next_attempt_at);
+
+-- Time-limited dashboard managers (migration 0024).
+CREATE TABLE IF NOT EXISTS admin_delegations (
+  user_id TEXT PRIMARY KEY REFERENCES users(uuid) ON DELETE CASCADE,
+  granted_by TEXT NOT NULL,
+  granted_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  revoked_by TEXT
+);

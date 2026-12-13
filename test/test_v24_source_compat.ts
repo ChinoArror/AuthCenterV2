@@ -91,7 +91,7 @@ test('legacy shared Test Access flow: CLI wire, Preview on and off, scope, quota
     const unbound = await fetch('/api/verify', {headers:auth});
     assert.equal(unbound.status,403, 'test session needs its target app');
     assert.equal((await unbound.json() as any).code,'target_subapp_mismatch');
-    assert.equal((await fetch('/admin/auth/users', {headers:auth})).status,403);
+    assert.equal((await fetch('/admin/auth/register-codes', {headers:auth})).status,403);   // old /admin/auth/users was removed
     assert.equal((await fetch('/admin/apps', {headers:auth})).status,401);
     assert.equal((await fetch(reply.login_url)).status,400);
     const quota = async () => {
@@ -235,7 +235,7 @@ test('password-binding and revoked administrator sessions are rejected outside t
     assert.equal((await post('/api/logout',{}, {cookie,origin:'https://foreign.example.invalid'})).status,403);
     assert.equal((await post('/api/logout',{}, {cookie,origin:'https://auth.example.invalid'})).status,200);
     assert.equal((await fetch('/admin/apps',{headers:auth})).status,401);
-    assert.equal((await fetch('/admin/auth/users',{headers:auth})).status,403);
+    assert.equal((await fetch('/admin/auth/register-codes',{headers:auth})).status,403);
     const cors=await fetch('/api/session',{headers:{origin:'https://foreign.example.invalid'}});
     assert.equal(cors.headers.get('access-control-allow-origin'),null);
   } finally {db.close();}

@@ -1,5 +1,6 @@
 import React from 'react';
-import { ArrowDown, ArrowUp, Plus, Search, Users as UsersIcon } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Plus, Search, ShieldAlert, Users as UsersIcon } from 'lucide-react';
+import { VerifyPanel } from '../SecurityVerify';
 import type { AuthFetch } from './AdminConsole';
 import { askConfirm, toast } from '../ui';
 import { passwordProblem } from '../passwordPolicy';
@@ -8,7 +9,9 @@ import { AdminUserSecurity } from '../AccountSecurityPanels';
 import { EmptyState, Field, PageHeader, Select, Sheet, Skeleton, StatusBadge, creationSources, formatDate, relativeTime } from './kit';
 
 type User = { uuid: string; username: string; name: string; email: string | null; email_verified: boolean | number; role: string; status: string; account_type?: string;
-  creation_source?: string; auth_provider?: string; cookie_expiry_days: number; created_at: string; last_login_at: string | null; avatar_url?: string | null };
+  creation_source?: string; auth_provider?: string; cookie_expiry_days: number; created_at: string; last_login_at: string | null; avatar_url?: string | null;
+  manager_until?: number | null };
+type Access = { scope: 'admin' | 'manager'; manager_until: number | null; user_id: string | null };
 const PAGE = 50;
 
 export default function AdminUsers({ authFetch }: { authFetch: AuthFetch }) {
@@ -21,6 +24,8 @@ export default function AdminUsers({ authFetch }: { authFetch: AuthFetch }) {
   const [page, setPage] = React.useState(0);
   const [selected, setSelected] = React.useState<User | null>(null);
   const [creating, setCreating] = React.useState(false);
+  const [access, setAccess] = React.useState<Access | null>(null);
+  React.useEffect(() => { authFetch('/admin/access').then(r => r.ok ? r.json() : null).then(setAccess).catch(() => setAccess(null)); }, [authFetch]);
   const load = React.useCallback(async () => {
     const res = await authFetch('/admin/users').catch(() => null);
     if (!res?.ok) { setError('Users could not be loaded. Try again.'); return; }
@@ -65,7 +70,7 @@ export default function AdminUsers({ authFetch }: { authFetch: AuthFetch }) {
         <caption className="sr-only">Users</caption>
         <thead><tr>{header('name', 'Name')}<th>Email</th><th>Status</th><th>Origin</th>{header('created_at', 'Created')}{header('last_login_at', 'Last sign-in')}</tr></thead>
         <tbody>{visible.map(u => <tr key={u.uuid} className={selected?.uuid === u.uuid ? 'is-selected' : undefined}>
-          <td><button type="button" className="row-button" onClick={() => setSelected(u)}><span>{u.name}</span><span className="subtle-text">@{u.username}{u.role === 'admin' ? ' · administrator' : ''}</span></button></td>
+          <td><button type="button" className="row-button" onClick={() => setSelected(u)}><span>{u.name}</span><span className="subtle-text">@{u.username}{u.role === 'admin' ? ' · administrator' : u.manager_until ? ' · manager' : ''}</span></button></td>
           <td><div className="cell-main"><span className="truncate" style={{ maxWidth: '18rem' }} title={u.email ?? ''}>{u.email || '—'}</span>{u.email && !u.email_verified && <span style={{ color: 'var(--warning)' }}>Not verified</span>}</div></td>
           <td><StatusBadge status={u.status} /></td>
           <td className="subtle-text">{creationSources[u.creation_source || 'unrecorded'] ?? u.creation_source}</td>
@@ -75,12 +80,79 @@ export default function AdminUsers({ authFetch }: { authFetch: AuthFetch }) {
         <div className="table-foot"><span>{page * PAGE + 1}–{Math.min(rows.length, page * PAGE + PAGE)} of {rows.length}{rows.length !== users.length ? ` (filtered from ${users.length})` : ''}</span>
           <span className="row"><button type="button" className="btn btn-secondary btn-sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><button type="button" className="btn btn-secondary btn-sm" disabled={(page + 1) * PAGE >= rows.length} onClick={() => setPage(page + 1)}>Next</button></span></div>
       </div>}
-    <UserSheet user={selected} authFetch={authFetch} onClose={() => setSelected(null)} onChanged={load} />
+    <UserSheet user={selected} authFetch={authFetch} access={access} onClose={() => setSelected(null)} onChanged={load} />
     <CreateUser open={creating} authFetch={authFetch} onClose={() => setCreating(false)} onCreated={async (uuid) => { setCreating(false); await load(); setQuery(''); toast('Account created.'); setSelected(prev => prev); const fresh = await authFetch('/admin/users').then(r => r.json()).catch(() => []); setSelected(fresh.find((u: User) => u.uuid === uuid) ?? null); }} />
   </>;
 }
 
-function UserSheet({ user, authFetch, onClose, onChanged }: { user: User | null; authFetch: AuthFetch; onClose: () => void; onChanged: () => Promise<void> }) {
+const MANAGER_DAYS = [1, 7, 14, 30];
+
+/** Dashboard access for a person: time-limited manager (granted only by an administrator, after "Verify it's you"). */
+function ManagerAccess({ user, authFetch, access, onChanged }: { user: User; authFetch: AuthFetch; access: Access | null; onChanged: () => Promise<void> }) {
+  const [days, setDays] = React.useState(7);
+  const [step, setStep] = React.useState<'warn' | 'verify'>('warn');
+  const [busy, setBusy] = React.useState(false);
+  const anchor = React.useRef<HTMLButtonElement>(null);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const canManage = access?.scope === 'admin';
+  const place = () => {
+    const a = anchor.current?.getBoundingClientRect(); const p = panel.current;
+    if (!a || !p) return;
+    const width = Math.min(380, window.innerWidth - 16);
+    p.style.width = width + 'px';
+    p.style.left = Math.max(8, Math.min(a.right - width, window.innerWidth - width - 8)) + 'px';
+    const below = window.innerHeight - a.bottom > p.offsetHeight + 12;
+    p.style.top = (below ? a.bottom + 8 : Math.max(8, a.top - p.offsetHeight - 8)) + 'px';
+  };
+  const openPanel = () => { setStep('warn'); panel.current?.showPopover?.(); requestAnimationFrame(place); };
+  const closePanel = () => { try { panel.current?.hidePopover?.(); } catch { /* already closed */ } };
+  const grant = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await authFetch('/admin/managers', { method: 'POST', body: JSON.stringify({ user_id: user.uuid, days }) });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 403 && body.code === 'reauth_required') { setStep('verify'); requestAnimationFrame(place); return; }
+      if (!res.ok) throw new Error(body.error || 'The change could not be made.');
+      closePanel(); toast(`${user.name} is a manager for ${days} day${days === 1 ? '' : 's'}.`); await onChanged();
+    } catch (e: any) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  const revoke = async () => {
+    if (!await askConfirm(`${user.name} loses access to this dashboard now.`, { title: 'End manager access?', confirmLabel: 'End access', tone: 'danger' })) return;
+    const res = await authFetch(`/admin/managers/${user.uuid}/revoke`, { method: 'POST' });
+    if (!res.ok) { toast('Manager access could not be ended.', 'error'); return; }
+    toast('Manager access ended.'); await onChanged();
+  };
+  if (user.role === 'admin') return <div className="kv-row"><span>Dashboard access</span><span>Administrator account</span></div>;
+  return <div className="subtle-box">
+    <div className="kv-row"><span>Dashboard access</span>
+      <span>{user.manager_until ? <>Manager until {formatDate(user.manager_until)}</> : 'None'}</span></div>
+    {canManage && <div className="row" style={{ justifyContent: 'flex-end' }}>
+      {user.manager_until
+        ? <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => void revoke()}>End manager access</button>
+        : <button ref={anchor} type="button" className="btn btn-secondary btn-sm" disabled={user.status !== 'active'} onClick={openPanel}><ShieldAlert size={14} aria-hidden="true" />Transfer to manager</button>}
+    </div>}
+    <div ref={panel} popover="auto" className="popover manager-popover" role="dialog" aria-label="Transfer to manager">
+      {step === 'warn' ? <div className="stack-sm">
+        <div className="callout" data-tone="danger" role="alert"><AlertTriangle size={18} aria-hidden="true" /><div className="callout-body">
+          <strong>High-risk change.</strong> A manager can use this dashboard to view and change accounts, Apps and settings. Managers cannot delete anything,
+          grant managers or change security and AI-agent policy, and they stay ordinary users in every App. Every action is recorded in the System audit.
+          Only do this for someone you trust.</div></div>
+        <Field label="Manager access ends after">{({ id }) => <Select<number> id={id} label="Manager access ends after" value={days} onChange={setDays}
+          options={MANAGER_DAYS.map(d => ({ value: d, label: d === 1 ? '1 day' : `${d} days` }))} />}</Field>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={closePanel}>Cancel</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void grant()}>Verify it’s you and confirm</button>
+        </div>
+      </div> : <div className="stack-sm">
+        <p className="subtle-text">Verify it’s you to make {user.name} a manager for {days === 1 ? '1 day' : `${days} days`}.</p>
+        <VerifyPanel api="/admin/verify" request={authFetch as any} onVerified={() => void grant()} onCancel={closePanel} />
+      </div>}
+    </div>
+  </div>;
+}
+
+function UserSheet({ user, authFetch, access, onClose, onChanged }: { user: User | null; authFetch: AuthFetch; access: Access | null; onClose: () => void; onChanged: () => Promise<void> }) {
   const [tab, setTab] = React.useState<'profile' | 'security'>('profile');
   const [busy, setBusy] = React.useState(false);
   const [password, setPassword] = React.useState<string | null>(null);
@@ -120,13 +192,14 @@ function UserSheet({ user, authFetch, onClose, onChanged }: { user: User | null;
       <button type="button" className="tab" role="tab" aria-selected={tab === 'profile'} onClick={() => setTab('profile')}>Profile and account</button>
       <button type="button" className="tab" role="tab" aria-selected={tab === 'security'} onClick={() => setTab('security')}>Devices and security</button></nav>}
     footer={tab === 'profile' ? <>
-      <button type="button" className="btn btn-danger-ghost" disabled={busy || user.role === 'admin'} onClick={() => void remove()}>Delete account</button>
+      {access?.scope !== 'manager' && <button type="button" className="btn btn-danger-ghost" disabled={busy || user.role === 'admin'} onClick={() => void remove()}>Delete account</button>}
       <span style={{ marginRight: 'auto' }} />
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void togglePause()}>{user.status === 'active' ? 'Pause account' : 'Continue account'}</button>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setPassword('')}>Set a password</button>
     </> : undefined}>
     {tab === 'profile' ? <>
-      <div className="row"><StatusBadge status={user.status} /><StatusBadge status={user.role} />{user.account_type === 'beta' && <StatusBadge status="beta" label="Beta account" />}</div>
+      <div className="row"><StatusBadge status={user.status} /><StatusBadge status={user.role} />{user.manager_until && <StatusBadge status="elevated" label="Manager" />}{user.account_type === 'beta' && <StatusBadge status="beta" label="Beta account" />}</div>
+      <ManagerAccess user={user} authFetch={authFetch} access={access} onChanged={onChanged} />
       <div className="subtle-box">
         <div className="kv-row"><span>Email</span><span>{user.email || 'None'}{user.email ? (user.email_verified ? ' · verified' : ' · not verified') : ''}</span></div>
         <div className="kv-row"><span>Account created</span><span>{formatDate(user.created_at)}</span></div>

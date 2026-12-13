@@ -1,9 +1,20 @@
+/**
+ * Whether a session token may use the administration console: administrators (role 'admin') and managers (ordinary
+ * users with an active, time-limited delegation, which only the server can confirm).
+ */
+export async function hasConsoleAccess(data: any): Promise<boolean> {
+  if (!data?.ok || !data.token) return false;
+  if (data.user?.role === 'admin' || data.role === 'admin') return true;
+  const res = await fetch('/admin/access', { headers: { Authorization: `Bearer ${data.token}` }, credentials: 'include' }).catch(() => null);
+  return Boolean(res?.ok);
+}
+
 export async function renewAdminAccess() {
   const response = await fetch('/api/auth/session/continue', {
     method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}',
   });
   const data = response.ok ? await response.json().catch(() => null) : null;
-  if (!data?.ok || data.user?.role !== 'admin' || !data.token) return null;
+  if (!await hasConsoleAccess(data)) return null;
   const header = `Bearer ${data.token}`;
   localStorage.setItem('sso_admin_auth', header);
   return header;

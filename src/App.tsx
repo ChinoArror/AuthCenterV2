@@ -16,7 +16,6 @@ import PrivacyPolicy from './PrivacyPolicy';
 import { trackGoogleAnalyticsPageView } from './googleAnalytics';
 import AdminConsole from './admin/AdminConsole';
 import {
-  AdminSecurityPage,
   EmailLoginPage,
   MfaChallengePage,
   ForgotPasswordPage,
@@ -74,7 +73,7 @@ export default function App() {
       <Route path="/dev/:name" element={<TestIdentityDevPage />} />
       <Route path="/preview" element={<TestIdentityPreview />} />
       <Route path="/admin/passkey" element={<Navigate to="/dash?tab=my-security" replace />} />
-      <Route path="/admin/security" element={<AdminSecurityPage />} />
+      <Route path="/admin/security" element={<Navigate to="/dash?tab=audit" replace />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/login" element={<EmailLoginPage />} />
       <Route path="/accounts/choose" element={<AccountChooser />} />
