@@ -286,17 +286,17 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
         </dl></section>}
       <section className="settings-card ua-card">
         <div className="ua-card-head mcp-app-head"><div><h2>MCP resources</h2><p>Each SubApp MCP endpoint is a protected resource. Approve capability manifests before they take effect.</p></div>
-          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'resource' })}><Plus size={16} aria-hidden="true" /> Add resource</button></div>
+          <button type="button" className="btn btn-secondary" onClick={() => setSheet({ kind: 'resource' })}><Plus size={16} aria-hidden="true" /> Add resource</button></div>
         {!(data.v2_apps ?? []).length && <p className="mcp-muted mcp-pad">Register a V2 App first. MCP is available for V2 Apps only.</p>}
         <table className="mcp-table"><thead><tr><th>App</th><th>Resource</th><th>Status</th><th>Revision</th><th>Active grants</th><th>Pending</th><th /></tr></thead>
           <tbody>{data.resources.map((r: any) => (
             <React.Fragment key={r.resource_id}>
               <tr><td>{r.app_name ?? r.app_id}</td><td><code>{r.resource_uri}</code></td><td>{r.status}</td><td>{r.active_revision ?? '—'}</td><td>{r.active_grants}</td><td>{r.pending_revisions}</td>
                 <td className="mcp-row-actions">
-                  <button type="button" className="ui-button-ghost" aria-label={'Edit ' + r.resource_uri} onClick={() => setSheet({ kind: 'resource', initial: r })}><Pencil size={14} aria-hidden="true" /> Edit</button>
-                  <button type="button" className="ui-button-ghost" onClick={() => void showRevisions(r.resource_id)}>Revisions</button>
-                  {['draft', 'suspended'].includes(r.status) && r.active_revision && <button type="button" className="ui-button-secondary" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'active' }).then(load).catch(e => toast(e.message === 'privacy_policy_required' ? 'Add the App’s privacy policy first.' : e.message, 'error'))}>Activate</button>}
-                  {r.status === 'active' && <button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'suspended' }).then(load).catch(e => toast(e.message, 'error'))}>Suspend</button>}
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label={'Edit ' + r.resource_uri} onClick={() => setSheet({ kind: 'resource', initial: r })}><Pencil size={14} aria-hidden="true" /> Edit</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void showRevisions(r.resource_id)}>Revisions</button>
+                  {['draft', 'suspended'].includes(r.status) && r.active_revision && <button type="button" className="btn btn-secondary btn-sm" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'active' }).then(load).catch(e => toast(e.message === 'privacy_policy_required' ? 'Add the App’s privacy policy first.' : e.message, 'error'))}>Activate</button>}
+                  {r.status === 'active' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => post('/admin/mcp/resources', { app_id: r.app_id, resource_uri: r.resource_uri, display_name: r.display_name, status: 'suspended' }).then(load).catch(e => toast(e.message, 'error'))}>Suspend</button>}
                 </td></tr>
               {revisions[r.resource_id] && <tr><td colSpan={7}>
                 {revisions[r.resource_id].map((rev: any) => (
@@ -306,8 +306,8 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
                     {rev.validation?.warnings?.length > 0 && <p className="mcp-muted">Warnings: {rev.validation.warnings.join(', ')}</p>}
                     <p className="mcp-muted">Added: {(rev.diff?.added ?? []).join(', ') || '—'} · Material (re-approval needed): {(rev.diff?.material ?? []).join(', ') || '—'} · New tools: {(rev.diff?.tools_added ?? []).join(', ') || '—'}</p>
                     {rev.state === 'submitted' && <div className="mcp-actions">
-                      <button type="button" className="ui-button-secondary" onClick={() => post(`/admin/mcp/resources/${r.resource_id}/revisions/${rev.revision}/decision`, { decision: 'reject' }).then(() => { load(); void showRevisions(r.resource_id); })}>Reject</button>
-                      <button type="button" className="ui-button-primary" onClick={() => post(`/admin/mcp/resources/${r.resource_id}/revisions/${rev.revision}/decision`, { decision: 'approve' }).then(() => { toast('Revision activated.'); load(); void showRevisions(r.resource_id); })}>Approve and activate</button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => post(`/admin/mcp/resources/${r.resource_id}/revisions/${rev.revision}/decision`, { decision: 'reject' }).then(() => { load(); void showRevisions(r.resource_id); })}>Reject</button>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => post(`/admin/mcp/resources/${r.resource_id}/revisions/${rev.revision}/decision`, { decision: 'approve' }).then(() => { toast('Revision activated.'); load(); void showRevisions(r.resource_id); })}>Approve and activate</button>
                     </div>}
                   </div>
                 ))}
@@ -318,7 +318,7 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
 
       <section className="settings-card ua-card">
         <div className="ua-card-head mcp-app-head"><div><h2>Authorization policy</h2><p>Defaults apply to new consents. Shorter limits also apply to existing grants; longer limits never apply retroactively.</p></div>
-          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'policy' })}><Pencil size={16} aria-hidden="true" /> Edit policy</button></div>
+          <button type="button" className="btn btn-secondary" onClick={() => setSheet({ kind: 'policy' })}><Pencil size={16} aria-hidden="true" /> Edit policy</button></div>
         <dl className="mcp-facts mcp-pad">
           <div><dt>Access token</dt><dd>{policy.access_ttl / 60} minutes</dd></div>
           <div><dt>Standard inactivity</dt><dd>{days(policy.std_idle)} days</dd></div><div><dt>Standard maximum</dt><dd>{days(policy.std_max)} days</dd></div>
@@ -329,13 +329,13 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
 
       <section className="settings-card ua-card">
         <div className="ua-card-head mcp-app-head"><div><h2>Known AI clients</h2><p>Official vendor metadata. Only these entries show a vendor or product name; local apps always show the official-source notice.</p></div>
-          <button type="button" className="ui-button-secondary" onClick={() => setSheet({ kind: 'client' })}><Plus size={16} aria-hidden="true" /> Add known client</button></div>
-        <div className="mcp-actions mcp-pad"><button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/known-clients/import-icons', {}).then(() => { toast('Icons imported from official client metadata where published.'); load(); }).catch(e => toast(e.message, 'error'))}>Import icons from official metadata</button></div>
+          <button type="button" className="btn btn-secondary" onClick={() => setSheet({ kind: 'client' })}><Plus size={16} aria-hidden="true" /> Add known client</button></div>
+        <div className="mcp-actions mcp-pad"><button type="button" className="btn btn-ghost btn-sm" onClick={() => post('/admin/mcp/known-clients/import-icons', {}).then(() => { toast('Icons imported from official client metadata where published.'); load(); }).catch(e => toast(e.message, 'error'))}>Import icons from official metadata</button></div>
         <table className="mcp-table"><thead><tr><th>Icon</th><th>Product</th><th>Vendor</th><th>Kind</th><th>Client ID</th><th>Status</th><th /></tr></thead>
           <tbody>{data.known_clients.map((k: any) => <tr key={k.client_id}>
             <td>{k.icon_url ? <Thumb src={k.icon_url} label={k.product_name + ' icon'} onOpen={() => setViewing({ src: k.icon_url, title: k.product_name })} /> : <span className="mcp-thumb mcp-thumb--empty" title="No icon">{String(k.product_name || '?').slice(0, 1)}</span>}</td>
             <td>{k.product_name}</td><td>{k.vendor_name}</td><td>{k.client_kind}</td><td><code>{k.client_id}</code></td><td>{k.status}</td>
-            <td className="mcp-row-actions"><button type="button" className="ui-button-ghost" aria-label={'Edit ' + k.product_name} onClick={() => setSheet({ kind: 'client', initial: k })}><Pencil size={14} aria-hidden="true" /> Edit</button>
+            <td className="mcp-row-actions"><button type="button" className="btn btn-ghost btn-sm" aria-label={'Edit ' + k.product_name} onClick={() => setSheet({ kind: 'client', initial: k })}><Pencil size={14} aria-hidden="true" /> Edit</button>
               <IconUpload label={'Upload icon for ' + k.product_name} onFile={async (dataUrl) => { await post('/admin/mcp/known-clients/icon', { client_id: k.client_id, icon_png: dataUrl }, 'PUT'); toast('Icon saved.'); load(); }} /></td></tr>)}</tbody></table>
         {viewing && <Modal open title={viewing.title + ' icon'} onClose={() => setViewing(null)}><div className="mcp-icon-preview"><img src={viewing.src} alt={viewing.title + ' icon'} /></div></Modal>}
       </section>
@@ -348,8 +348,8 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
           <tbody>{data.clients.map((cl: any) => <tr key={cl.client_id}><td>{cl.claimed_name}<div className="mcp-muted"><code>{cl.client_id}</code></div></td><td>{cl.registration}</td>
             <td>{cl.trust_override ?? '—'}</td><td>{cl.active_grants}</td><td>{date(cl.last_used_at)}</td>
             <td>{cl.trust_override === 'blocked'
-              ? <button type="button" className="ui-button-ghost" onClick={() => post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: null }).then(load)}>Unblock</button>
-              : <button type="button" className="ui-button-danger" onClick={async () => { if (await askConfirm('Block this client and remove all of its grants?', { tone: 'danger', confirmLabel: 'Block' })) post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: 'blocked', reason: 'admin' }).then(load); }}>Block</button>}</td></tr>)}</tbody></table>
+              ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: null }).then(load)}>Unblock</button>
+              : <button type="button" className="btn btn-danger-ghost btn-sm" onClick={async () => { if (await askConfirm('Block this client and remove all of its grants?', { tone: 'danger', confirmLabel: 'Block' })) post('/admin/mcp/clients/tier', { client_id: cl.client_id, override: 'blocked', reason: 'admin' }).then(load); }}>Block</button>}</td></tr>)}</tbody></table>
       </section>
 
       <section className="settings-card ua-card">
@@ -357,25 +357,25 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
         <table className="mcp-table"><thead><tr><th>App</th><th>Client</th><th>Status</th><th>Created</th><th>Last used</th><th>Expires</th><th /></tr></thead>
           <tbody>{data.grants.map((g: any) => <tr key={g.grant_id}><td>{g.app_id}</td><td><code>{g.client_id}</code></td><td>{g.status}{g.status_reason ? ` (${g.status_reason})` : ''}</td>
             <td>{date(g.created_at)}</td><td>{date(g.last_meaningful_activity_at)}</td><td>{date(g.authorized_expires_at)}</td>
-            <td>{['active', 'suspended'].includes(g.status) && <button type="button" className="ui-button-ghost" onClick={async () => { if (await askConfirm('Revoke this grant?', { tone: 'danger', confirmLabel: 'Revoke' })) post('/admin/mcp/grants/revoke', { grant_id: g.grant_id }).then(load); }}>Revoke</button>}</td></tr>)}</tbody></table>
+            <td>{['active', 'suspended'].includes(g.status) && <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { if (await askConfirm('Revoke this grant?', { tone: 'danger', confirmLabel: 'Revoke' })) post('/admin/mcp/grants/revoke', { grant_id: g.grant_id }).then(load); }}>Revoke</button>}</td></tr>)}</tbody></table>
       </section>
       <Sheet open={sheet?.kind === 'resource'} busy={busy} onClose={() => setSheet(null)}
         title={sheet?.kind === 'resource' && sheet.initial ? 'Edit MCP resource' : 'Add MCP resource'}
         description="The App's MCP endpoint. Its manifest is submitted by the App and approved in the Revisions list."
-        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-resource-form" className="ui-button-primary" disabled={busy}>Save resource</button></>}>
+        footer={<><button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-resource-form" className="btn btn-primary" disabled={busy}>Save resource</button></>}>
         {sheet?.kind === 'resource' && <AddResource formId="mcp-resource-form" apps={data.v2_apps ?? []} initial={sheet.initial}
           onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/resources', body); toast('Resource saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
       </Sheet>
       <Sheet open={sheet?.kind === 'policy'} busy={busy} onClose={() => setSheet(null)} title="Authorization policy"
         description="Hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days."
-        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-policy-form" className="ui-button-primary" disabled={busy}>Save policy</button></>}>
+        footer={<><button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-policy-form" className="btn btn-primary" disabled={busy}>Save policy</button></>}>
         {sheet?.kind === 'policy' && <PolicyForm formId="mcp-policy-form" policy={policy}
           onSave={async (next) => { setBusy(true); try { await post('/admin/mcp/policy', { ...next, expected_version: policy.version }, 'PUT'); toast('Policy saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
       </Sheet>
       <Sheet open={sheet?.kind === 'client'} busy={busy} onClose={() => setSheet(null)}
         title={sheet?.kind === 'client' && sheet.initial ? 'Edit known client' : 'Add known client'}
         description="Use only values published by the vendor: its Client ID Metadata Document, official download page and documentation."
-        footer={<><button type="button" className="ui-button-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-client-form" className="ui-button-primary" disabled={busy}>Save known client</button></>}>
+        footer={<><button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-client-form" className="btn btn-primary" disabled={busy}>Save known client</button></>}>
         {sheet?.kind === 'client' && <KnownClientForm formId="mcp-client-form" initial={sheet.initial}
           onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
       </Sheet>
@@ -457,7 +457,7 @@ function readPng(file: File) {
 function IconUpload({ label, onFile }: { label: string; onFile: (dataUrl: string) => Promise<void> }) {
   const input = React.useRef<HTMLInputElement>(null);
   return <>
-    <button type="button" className="ui-button-ghost" aria-label={label} onClick={() => input.current?.click()}><Upload size={14} aria-hidden="true" /> Upload PNG</button>
+    <button type="button" className="btn btn-ghost btn-sm" aria-label={label} onClick={() => input.current?.click()}><Upload size={14} aria-hidden="true" /> Upload PNG</button>
     <input ref={input} type="file" accept="image/png" hidden onChange={async (e) => {
       const file = e.target.files?.[0]; e.target.value = '';
       if (!file) return;
@@ -498,14 +498,14 @@ export function AppProfileCard({ appId }: { appId: string }) {
           {shown ? <Thumb src={shown} size={56} label="App icon" onOpen={() => setViewing(true)} /> : <span className="mcp-app-icon" aria-hidden="true">{appId.slice(0, 1).toUpperCase()}</span>}
           <IconUpload label="Upload App icon" onFile={async (dataUrl) => setIcon(dataUrl)} />
           {icon !== undefined && <span className="mcp-muted">{icon ? 'New icon selected; save to apply.' : 'Icon will be removed when you save.'}</span>}
-          {shown && <button type="button" className="ui-button-ghost" onClick={() => setIcon(null)}>Remove</button>}
+          {shown && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setIcon(null)}>Remove</button>}
         </div>
         <label><span>Privacy policy URL <a href={PRIVACY_REQUIREMENTS_URL} target="_blank" rel="noopener" className="mcp-learn">Learn more</a></span>
           <input name="privacy_url" type="url" defaultValue={profile.privacy_url ?? ''} placeholder="https://app.example/privacy (required for MCP)" /></label>
         <label>Homepage URL (optional)<input name="homepage_url" type="url" defaultValue={profile.homepage_url ?? ''} /></label>
         <label>Terms of Service URL (optional)<input name="terms_url" type="url" defaultValue={profile.terms_url ?? ''} /></label>
         <label>Short description (optional)<input name="description" maxLength={300} defaultValue={profile.description ?? ''} /></label>
-        <button type="submit" className="ui-button-primary" disabled={busy}>Save profile</button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Save profile</button>
       </form>
       {viewing && shown && <Modal open title="App icon" onClose={() => setViewing(false)}><div className="mcp-icon-preview"><img src={shown} alt="App icon" /></div></Modal>}
     </section>

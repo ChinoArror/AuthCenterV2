@@ -83,6 +83,4 @@
 .mcp-thumb:hover { border-color: var(--primary, currentColor); }
 .mcp-thumb:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
 .mcp-thumb--empty { width: 32px; height: 32px; cursor: default; font-weight: 700; font-size: .85rem; color: color-mix(in oklab, currentColor 55%, transparent); }
-/* Buttons with an icon in the MCP admin page: icon and label on one line. */
-.mcp-admin :is(.ui-button-ghost, .ui-button-secondary, .ui-button-primary, .ui-button-danger) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mcp-admin .mcp-app-head > button { flex: none; }
