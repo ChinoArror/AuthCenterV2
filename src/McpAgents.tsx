@@ -9,7 +9,7 @@ import { Modal } from './ui';
 import { askConfirm, toast } from './ui';
 import { useThemeMode } from './theme';
 import { VerifyPanel, userRequester } from './SecurityVerify';
-import { SuccessScreen, successThemeFor } from './SuccessScreen';
+import { SuccessScreen } from './SuccessScreen';
 import './mcp.css';
 
 type ClientDisplay = { client_id: string; tier: string; title: string; vendor: string | null; claimed_name: string; domain: string | null;
@@ -130,8 +130,8 @@ export function McpConsentPage() {
   }, [details]);
 
   if (allowed && details) {
-    return <SuccessScreen theme={successThemeFor(details.client)} title="Authentication successful."
-      message={<>You can close this tab and return to {details.client.title}.</>}
+    return <SuccessScreen
+      message={<>You can now close this tab and return to {details.client.title}.</>}
       action={<>You should be redirected back to {details.client.title}. <a href={allowed}>Click here</a> if that does not happen.</>} />;
   }
 
@@ -240,7 +240,7 @@ export function McpVerifyPage() {
     <div data-theme={theme} className="dashboard-theme mcp-page">
       <main className="mcp-consent mcp-verify settings-card ua-card" id="main">
         <h1>Verify it’s you</h1>
-        {done ? <SuccessScreen title="Authentication successful." message="You can close this window and return to the permission request."
+        {done ? <SuccessScreen message="You can now close this window and return to the permission request."
           action={<button type="button" onClick={() => window.close()}>Close window</button>} /> : <>
           <p className="mcp-muted">Some permissions need 2-step verification. Confirm with your passkey, authenticator app or email code. Nothing else changes.</p>
           <VerifyPanel api="/api/user/verify" stateQuery="?purpose=second_factor" request={userRequester} onVerified={finish} onCancel={() => window.close()} />
