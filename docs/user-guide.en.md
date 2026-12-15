@@ -110,6 +110,10 @@ You can stay signed in to up to five accounts in one browser. Open the avatar me
 - Choose an account in the list to switch. No password is needed; the page you were on stays open for the new account.
 - **Manage your Aryuki account** opens the account pages.
 
+Each account stays signed in for up to 7 days after you last proved it's you: signing in, or confirming with your password, an email code, a passkey or 2-step verification. Each confirmation starts the 7 days again. After that, sign in to that account again.
+
+When you connect an AI app, you choose which account to connect, and the permission page shows that account. Select **Use another account** to switch or to sign in to a different one.
+
 Two tabs can show two different accounts at once. **Default** marks the account other Apps use; choosing an account in the menu makes it the default. Accounts never merge data, and an App open in another tab notices the switch and asks you to continue with the new account.
 
 ### Account addresses {#account-addresses}

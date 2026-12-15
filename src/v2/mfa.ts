@@ -7,6 +7,7 @@ import { sealEmailJob, openEmailJob } from '../emailJobPayload';
 import { resolveAppCallback } from '../appCallback';
 import { generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { requireTrust, identityFromSession, recordVerification } from '../trust';
+import { extendSessionAfterVerification } from '../durableSession';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 
 const encoder = new TextEncoder();
@@ -407,6 +408,7 @@ export function registerMfa(app: Hono<any>, deps: MfaDeps) {
           db.prepare("DELETE FROM admin_mfa_enrollments WHERE id = 'admin'"),
         ]);
         await recordVerification(db, sessionId, 'admin', 'totp');
+        await extendSessionAfterVerification(c, sessionId, 'admin').catch(() => null);
         await audit(c, 'admin', 'admin_mfa_authenticator_set');
         return c.json({ ok: true, enabled: true }, 200, headers);
       }
@@ -481,6 +483,7 @@ export function registerMfa(app: Hono<any>, deps: MfaDeps) {
       ...(recovery ? recovery.statements : []),
       ...revokeOthers(db, userId, sessionId),
     ]);
+    await extendSessionAfterVerification(c, sessionId, userId).catch(() => null);
     await audit(c, userId, 'mfa_enabled', { method: [m.passkey ? 'passkey' : '', m.authenticator ? 'authenticator' : '', m.email_otp ? 'email' : ''].filter(Boolean).join('+') });
     if (legacy) deps.clear(c);
     return c.json({ ok: true, enabled: true, recovery_codes: recovery?.codes || [] }, 200, headers);

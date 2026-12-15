@@ -221,7 +221,7 @@ function normalizePermissionConfig(input: any) {
     })).filter((permission: any) => permission.app_id)
     : [];
   return {
-    cookie_expiry_days: Math.max(1, Number(input?.cookie_expiry_days || 7)),
+    cookie_expiry_days: Math.min(7, Math.max(1, Number(input?.cookie_expiry_days || 7))),
     permissions,
   };
 }

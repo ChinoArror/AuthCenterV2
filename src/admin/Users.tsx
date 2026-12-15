@@ -230,7 +230,7 @@ function CreateUser({ open, authFetch, onClose, onCreated }: { open: boolean; au
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{1,31}$/.test(form.username)) e.username = '2–32 characters: letters, digits, dot, dash or underscore.';
     if (!form.name.trim()) e.name = 'Enter the person’s name.';
     const problem = passwordProblem(form.password); if (problem) e.password = problem;
-    if (!(form.cookie_expiry_days >= 1 && form.cookie_expiry_days <= 365)) e.days = 'Enter 1–365 days.';
+    if (!(form.cookie_expiry_days >= 1 && form.cookie_expiry_days <= 7)) e.days = 'Enter 1–7 days.';
     setErrors(e); if (Object.keys(e).length) return;
     setBusy(true);
     try {
@@ -247,7 +247,7 @@ function CreateUser({ open, authFetch, onClose, onCreated }: { open: boolean; au
       <Field label="Full name" hint="Shown in the account menu and to Apps." required error={errors.name}>{({ id, describedBy, invalid }) => <input id={id} className="input" autoComplete="off" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} aria-describedby={describedBy} aria-invalid={invalid} autoFocus />}</Field>
       <Field label="Username" hint="Used to sign in, for example “riley”. 2–32 characters." required error={errors.username}>{({ id, describedBy, invalid }) => <input id={id} className="input mono" autoComplete="off" spellCheck={false} value={form.username} onChange={e => setForm({ ...form, username: e.target.value.trim() })} aria-describedby={describedBy} aria-invalid={invalid} />}</Field>
       <Field label="Initial password" hint="At least 8 characters with letters and numbers. Share it securely." required error={errors.password}>{({ id, describedBy, invalid }) => <><input id={id} className="input" type="text" autoComplete="new-password" spellCheck={false} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} aria-describedby={describedBy} aria-invalid={invalid} /><PasswordStrength password={form.password} /></>}</Field>
-      <Field label="Stay signed in for (days)" hint="How long a sign-in lasts on a browser before asking again. Default 7." required error={errors.days}>{({ id, describedBy, invalid }) => <input id={id} className="input" type="number" min={1} max={365} style={{ maxWidth: '8rem' }} value={form.cookie_expiry_days} onChange={e => setForm({ ...form, cookie_expiry_days: Number(e.target.value) })} aria-describedby={describedBy} aria-invalid={invalid} />}</Field>
+      <Field label="Stay signed in for (days)" hint="Counted from the last time the person proved who they are (password, email code, passkey or 2-step). 1–7 days; default 7." required error={errors.days}>{({ id, describedBy, invalid }) => <input id={id} className="input" type="number" min={1} max={7} style={{ maxWidth: '8rem' }} value={form.cookie_expiry_days} onChange={e => setForm({ ...form, cookie_expiry_days: Number(e.target.value) })} aria-describedby={describedBy} aria-invalid={invalid} />}</Field>
       <button type="submit" hidden />
     </form>
   </Sheet>;

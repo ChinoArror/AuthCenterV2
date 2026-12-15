@@ -8,7 +8,9 @@ import { recordVerification, signInProof } from './trust';
 import { assessRisk, restrictionFor } from './risk';
 
 const ACCESS_MAX = 3600;
-const REFRESH_MAX = 30 * 86400;
+// A session lasts at most 7 days from the most recent identity check (sign-in, password, email code, passkey or 2-step).
+export const SESSION_MAX_DAYS = 7;
+const REFRESH_MAX = SESSION_MAX_DAYS * 86400;
 const accountsAudience = 'auth-center';
 
 export function sessionIssuer(c: any) {
@@ -115,6 +117,36 @@ export async function issueDurableSession(c: any, user: any, payload: any, appId
   setRefreshCookie(c, refresh, ttl);
   setAccessCookie(c, token);
   return { token, sessionId };
+}
+
+/**
+ * Restarts a session's lifetime after the person proves who they are inside it (password, email code, passkey or
+ * 2-step). The new end is that moment plus the account's session length, at most 7 days; it never shortens a session
+ * and never revives an ended one.
+ */
+export async function extendSessionAfterVerification(c: any, sessionId: string, userId: string) {
+  if (!sessionId) return;
+  const admin = userId === 'admin';
+  const account: any = admin ? null : await c.env.DB.prepare('SELECT cookie_expiry_days FROM users WHERE uuid = ?').bind(userId).first();
+  const ttl = refreshSeconds(c, admin ? Number(c.env.ADMIN_COOKIE_EXPIRY_DAYS || SESSION_MAX_DAYS) : account?.cookie_expiry_days);
+  const now = new Date().toISOString();
+  const until = new Date(Date.now() + ttl * 1000).toISOString();
+  const table = admin ? 'admin_auth_sessions' : 'auth_sessions';
+  const result = await c.env.DB.prepare(`UPDATE ${table} SET expires_at = ? WHERE id = ? ${admin ? '' : 'AND user_id = ?'}
+      AND revoked_at IS NULL AND expires_at > ? AND expires_at < ?`)
+    .bind(until, sessionId, ...(admin ? [] : [userId]), now, until).run();
+  if (!Number(result.meta?.changes || 0)) return;
+  if (!admin) {
+    await c.env.DB.prepare('UPDATE user_sessions SET expires_at = ? WHERE session_id = ? AND uuid = ? AND revoked_at IS NULL')
+      .bind(until, sessionId, userId).run();
+  }
+  // The browser's refresh cookie for this session must live as long as the session itself.
+  const refresh = getCookie(c, 'auth_refresh');
+  if (!refresh) return;
+  const hash = await hashRefresh(c, refresh);
+  const own = await c.env.DB.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND (refresh_token_hash = ? OR previous_refresh_token_hash = ?)`)
+    .bind(sessionId, hash, hash).first();
+  if (own) setRefreshCookie(c, refresh, ttl);
 }
 
 export async function findRefreshSession(c: any) {

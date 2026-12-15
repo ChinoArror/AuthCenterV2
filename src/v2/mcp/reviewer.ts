@@ -2,6 +2,7 @@
 // A test identity may authorize MCP clients only when an administrator enabled it for MCP, only for its permitted
 // Apps, with scopes filtered by its data scope, and never beyond its own validity. Test identities have no rows in
 // `users`, so they can never reach real account data; SubApps see their identity ID as `sub`.
+import { signedInAccountCount } from '../../multiAccount';
 import type { Context as HonoContext, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie } from 'hono/cookie';
@@ -93,7 +94,10 @@ export function registerReviewer(app: Hono<{ Bindings: any; Variables: any }>) {
   app.post('/oauth/sign-in/account', bodyLimit({ maxSize: 4096 }), async c => {
     const form = new URLSearchParams(await c.req.text());
     const resume = form.get('continue') || '';
-    if (!resume.startsWith('/oauth/authorize?') || !await createLoginIntent(c, resume)) return c.text('Start again from your AI app.', 400);
+    if (!resume.startsWith('/oauth/authorize?') || !validAuthorizeResume(resume)) return c.text('Start again from your AI app.', 400);
+    // Other accounts still signed in on this browser: offer them (the chooser also has "Sign in to another account").
+    if (await signedInAccountCount(c) > 0) return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resume }), 303);
+    if (!await createLoginIntent(c, resume)) return c.text('Start again from your AI app.', 400);
     return c.redirect('/login', 303);
   });
   app.post('/oauth/sign-in/reviewer', bodyLimit({ maxSize: 4096 }), async c => {

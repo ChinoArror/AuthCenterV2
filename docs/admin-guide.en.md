@@ -35,7 +35,7 @@ Open **Registration** to see who can sign up and to change the settings you cont
 | --- | --- |
 | Registration mode, allowed email domains, per-network limits | The deployment configuration (read-only here) |
 | Public sign-up | The **Public sign-up** switch on this page |
-| How long new accounts stay signed in | **Session length** on this page |
+| How long new accounts stay signed in (1–7 days, counted from the person's last sign-in or identity check) | **Session length** on this page |
 | Google and GitHub sign-ups before a human check | **Abuse protection** on this page |
 | What a new account receives | Gifts in Billing: automatic gifts for new accounts, and gift codes people redeem after signing in |
 

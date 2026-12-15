@@ -4,6 +4,7 @@ import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { assessRisk, currentRisk, type RiskLevel } from './risk';
 import { bump } from './humanCheck';
 import { checkAuthenticator, methodsFor } from './v2/mfa';
+import { extendSessionAfterVerification } from './durableSession';
 
 // Trust-based re-verification ("Verify it's you").
 //
@@ -143,6 +144,7 @@ function verifyRoutes(app: Hono<any>, prefix: string, identify: (c: any) => Prom
 
   async function succeed(c: any, id: Identity, method: ProofMethod) {
     await recordVerification(c.env.DB, id.sessionId, id.userId, method);
+    await extendSessionAfterVerification(c, id.sessionId, id.userId).catch(() => null);
     await promoteSession(c.env.DB, id, method).catch(() => false);
     await deps!.audit(c, id.userId, 'reauth_success', { method }, true).catch(() => null);
     const decision = await trustFor(c, id);

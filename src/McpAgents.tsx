@@ -20,7 +20,8 @@ type ConsentDetails = { client: ClientDisplay; app: { app_id: string; name: stri
     icon_url: string | null; homepage_url: string | null; terms_url: string | null; description: string | null };
   scopes: ConsentScope[]; durations: string[]; policy: { std_max_days: number; std_idle_days: number; high_max_days: number; high_idle_days: number };
   existing_grant: { authorized_expires_at: number; adds_scopes: boolean } | null;
-  two_step?: { enabled: boolean; verified: boolean } | null };
+  two_step?: { enabled: boolean; verified: boolean } | null;
+  account?: { kind: 'user' | 'admin'; name: string; username: string | null; email: string | null; switch_url: string | null } | null };
 
 const TWO_STEP_DONE = 'aryuki-two-step-done';
 const TWO_STEP_SETUP_URL = '/user?to=' + encodeURIComponent('security/two-step');
@@ -151,6 +152,13 @@ export function McpConsentPage() {
               </p>
             </div>
           </div>
+          {details.account && <div className="mcp-account" data-testid="consent-account">
+            <span className="mcp-account-avatar" aria-hidden="true">{details.account.name.slice(0, 1).toUpperCase()}</span>
+            <div><p className="mcp-muted">Connecting your account</p>
+              <p><strong>{details.account.name}</strong>{details.account.username && <span className="mcp-muted"> @{details.account.username}</span>}</p>
+              {details.account.email && <p className="mcp-muted">{details.account.email}</p>}</div>
+            {details.account.switch_url && <a className="mcp-link" href={details.account.switch_url}>Use another account</a>}
+          </div>}
           <ClientIdentity client={details.client} />
           <SourceNotice client={details.client} />
           {details.app.retiring && <div className="mcp-notice mcp-notice--warn" role="note"><AlertTriangle size={18} aria-hidden="true" /><p>{details.app.name} is retiring this connection.</p></div>}

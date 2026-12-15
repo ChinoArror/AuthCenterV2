@@ -214,11 +214,20 @@ test('Verify it’s you: fresh proofs make a session trusted; the window and req
     assert.equal(state.trusted, false);
     assert.deepEqual(state.methods.sort(), ['email', 'password', 'totp']);
     assert.equal(state.email_hint, 's*****@example.invalid');
+    // The session lasts 7 days from the latest identity check (never longer, even for a longer account setting).
+    f.sqlite.prepare("UPDATE users SET cookie_expiry_days = 30 WHERE uuid = 'user-1'").run();
+    const ends = (id: string) => ({ auth: Date.parse((f.sqlite.prepare('SELECT expires_at FROM auth_sessions WHERE id = ?').get(id) as any).expires_at),
+      device: Date.parse((f.sqlite.prepare('SELECT expires_at FROM user_sessions WHERE session_id = ?').get(id) as any).expires_at) });
+    const before = ends(s1.id);
     assert.equal((await f.post('/api/user/verify/password', { password: 'wrong' }, s1)).status, 400);
+    assert.deepEqual(ends(s1.id), before, 'a failed check does not extend the session');
     const code = await f.totp();
     const ok = await f.post('/api/user/verify/totp', { code }, s1);
     assert.equal(ok.status, 200);
     assert.equal((await ok.json() as any).trusted, true);
+    const week = 7 * 86400e3; const after = ends(s1.id);
+    assert.ok(after.auth > Date.now() + week - 60e3 && after.auth <= Date.now() + week + 1e3, 'extended to 7 days from now');
+    assert.equal(after.device, after.auth, 'the device list shows the same end');
     const s2 = await f.session('user-1');
     assert.equal((await f.post('/api/user/verify/totp', { code }, s2)).status, 400, 'an authenticator code is accepted once');
 

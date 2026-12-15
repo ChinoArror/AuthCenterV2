@@ -529,7 +529,7 @@ function parseRegisterCodeConfig(input: any): RegisterCodeConfig {
     : [];
 
   return {
-    cookie_expiry_days: Math.max(1, cookieExpiry),
+    cookie_expiry_days: Math.min(7, Math.max(1, cookieExpiry)),
     permissions,
   };
 }

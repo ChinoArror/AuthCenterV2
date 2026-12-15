@@ -350,7 +350,7 @@ function errorRedirect(redirect: string, state: string, issuer: string, error: s
 async function authorize(c: Context) {
   const conf = config(c);
   const params = new URL(c.req.url).searchParams;
-  const single = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'response_type', 'resource', 'scope', 'prompt'];
+  const single = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'response_type', 'resource', 'scope', 'prompt', 'account_chosen'];
   if (single.some(name => params.getAll(name).length > 1)) return oauthError(c, 'invalid_request', 400, 'duplicate parameter');
   const clientId = params.get('client_id') || ''; const redirect = params.get('redirect_uri') || '';
   const resolved = clientId ? await resolveClient(c.env, clientId) : null;
@@ -372,17 +372,26 @@ async function authorize(c: Context) {
   if (!manifest) return fail('invalid_target', 'resource has no active capability manifest');
   const prompt = params.get('prompt');
   if (prompt && !['login', 'consent', 'select_account', 'none'].includes(prompt)) return fail('invalid_request');
-  const resume = new URL(c.req.url); resume.searchParams.delete('prompt');
+  const resume = new URL(c.req.url); resume.searchParams.delete('prompt'); resume.searchParams.delete('account_chosen');
   const resumePath = '/oauth/authorize?' + resume.searchParams.toString();
+  // After the chooser (or "use another account"), this request resumes marked as chosen, so the chooser can't loop.
+  const chosenPath = resumePath + '&account_chosen=1';
   const session = await oauthSession(c);
   if (prompt === 'none' && !session) return fail('login_required');
-  if (prompt === 'select_account') return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: resumePath }));
+  if (prompt === 'select_account') return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: chosenPath }));
+  // A person connecting an AI app always picks the account explicitly, like the rest of Aryuki Account: the browser's
+  // default account may not be the one they mean (another may have just been signed out). Reviewers and the platform
+  // administrator are not listed in the chooser, so they continue as before.
+  if (session && session.kind === 'user' && prompt !== 'none' && params.get('account_chosen') !== '1') {
+    return c.redirect('/accounts/choose?' + new URLSearchParams({ continue: chosenPath }));
+  }
   if (prompt === 'login') {
-    await createLoginIntent(c, resumePath);
+    await createLoginIntent(c, chosenPath);
     return c.redirect(session ? '/login?add_account=1' : '/login');
   }
   // Not signed in: choose between the person's account and a reviewer test identity (D22).
-  if (!session) return c.redirect('/oauth/sign-in?' + new URLSearchParams({ continue: resumePath }));
+  // Signing in here is the account choice, so the resumed request skips the chooser.
+  if (!session) return c.redirect('/oauth/sign-in?' + new URLSearchParams({ continue: chosenPath }));
   if (session.kind === 'test' && !testIdentityAllowsApp(session.identity, resource.app_id)) return fail('access_denied', 'this test identity is not permitted for this App');
   if (['apps', 'all'].includes(await restrictionFor(c.env.DB, session.userId))) return fail('access_denied', 'account access to Apps is paused');
   if (!await appCommercialAccess(c.env, resource.app_id, session.userId)) return fail('access_denied', 'no access to this App; see the App access page');
@@ -394,7 +403,7 @@ async function authorize(c: Context) {
   if (!scopes.length) return fail('access_denied', 'no requested permission is available to this test identity');
   const context = session.kind === 'test' ? { acr: 'aal1' as const, amr: [] as string[] } : await assurance(c, { device_id: session.deviceId, device_kind: session.kind as any });
   const request = { client_id: clientId, redirect_uri: redirect, state, code_challenge: params.get('code_challenge'), resource_uri: resource.resource_uri,
-    scopes, tier, acr: context.acr, prompt: prompt ?? null };
+    scopes, tier, acr: context.acr, prompt: prompt ?? null, resume: chosenPath };
   // Consent reuse: identical, still-valid consent and a client that is not unverified.
   const existing: Grant | null = await c.env.DB.prepare(`SELECT * FROM mcp_grants WHERE user_id=? AND client_id=? AND resource_id=? AND kind='oauth' AND status='active'`)
     .bind(session.userId, clientId, resource.resource_id).first();
@@ -446,6 +455,16 @@ function scopeView(def: ScopeDef, lang: string, tier: Tier, resource: Resource, 
     default_selected: !def.reserved && riskRank[def.risk] < 2 };
 }
 
+/** Who is connecting, and where to go to use another account instead. */
+async function consentAccount(c: Context, session: OAuthSession, resume: unknown) {
+  const switchUrl = typeof resume === 'string' && resume.startsWith('/oauth/authorize?')
+    ? '/accounts/choose?' + new URLSearchParams({ continue: resume }) : null;
+  if (session.kind === 'admin') return { kind: 'admin', name: 'Administrator', username: null, email: null, switch_url: null };
+  if (session.kind !== 'user') return null;
+  const user: any = await c.env.DB.prepare('SELECT username, name, email FROM users WHERE uuid = ?').bind(session.userId).first();
+  return user ? { kind: 'user', name: user.name || user.username, username: user.username, email: user.email || null, switch_url: switchUrl } : null;
+}
+
 async function consentDetails(c: Context) {
   const loaded = await loadConsent(c, c.req.param('id'));
   if (!loaded?.manifest) return apiError(c, 'consent_request_not_found', 404);
@@ -465,6 +484,7 @@ async function consentDetails(c: Context) {
     app: { app_id: resource.app_id, name: app?.app_name ?? resource.app_id, resource: resource.display_name, resource_uri: resource.resource_uri,
       ...(await readAppProfile(c.env, resource.app_id, publicOrigin(c))), privacy_url: (await readAppProfile(c.env, resource.app_id, publicOrigin(c))).privacy_url ?? resource.privacy_url,
       retiring: resource.status === 'retiring' },
+    account: await consentAccount(c, loaded.session, request.resume),
     reviewer: loaded.session.kind === 'test' ? { name: loaded.session.identity.display_name || loaded.session.identity.name, expires_at: testIdentityExpiry(loaded.session.identity) } : null,
     scopes: offered.map(def => ({ ...scopeView(def, lang, request.tier, resource, acr, loaded.session.kind === 'test' ? loaded.session.identity : undefined), already_granted: granted.includes(def.name),
       requested: request.scopes.includes(def.name) })),

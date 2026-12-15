@@ -111,7 +111,9 @@ async function fixture(options: { access?: () => boolean; manifest?: any } = {})
 
   const authorizeUrl = async (params: Record<string, string> = {}) => '/oauth/authorize?' + new URLSearchParams({
     client_id: cimd, redirect_uri: hostedRedirect, response_type: 'code', state: 'st-1', code_challenge_method: 'S256',
-    code_challenge: await hash(verifier), resource: resourceUri, scope: 'notes:documents:read notes:documents:delete', ...params });
+    code_challenge: await hash(verifier), resource: resourceUri, scope: 'notes:documents:read notes:documents:delete',
+    // Most tests start after the person has picked the account in the chooser; pass account_chosen: '' to see the chooser.
+    account_chosen: '1', ...params });
   const authorize = async (params: Record<string, string> = {}, cookieValue = cookie) => call(await authorizeUrl(params), { headers: { cookie: cookieValue } });
   const consent = async (location: string, scopes: string[], duration = 'default') => {
     const id = new URL(location, issuer).searchParams.get('request')!;
@@ -161,6 +163,30 @@ test('authorization validates client, redirect, PKCE and resource; sign-in is re
   // Resource omitted: inferred from App-namespaced scopes.
   const inferred = await f.authorize({ resource: '' });
   assert.match(inferred.headers.get('location')!, /^\/oauth\/consent\?request=/);
+});
+
+test('a signed-in person picks the account first; consent names it and offers another account; the chooser cannot loop', async () => {
+  const f = await fixture();
+  const first = await f.authorize({ account_chosen: '' });
+  assert.equal(first.status, 302);
+  const chooser = new URL(first.headers.get('location')!, issuer);
+  assert.equal(chooser.pathname, '/accounts/choose');
+  const resume = chooser.searchParams.get('continue')!;
+  assert.match(resume, /^\/oauth\/authorize\?/);
+  assert.ok(new URL(resume, issuer).searchParams.get('account_chosen') === '1' && !resume.includes('prompt='));
+  // Resuming after the choice goes to consent, not back to the chooser.
+  const resumed = await f.call(resume, { headers: { cookie: f.cookie } });
+  assert.match(resumed.headers.get('location')!, /^\/oauth\/consent\?request=/);
+  const id = new URL(resumed.headers.get('location')!, issuer).searchParams.get('request')!;
+  const details = await (await f.call('/oauth/consent/request/' + id, { headers: { cookie: f.cookie } })).json() as any;
+  assert.equal(details.account.kind, 'user');
+  assert.ok(details.account.name);
+  const again = new URL(details.account.switch_url, issuer);
+  assert.equal(again.pathname, '/accounts/choose');
+  assert.equal(again.searchParams.get('continue'), resume);
+  // prompt=none never shows the chooser.
+  const silent = await f.authorize({ account_chosen: '', prompt: 'none' });
+  assert.doesNotMatch(silent.headers.get('location') || '', /^\/accounts\/choose/);
 });
 
 test('consent, code exchange and token claims; MCP tokens are isolated from V2 App tokens', async () => {

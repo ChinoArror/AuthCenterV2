@@ -52,7 +52,7 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
   const saveSettings = async () => {
     if (!settings) return;
     const e: Record<string, string> = {};
-    if (!(Number.isInteger(settings.days) && settings.days >= 1 && settings.days <= 365)) e.days = 'Enter 1–365 days.';
+    if (!(Number.isInteger(settings.days) && settings.days >= 1 && settings.days <= 7)) e.days = 'Enter 1–7 days.';
     if (!(Number.isInteger(settings.threshold) && settings.threshold >= 0 && settings.threshold <= 1000)) e.threshold = 'Enter 0–1000 sign-ups per hour.';
     setFieldErrors(e);
     if (Object.keys(e).length) return;
@@ -134,8 +134,8 @@ export default function Registration({ authFetch }: { authFetch: AuthFetch }) {
         <section className="panel">
           <div className="panel-head"><div><h2>Session length</h2><p>Applies to accounts created from now on.</p></div></div>
           <div className="panel-body">
-            <Field label="New accounts stay signed in for (days)" hint="1–365. Existing accounts keep their own setting; administrators can change it per person in Users." required error={fieldErrors.days}>{({ id, describedBy, invalid }) =>
-              <input id={id} className="input" type="number" min={1} max={365} style={{ maxWidth: '8rem' }} value={settings.days} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => { setSettings({ ...settings, days: Number(e.target.value) }); setFieldErrors(({ days: _days, ...rest }) => rest); }} />}</Field>
+            <Field label="New accounts stay signed in for (days)" hint="1–7. Counted from the last time the person proved who they are. Existing accounts keep their own setting; administrators can change it per person in Users." required error={fieldErrors.days}>{({ id, describedBy, invalid }) =>
+              <input id={id} className="input" type="number" min={1} max={7} style={{ maxWidth: '8rem' }} value={settings.days} aria-describedby={describedBy} aria-invalid={invalid} onChange={e => { setSettings({ ...settings, days: Number(e.target.value) }); setFieldErrors(({ days: _days, ...rest }) => rest); }} />}</Field>
           </div>
         </section>
         <section className="panel">

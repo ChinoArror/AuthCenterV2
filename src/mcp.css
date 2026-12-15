@@ -99,3 +99,11 @@
 .mcp-users a { color: var(--accent, var(--primary)); text-decoration: underline; text-underline-offset: .18em; }
 .mcp-users a:hover { text-decoration-thickness: 2px; }
 .mcp-show-more { display: flex; justify-content: center; padding: 8px 0 4px; }
+
+/* Consent: the account being connected, with a way to use another one. */
+.mcp-account { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--divider, #e3e7ee); border-radius: 12px; }
+.mcp-account > div { flex: 1; min-width: 0; }
+.mcp-account p { margin: 0; overflow-wrap: anywhere; }
+.mcp-account-avatar { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; flex: none; font-weight: 600;
+  background: var(--accent-soft, #eef0ff); color: var(--accent-solid, #4f46e5); }
+.mcp-account .mcp-link { white-space: nowrap; }
