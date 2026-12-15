@@ -254,6 +254,36 @@ test('Verify it’s you: fresh proofs make a session trusted; the window and req
   } finally { f.sqlite.close(); }
 });
 
+test('Session length: a 4-day account extends to 4 days from each check; changing the length applies to signed-in devices', async () => {
+  const f = await fixture();
+  try {
+    const day = 86400e3;
+    const end = (id: string) => Date.parse((f.sqlite.prepare('SELECT expires_at FROM auth_sessions WHERE id = ?').get(id) as any).expires_at);
+    const deviceEnd = (id: string) => Date.parse((f.sqlite.prepare('SELECT expires_at FROM user_sessions WHERE session_id = ?').get(id) as any).expires_at);
+    f.sqlite.prepare("UPDATE users SET cookie_expiry_days = 4 WHERE uuid = 'user-1'").run();
+    const s1 = await f.session('user-1');
+    assert.equal((await f.post('/api/user/verify/totp', { code: await f.totp() }, s1)).status, 200);
+    assert.ok(Math.abs(end(s1.id) - (Date.now() + 4 * day)) < 60e3, '4 days from the check');
+
+    // An older device whose last check was 3 days ago.
+    const s2 = await f.session('user-1', 'password', 3 * 86400);
+    f.sqlite.prepare('UPDATE auth_sessions SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 3 * day).toISOString(), s2.id);
+    const put = (days: number) => f.call('/admin/users/user-1', { method: 'PUT', headers: { ...f.admin, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Sample', username: 'sample', cookie_expiry_days: days }) });
+    assert.equal((await put(8)).status, 400, 'more than 7 days is refused');
+    let res = await (await put(5)).json() as any;
+    assert.equal(res.sessions_ended, 0);
+    assert.ok(Math.abs(end(s2.id) - (Date.now() + 2 * day)) < 60e3, '5 days after a check 3 days ago leaves 2 days');
+    assert.equal(deviceEnd(s2.id), end(s2.id));
+    assert.ok(Math.abs(end(s1.id) - (Date.now() + 5 * day)) < 60e3, 'the fresh device gets 5 days');
+    res = await (await put(2)).json() as any;
+    assert.equal(res.sessions_ended, 1, 'the device checked 3 days ago ends now');
+    assert.ok(end(s2.id) <= Date.now());
+    assert.equal((await f.call('/api/user/verify', { headers: { cookie: s2 } })).status, 401);
+    assert.ok(Math.abs(end(s1.id) - (Date.now() + 2 * day)) < 60e3);
+  } finally { f.sqlite.close(); }
+});
+
 test('Risk: suspicious activity raises an orange alert and email; administrators see scores and can pause functions', async () => {
   const f = await fixture();
   try {

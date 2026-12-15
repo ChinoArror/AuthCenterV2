@@ -24,7 +24,7 @@ import { cleanupExpiredPendingRegistrations, enqueueEmail, registerEmailAuthFeat
 import { buildPreviewUrl, expandPreviewApps, normalizePreviewEnabled, previewSessionExpiresAt } from './testPreview';
 import { cleanupOAuthFlow, registerOAuthFlow, verifiedAccountsOrigin } from './oauthFlow';
 import { alternateCnCallback, resolveAppCallback } from './appCallback';
-import { authenticateAdministrator, clearSessionCookies, durableSessionActive, eligibleLegacyDevice, findRefreshSession, issueDurableSession, recordSessionApp, refreshSeconds, revokeDurableSession, rotateRefreshSession, setAccessCookie, signDurableSession } from './durableSession';
+import { applySessionLength, authenticateAdministrator, clearSessionCookies, durableSessionActive, eligibleLegacyDevice, findRefreshSession, issueDurableSession, recordSessionApp, refreshSeconds, revokeDurableSession, rotateRefreshSession, setAccessCookie, signDurableSession } from './durableSession';
 import { buildRegistrationSeries, parseRegistrationRange } from './registrationStats';
 import { passwordProblem } from './passwordPolicy';
 import { buildCanonicalUrl, buildSitemapXml, classifyPublicPath, DEFAULT_SITE_URL, isKnownPrivatePath, docsAlias, normalizedPath, type SeoPage } from './seo';
@@ -3219,7 +3219,7 @@ app.post('/admin/users', async (c) => {
   const username = String(body?.username || '').trim();
   const name = String(body?.name || '').trim();
   const password = String(body?.password || '');
-  const cookieExpiryDays = Math.max(1, Number(body?.cookie_expiry_days) || 7);
+  const cookieExpiryDays = Math.min(7, Math.max(1, Math.round(Number(body?.cookie_expiry_days) || 7)));
   const birthday = body?.birthday || null;
   const avatarData = body?.avatar_data || null;
   if (!username || !name || !password) return c.json({ error: 'Username, full name, and password are required' }, 400);
@@ -3245,11 +3245,16 @@ app.post('/admin/users', async (c) => {
 
 app.put('/admin/users/:uuid', async (c) => {
   const uuid = c.req.param('uuid');
-  const { name, username, cookie_expiry_days, birthday, avatar_data } = await c.req.json();
+  const { name, username, cookie_expiry_days: requestedDays, birthday, avatar_data } = await c.req.json();
   try {
     const currentUser: any = await c.env.DB.prepare(
-      'SELECT avatar_key, avatar_data, birthday FROM users WHERE uuid = ?'
+      'SELECT avatar_key, avatar_data, birthday, cookie_expiry_days FROM users WHERE uuid = ?'
     ).bind(uuid).first();
+    // Session length: 1-7 days from the person's latest sign-in or identity check.
+    const cookie_expiry_days = requestedDays === undefined ? Number(currentUser?.cookie_expiry_days || 7) : Number(requestedDays);
+    if (!Number.isInteger(cookie_expiry_days) || cookie_expiry_days < 1 || cookie_expiry_days > 7) {
+      return c.json({ error: 'Enter a session length of 1–7 days.', code: 'invalid_session_length', field: 'cookie_expiry_days' }, 400);
+    }
     if (!currentUser) return c.json({ error: 'User not found' }, 404);
 
     const avatarKey = await resolveAvatarKeyUpdate(c, uuid, avatar_data, currentUser.avatar_key);
@@ -3264,7 +3269,9 @@ app.put('/admin/users/:uuid', async (c) => {
       avatar_data === undefined ? currentUser.avatar_data : null,
       uuid
     ).run();
-    return c.json({ success: true });
+    // A changed length applies to sessions already signed in, counted from each one's latest identity check.
+    const sessions = Number(currentUser.cookie_expiry_days) !== cookie_expiry_days ? await applySessionLength(c, uuid, cookie_expiry_days) : null;
+    return c.json({ success: true, sessions_updated: sessions?.sessions ?? 0, sessions_ended: sessions?.ended ?? 0 });
   } catch (e: any) {
     return c.json({ error: e.message }, 400);
   }

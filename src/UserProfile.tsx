@@ -571,8 +571,8 @@ export default function UserProfile({ usernameOverride }: { usernameOverride?: s
                 <input required value={editInfo.name} onChange={(event) => setEditInfo((current) => ({ ...current, name: event.target.value }))} />
               </div>
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase text-[var(--text-tertiary)]">Session expiry days</label>
-                <input type="number" min={1} required value={editInfo.cookie_expiry_days} onChange={(event) => setEditInfo((current) => ({ ...current, cookie_expiry_days: Number(event.target.value) }))} />
+                <label className="text-xs font-semibold uppercase text-[var(--text-tertiary)]">Session length (1–7 days from the latest identity check)</label>
+                <input type="number" min={1} max={7} required value={editInfo.cookie_expiry_days} onChange={(event) => setEditInfo((current) => ({ ...current, cookie_expiry_days: Number(event.target.value) }))} />
               </div>
               <div className="space-y-2">
                 <label className="text-xs font-semibold uppercase text-[var(--text-tertiary)]">Birthday</label>

@@ -186,6 +186,17 @@ function UserSheet({ user, authFetch, access, onClose, onChanged }: { user: User
     await act('Set password', () => authFetch(`/admin/users/${user.uuid}/password`, { method: 'PUT', body: JSON.stringify({ password }) }), 'Password set. The person’s other sessions were signed out.');
     setPassword(null);
   };
+  const setSessionLength = async (days: number) => {
+    if (days < Number(user.cookie_expiry_days) && !await askConfirm(`Devices where ${user.name} last signed in or confirmed it’s them more than ${days} day${days > 1 ? 's' : ''} ago are signed out now. Other devices end ${days} day${days > 1 ? 's' : ''} after their latest check.`,
+      { title: 'Shorten the session length?', confirmLabel: `Set ${days} day${days > 1 ? 's' : ''}` })) return;
+    await saveSessionLength(days);
+  };
+  const saveSessionLength = (days: number) => act('Change session length', async () => {
+    const res = await authFetch(`/admin/users/${user.uuid}`, { method: 'PUT', body: JSON.stringify({ name: user.name, username: user.username, cookie_expiry_days: days }) });
+    const body = await res.clone().json().catch(() => ({}));
+    if (res.ok && body.sessions_ended) toast(`${body.sessions_ended} device${body.sessions_ended > 1 ? 's were' : ' was'} signed out: the last identity check there was more than ${days} day${days > 1 ? 's' : ''} ago.`);
+    return res;
+  }, `Session length set to ${days} day${days > 1 ? 's' : ''}.`);
   const resetEmail = () => act('Send reset email', () => authFetch(`/admin/auth/users/${user.uuid}/send-reset`, { method: 'POST' }), 'Password reset email sent.');
   return <Sheet open={!!user} size="lg" title={user.name} description={`@${user.username}${user.email ? ' · ' + user.email : ''}`} busy={busy} onClose={onClose}
     tabs={<nav className="tabs" role="tablist" style={{ padding: '0 24px' }} aria-label="User record">
@@ -205,7 +216,11 @@ function UserSheet({ user, authFetch, access, onClose, onChanged }: { user: User
         <div className="kv-row"><span>Account created</span><span>{formatDate(user.created_at)}</span></div>
         <div className="kv-row"><span>How it was created</span><span>{creationSources[user.creation_source || 'unrecorded'] ?? user.creation_source}</span></div>
         <div className="kv-row"><span>Last sign-in</span><span>{user.last_login_at ? formatDate(user.last_login_at) : 'Never'}</span></div>
-        <div className="kv-row"><span>Session length</span><span>{user.cookie_expiry_days} days</span></div>
+        <div className="kv-row"><span>Session length</span><span style={{ minWidth: 200 }}>
+          <Select label="Session length" value={Math.min(7, Number(user.cookie_expiry_days) || 7)} disabled={busy}
+            options={[1, 2, 3, 4, 5, 6, 7].map(d => ({ value: d, label: d === 1 ? '1 day' : `${d} days` }))}
+            onChange={days => { if (days !== user.cookie_expiry_days) void setSessionLength(days); }} /></span></div>
+        <p className="subtle-text">Counted from the person’s latest sign-in or identity check (password, email code, passkey or 2-step). A change also applies to devices already signed in.</p>
         <div className="kv-row"><span>User ID</span><code className="code-inline">{user.uuid}</code></div>
       </div>
       {user.email && <p className="subtle-text">Forgot their password? <button type="button" className="link-button" disabled={busy} onClick={() => void resetEmail()}>Send a password reset email</button> instead of setting one for them.</p>}

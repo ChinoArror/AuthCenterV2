@@ -149,6 +149,30 @@ export async function extendSessionAfterVerification(c: any, sessionId: string, 
   if (own) setRefreshCookie(c, refresh, ttl);
 }
 
+/**
+ * After an administrator changes an account's session length, every live session of that account ends that many days
+ * after its own latest sign-in or identity check (capped at 7). A session whose new end has already passed ends now.
+ */
+export async function applySessionLength(c: any, userId: string, days: number) {
+  const length = refreshSeconds(c, days) * 1000;
+  const nowMs = Date.now();
+  const { results } = await c.env.DB.prepare(`SELECT s.id, s.created_at, v.verified_at FROM auth_sessions s
+      LEFT JOIN auth_session_verifications v ON v.session_id = s.id AND v.user_id = s.user_id
+    WHERE s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?`).bind(userId, new Date(nowMs).toISOString()).all();
+  let ended = 0;
+  for (const row of (results || []) as any[]) {
+    const lastCheck = Math.max(Date.parse(row.created_at) || 0, Number(row.verified_at || 0) * 1000);
+    const end = Math.max(nowMs, lastCheck + length);
+    if (end <= nowMs) ended++;
+    const iso = new Date(end).toISOString();
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE auth_sessions SET expires_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').bind(iso, row.id, userId),
+      c.env.DB.prepare('UPDATE user_sessions SET expires_at = ? WHERE session_id = ? AND uuid = ? AND revoked_at IS NULL').bind(iso, row.id, userId),
+    ]);
+  }
+  return { sessions: (results || []).length, ended };
+}
+
 export async function findRefreshSession(c: any) {
   const refresh = getCookie(c, 'auth_refresh');
   if (!refresh) return null;
