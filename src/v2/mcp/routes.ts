@@ -651,7 +651,7 @@ async function refresh(c: Context, client: Client, form: URLSearchParams) {
   if (rotate) {
     const fresh = await newRefreshToken(c.env, grant.grant_id, row.generation + 1, fingerprint);
     response.refresh_token = fresh.token;
-    const replayCipher = await new CompactEncrypt(encoder.encode(JSON.stringify({ grant_id: grant.grant_id, old_hash: hash, response })))
+    const replayCipher = await new CompactEncrypt(encoder.encode(JSON.stringify({ grant_id: grant.grant_id, old_hash: hash, issued_at: now(), response })))
       .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(await receiptKey(c));
     const [changed] = await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE mcp_refresh_tokens SET state='rotated', rotated_at=?, replay_ciphertext=?, replay_expires_at=?, request_fingerprint=? WHERE token_hash=? AND state='current'`)
@@ -678,7 +678,12 @@ async function replay(c: Context, row: any, grant: Grant, fingerprint: string, p
     if (counted.meta.changes) {
       const { plaintext } = await compactDecrypt(row.replay_ciphertext, await receiptKey(c));
       const stored = JSON.parse(decoder.decode(plaintext));
-      if (stored.grant_id === grant.grant_id && stored.old_hash === row.token_hash) return c.json(stored.response, 200, noStore);
+      if (stored.grant_id === grant.grant_id && stored.old_hash === row.token_hash) {
+        // The retry window can outlast the access token: report only the time it has left (0 means refresh again with the new refresh token).
+        const response = { ...stored.response };
+        if (typeof stored.issued_at === 'number' && typeof response.expires_in === 'number') response.expires_in = Math.max(0, response.expires_in - (now() - stored.issued_at));
+        return c.json(response, 200, noStore);
+      }
     }
   }
   await revokeGrant(c.env, grant.grant_id, 'system', 'refresh_reuse_detected');
@@ -1026,6 +1031,17 @@ function registerAdmin(app: Hono<{ Bindings: any; Variables: any }>) {
         || typeof b.product_name !== 'string' || !b.product_name.trim() || !['hosted', 'local'].includes(b.client_kind) || typeof b.documentation_url !== 'string'
         || !canonicalResource(b.documentation_url) || (b.distribution_url && !canonicalResource(b.distribution_url))) return apiError(c, 'invalid_request');
     const reauth = b.reauth_text && typeof b.reauth_text === 'object' ? { en: String(b.reauth_text.en ?? '').slice(0, 400), ja: String(b.reauth_text.ja ?? '').slice(0, 400) } : {};
+    // Editing an entry may change its metadata URL (client ID): the entry keeps its icon and history under the new ID.
+    const original = typeof b.original_client_id === 'string' && b.original_client_id !== b.client_id ? b.original_client_id : null;
+    if (original) {
+      const previous: any = await c.env.DB.prepare('SELECT version FROM oauth_known_clients WHERE client_id=?').bind(original).first();
+      if (!previous) return apiError(c, 'client_not_found', 404);
+      if (b.expected_version !== previous.version) return apiError(c, 'version_conflict', 409);
+      if (await c.env.DB.prepare('SELECT 1 FROM oauth_known_clients WHERE client_id=?').bind(b.client_id).first()) return apiError(c, 'client_id_taken', 409);
+      const moved = await c.env.DB.prepare('UPDATE oauth_known_clients SET client_id=? WHERE client_id=? AND version=?').bind(b.client_id, original, previous.version).run();
+      if (!moved.meta.changes) return apiError(c, 'version_conflict', 409);
+      await audit(c.env, actor, 'known_client_renamed', { client: b.client_id }, { from: original, to: b.client_id });
+    }
     const current: any = await c.env.DB.prepare('SELECT version FROM oauth_known_clients WHERE client_id=?').bind(b.client_id).first();
     if (current && b.expected_version !== current.version) return apiError(c, 'version_conflict', 409);
     await c.env.DB.prepare(`INSERT INTO oauth_known_clients (client_id,vendor_name,product_name,client_kind,official_redirect_hosts_json,distribution_url,documentation_url,reauth_text_json,status,version,updated_by,updated_at)

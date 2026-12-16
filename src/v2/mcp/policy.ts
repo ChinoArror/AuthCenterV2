@@ -339,8 +339,8 @@ export function expandImplied(granted: string[], manifest: Manifest) {
 
 export type Policy = { access_ttl: number; std_idle: number; std_max: number; high_idle: number; high_max: number; manual_max: number;
   replay_window: number; consent_reuse: number; version: number };
-export const policyLimits = { access_ttl: [300, 900], std_idle: [DAY, 90 * DAY], std_max: [DAY, 365 * DAY], high_idle: [DAY, 14 * DAY],
-  high_max: [DAY, 90 * DAY], manual_max: [DAY, 90 * DAY], replay_window: [0, 30], consent_reuse: [0, 365 * DAY] } as const;
+export const policyLimits = { access_ttl: [300, 2400], std_idle: [DAY, 90 * DAY], std_max: [DAY, 365 * DAY], high_idle: [DAY, 14 * DAY],
+  high_max: [DAY, 90 * DAY], manual_max: [DAY, 90 * DAY], replay_window: [0, 10800], consent_reuse: [0, 365 * DAY] } as const;
 
 export function validPolicy(input: any): boolean {
   return input && Object.entries(policyLimits).every(([key, [min, max]]) => Number.isSafeInteger(input[key]) && input[key] >= min && input[key] <= max)

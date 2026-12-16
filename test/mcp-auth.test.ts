@@ -235,7 +235,8 @@ test('refresh rotates; identical replay inside the window; reuse revokes the gra
   const first = await (await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd })).json() as any;
   assert.ok(first.refresh_token && first.refresh_token !== tokens.refresh_token);
   const replayed = await (await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd })).json() as any;
-  assert.deepEqual(replayed, first);
+  assert.deepEqual({ ...replayed, expires_in: 0 }, { ...first, expires_in: 0 });
+  assert.ok(replayed.expires_in <= first.expires_in && replayed.expires_in >= first.expires_in - 2);
   await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd });
   const third = await f.form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: cimd });
   assert.equal(third.status, 400);
@@ -384,6 +385,35 @@ test('user-selected duration is capped; policy tightening applies to existing gr
   assert.equal(capped.authorized_expires_at - capped.consented_at, 10 * day);
   const tooLong = await f.admin('/admin/mcp/policy', { ...policy.policy, std_max: 400 * day, expected_version: policy.policy.version + 1 }, 'PUT');
   assert.equal(tooLong.status, 400);
+  // Access tokens may last 5 to 40 minutes and the refresh retry window up to 3 hours.
+  let version = policy.policy.version + 1;
+  const base = { ...policy.policy, std_max: 10 * day, std_idle: 10 * day, high_max: 10 * day, high_idle: 10 * day };
+  const widened = await f.admin('/admin/mcp/policy', { ...base, access_ttl: 2400, replay_window: 10800, expected_version: version }, 'PUT');
+  assert.equal(widened.status, 200);
+  version++;
+  for (const bad of [{ access_ttl: 240 }, { access_ttl: 2460 }, { replay_window: 10801 }])
+    assert.equal((await f.admin('/admin/mcp/policy', { ...base, access_ttl: 2400, replay_window: 10800, ...bad, expected_version: version }, 'PUT')).status, 400);
+});
+
+test('a known client can be moved to a new metadata URL', async () => {
+  const f = await fixture();
+  const overview = async () => (await (await f.call('/admin/mcp/overview', { headers: { authorization: 'Basic ' + btoa('admin:fixture-admin') } })).json() as any).known_clients as any[];
+  const before = (await overview()).find(k => k.client_id === cimd);
+  assert.ok(before);
+  const other = (await overview()).find(k => k.client_id !== cimd);
+  assert.ok(other);
+  const body = { vendor_name: before.vendor_name, product_name: before.product_name, client_kind: before.client_kind, official_redirect_hosts: JSON.parse(before.official_redirect_hosts_json || '[]'),
+    distribution_url: before.distribution_url, documentation_url: before.documentation_url, reauth_text: {}, original_client_id: cimd, expected_version: before.version };
+  assert.equal((await f.admin('/admin/mcp/known-clients', { ...body, client_id: other.client_id }, 'PUT')).status, 409);
+  assert.equal((await f.admin('/admin/mcp/known-clients', { ...body, client_id: cimd, original_client_id: 'https://missing.example/client.json' }, 'PUT')).status, 404);
+  const moved = 'https://moved.example/oauth/client.json';
+  assert.equal((await f.admin('/admin/mcp/known-clients', { ...body, client_id: moved }, 'PUT')).status, 200);
+  const after = await overview();
+  assert.equal(after.some(k => k.client_id === cimd), false);
+  const entry = after.find(k => k.client_id === moved);
+  assert.equal(entry.product_name, before.product_name);
+  assert.equal(entry.version, before.version + 1);
+  assert.ok(f.sqlite.prepare("SELECT 1 FROM mcp_audit WHERE event='known_client_renamed'").get() || f.sqlite.prepare("SELECT 1 FROM auth_audit_logs WHERE event LIKE '%known_client_renamed%'").get());
 });
 
 test('app-config exposes the approved MCP manifest to the SDK', async () => {

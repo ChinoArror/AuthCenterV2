@@ -655,14 +655,15 @@ function PersonalTokens({ onCreated }: { onCreated: () => void }) {
 function PolicyForm({ policy, formId, onSave }: { policy: any; formId: string; onSave: (next: any) => Promise<void> }) {
   const [form, setForm] = React.useState({ access_minutes: policy.access_ttl / 60, std_idle: days(policy.std_idle), std_max: days(policy.std_max),
     high_idle: days(policy.high_idle), high_max: days(policy.high_max), manual_max: days(policy.manual_max), replay_window: policy.replay_window });
-  const field = (key: keyof typeof form, label: string) => <label>{label}<input type="number" min={0} value={form[key]} onChange={(e) => setForm(prev => ({ ...prev, [key]: Number(e.target.value) }))} /></label>;
+  const field = (key: keyof typeof form, label: string, range?: { min: number; max: number; hint: string }) => <label>{label}<input type="number" min={range?.min ?? 0} max={range?.max}
+    value={form[key]} onChange={(e) => setForm(prev => ({ ...prev, [key]: Number(e.target.value) }))} />{range && <span className="mcp-muted">{range.hint}</span>}</label>;
   return (
     <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ access_ttl: form.access_minutes * 60, std_idle: form.std_idle * 86400, std_max: form.std_max * 86400,
       high_idle: form.high_idle * 86400, high_max: form.high_max * 86400, manual_max: form.manual_max * 86400, replay_window: form.replay_window,
       consent_reuse: policy.consent_reuse }).catch((err) => toast(err.message === 'invalid_policy' ? 'Values are outside the allowed limits.' : err.message, 'error')); }}>
-      {field('access_minutes', 'Access token (minutes)')}{field('std_idle', 'Standard inactivity (days)')}{field('std_max', 'Standard maximum (days)')}
+      {field('access_minutes', 'Access token (minutes)', { min: 5, max: 40, hint: '5 to 40 minutes.' })}{field('std_idle', 'Standard inactivity (days)')}{field('std_max', 'Standard maximum (days)')}
       {field('high_idle', 'High-risk inactivity (days)')}{field('high_max', 'High-risk maximum (days)')}{field('manual_max', 'Personal token maximum (days)')}
-      {field('replay_window', 'Refresh retry window (seconds)')}
+      {field('replay_window', 'Refresh retry window (seconds)', { min: 0, max: 10800, hint: '0 to 10,800 seconds (3 hours). Within this time a repeated refresh returns the same new tokens instead of being treated as token theft.' })}
     </form>
   );
 }
@@ -675,11 +676,13 @@ function KnownClientForm({ initial, formId, onSave }: { initial?: any; formId: s
     reauth_en: reauth.en ?? '', expected_version: initial?.version ? String(initial.version) : '' });
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(prev => ({ ...prev, [key]: e.target.value }));
   return (
-    <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ client_id: form.client_id, vendor_name: form.vendor_name, product_name: form.product_name, client_kind: form.client_kind,
+    <form id={formId} className="mcp-form mcp-form--stack" onSubmit={(e) => { e.preventDefault(); onSave({ client_id: form.client_id.trim(), original_client_id: initial?.client_id, vendor_name: form.vendor_name, product_name: form.product_name, client_kind: form.client_kind,
       official_redirect_hosts: form.official_redirect_hosts.split(',').map(s => s.trim()).filter(Boolean), distribution_url: form.distribution_url || null,
       documentation_url: form.documentation_url, reauth_text: { ...reauth, en: form.reauth_en }, expected_version: form.expected_version ? Number(form.expected_version) : undefined })
-      .catch((err) => toast(err.message === 'version_conflict' ? 'Enter the current version to change an existing entry.' : err.message, 'error')); }}>
-      <label>Client ID (metadata URL)<input required type="url" value={form.client_id} onChange={set('client_id')} readOnly={Boolean(initial)} /></label>
+      .catch((err) => toast(err.message === 'version_conflict' ? 'Someone else changed this entry first. Reopen it and try again.'
+        : err.message === 'client_id_taken' ? 'Another known client already uses this metadata URL.' : err.message, 'error')); }}>
+      <label>Client ID (metadata URL)<input required type="url" value={form.client_id} onChange={set('client_id')} /></label>
+      {initial && form.client_id.trim() !== initial.client_id && <p className="mcp-muted" role="note">Clients that sign in with the old metadata URL ({initial.client_id}) will no longer be recognised as {initial.product_name || 'this client'}.</p>}
       <label>Vendor<input required value={form.vendor_name} onChange={set('vendor_name')} /></label>
       <label>Product<input required value={form.product_name} onChange={set('product_name')} /></label>
       <div className="mcp-field"><span className="mcp-field-label">Kind</span>
