@@ -447,7 +447,7 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
           onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/resources', body); toast('Resource saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
       </Sheet>
       <Sheet open={sheet?.kind === 'policy'} busy={busy} onClose={() => setSheet(null)} title="Authorization policy"
-        description="Hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days."
+        description="Hard limits: access 5–40 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days, refresh retry window 3 hours."
         footer={<><button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Cancel</button><button type="submit" form="mcp-policy-form" className="btn btn-primary" disabled={busy}>Save policy</button></>}>
         {sheet?.kind === 'policy' && <PolicyForm formId="mcp-policy-form" policy={policy}
           onSave={async (next) => { setBusy(true); try { await post('/admin/mcp/policy', { ...next, expected_version: policy.version }, 'PUT'); toast('Policy saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
@@ -459,7 +459,7 @@ export function AdminMcp({ authFetch }: { authFetch: AdminFetch }) {
         {sheet?.kind === 'client' && <KnownClientForm formId="mcp-client-form" initial={sheet.initial}
           onSave={async (body) => { setBusy(true); try { await post('/admin/mcp/known-clients', body, 'PUT'); toast('Known client saved.'); setSheet(null); load(); } finally { setBusy(false); } }} />}
       </Sheet>
-      <p className="mcp-muted"><ShieldCheck size={14} aria-hidden="true" /> Every change here is recorded in the MCP audit log. <CheckCircle2 size={14} aria-hidden="true" /> Policy hard limits: access 5–15 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days.</p>
+      <p className="mcp-muted"><ShieldCheck size={14} aria-hidden="true" /> Every change here is recorded in the MCP audit log. <CheckCircle2 size={14} aria-hidden="true" /> Policy hard limits: access 5–40 minutes, standard 365 days, high-risk 90 days, personal tokens 90 days, refresh retry window 3 hours.</p>
     </div>
   );
 }
